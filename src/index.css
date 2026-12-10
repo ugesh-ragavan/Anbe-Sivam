@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", "Noto Serif Tamil", system-ui, -apple-system, sans-serif;
+  --font-tamil: "Noto Serif Tamil", "DM Sans", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* SIVAM — Coastal Calm Palette */
+  --color-sanctuary-deep: #234653;
+  --color-sanctuary-surface: #1B3742;
+  --color-sanctuary-pine: #477C83;
+  --color-sanctuary-sage: #477C83;
+  --color-sanctuary-mist: #B9D0CE;
+  --color-sanctuary-dew: #E9DCC8;
+  --color-sanctuary-sand: #E9DCC8;
+  --color-sanctuary-paper: #F8F4EC;
+  --color-sanctuary-border: #D9CEBC;
+  --color-sanctuary-muted: #4A6A73;
+  --color-sanctuary-ink: #234653;
+  --color-sanctuary-light: #F8F4EC;
+  --color-sanctuary-amber: #C9826B;
+  --color-crisis-red: #B9382C;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overscroll-behavior: none;
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.font-tamil {
+  font-family: var(--font-tamil);
+}
+
+.sivam-shell-bg {
+  background: linear-gradient(140deg, #1A3640 0%, #234653 55%, #2E5A68 100%);
+}
+
+.sivam-nav-rail {
+  background: linear-gradient(180deg, #1C3A45 0%, #234653 65%, #2C5562 100%);
+}
+
+.sivam-hero-shell {
+  background: linear-gradient(145deg, #234653 0%, #315F6B 52%, #477C83 100%);
+}
+
+.sivam-side-panel {
+  background: linear-gradient(180deg, #2A525F 0%, #1D3B46 100%);
+}
+
+.sivam-command-bar {
+  background: linear-gradient(90deg, #1B3843 0%, #234653 55%, #325F6C 100%);
+}
+
+.sivam-active-nav {
+  background: linear-gradient(90deg, #32606C 0%, #477C83 100%);
+}
+
+.sivam-primary-btn {
+  background: linear-gradient(90deg, #E9DCC8 0%, #F8F4EC 100%);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Serene minimal scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(71, 124, 131, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 124, 131, 0.62);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Jarvis-style Concentric HUD Frame around SIVAM Rive/2.5D Avatar */
+@keyframes sivamHudSpinSlow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sivamHudSpinReverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+.sivam-hud-ring-outer {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1.5px dashed rgba(212, 175, 55, 0.48);
+  animation: sivamHudSpinSlow var(--hud-outer-speed, 28s) linear infinite;
+  will-change: transform;
+  transition: border-color 300ms ease;
+}
+
+.sivam-hud-ring-inner {
+  position: absolute;
+  inset: 10px;
+  border-radius: 9999px;
+  border: 2px solid rgba(42, 157, 143, 0.52);
+  border-top-color: #d4af37;
+  animation: sivamHudSpinReverse var(--hud-inner-speed, 16s) linear infinite;
+  will-change: transform;
+  transition: border-color 300ms ease;
+}
+
+.sivam-hud-paused {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

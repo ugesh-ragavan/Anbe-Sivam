@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: herbaraj
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false

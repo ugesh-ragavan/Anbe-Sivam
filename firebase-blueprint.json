@@ -1,0 +1,335 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Private adult user profile, AI disclosure confirmation, country helpline preference, and companion voice/memory settings owned exclusively by the signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "adultConfirmed": {
+          "type": "boolean"
+        },
+        "disclosureAcceptedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "countryCode": {
+          "type": "string",
+          "enum": ["IN", "US", "UK", "CA", "AU", "SG", "MY", "AE", "EU", "INTL"]
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["auto", "en-US", "en-IN", "ta-IN"]
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "voiceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "speechLanguage": {
+          "type": "string",
+          "enum": ["auto", "ta-IN", "en-IN", "en-US"]
+        },
+        "avatarStyle": {
+          "type": "string",
+          "enum": ["minimal_boy", "handsome_boy", "cute_robot", "holo_blob"]
+        },
+        "speakResponses": {
+          "type": "boolean"
+        },
+        "memoryEnabled": {
+          "type": "boolean"
+        },
+        "askPermissionBeforeAdvice": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "email",
+        "adultConfirmed",
+        "countryCode",
+        "preferredLanguage",
+        "onboardingCompleted",
+        "voiceName",
+        "speechLanguage",
+        "avatarStyle",
+        "speakResponses",
+        "memoryEnabled",
+        "askPermissionBeforeAdvice",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserMemoryItem": {
+      "title": "UserMemoryItem",
+      "description": "User-controlled memory note that can be viewed, edited, or deleted by the user at any time.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "category": {
+          "type": "string",
+          "enum": ["preference", "boundary", "coping", "context"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "text", "category", "createdAt", "updatedAt"]
+    },
+    "MoodCheckInRecord": {
+      "title": "MoodCheckInRecord",
+      "description": "User-selected daily mood emotion and intensity check-in (never an AI diagnosis).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "emotion": {
+          "type": "string",
+          "enum": [
+            "calm",
+            "grateful",
+            "hopeful",
+            "content",
+            "tired",
+            "restless",
+            "anxious",
+            "overwhelmed",
+            "sad",
+            "frustrated",
+            "lonely",
+            "conflicted"
+          ]
+        },
+        "intensity": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "tags": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "emotion", "intensity", "note", "tags", "createdAt"]
+    },
+    "JournalEntryRecord": {
+      "title": "JournalEntryRecord",
+      "description": "Private user journal entry with optional mood tag and gentle reflective follow-up questions.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "moodEmotion": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "moodIntensity": {
+          "type": "number"
+        },
+        "followUpQuestions": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "content", "followUpQuestions", "createdAt", "updatedAt"]
+    },
+    "PracticeSessionRecord": {
+      "title": "PracticeSessionRecord",
+      "description": "Record of a user-completed structured coping exercise.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "exerciseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "exerciseTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "grounding",
+            "breathing",
+            "mindfulness",
+            "reframing",
+            "self_compassion",
+            "problem_solving",
+            "sleep",
+            "small_step"
+          ]
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "reflectionNote": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "beforeMood": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "afterFeeling": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "completedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "exerciseId",
+        "exerciseTitle",
+        "category",
+        "durationMinutes",
+        "reflectionNote",
+        "completedAt",
+        "createdAt"
+      ]
+    },
+    "CompanionMessageRecord": {
+      "title": "CompanionMessageRecord",
+      "description": "Private conversation turn between the user and Anbe - SIVAM.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["assistant", "user", "system"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["reflect", "practice"]
+        },
+        "toolsUsed": {
+          "type": "array"
+        },
+        "crisisFlag": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "role", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Private user workspace settings, adults-only disclosure confirmation, and voice/memory preferences."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/UserMemoryItem" },
+      "description": "Editable, deletable user-controlled companion memory notes."
+    },
+    "/users/{userId}/moodCheckIns/{moodId}": {
+      "schema": { "$ref": "#/entities/MoodCheckInRecord" },
+      "description": "User-logged daily mood emotions and 1-10 intensity check-ins."
+    },
+    "/users/{userId}/journalEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntryRecord" },
+      "description": "Private reflective journal entries with optional follow-up questions."
+    },
+    "/users/{userId}/practiceSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PracticeSessionRecord" },
+      "description": "Completed structured coping practice sessions."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/CompanionMessageRecord" },
+      "description": "Private conversation transcript between the user and Anbe - SIVAM."
+    }
+  }
+}

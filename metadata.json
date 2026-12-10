@@ -1,0 +1,10 @@
+{
+  "name": "Anbe-Sivam",
+  "description": "A N B E - S I V A M\nSupportive Intelligence for Vulnerability, Awareness \u0026 Mindfulness\nA companion that listens without judgement and helps people understand themselves.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

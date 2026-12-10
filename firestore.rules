@@ -1,0 +1,276 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn()
+        && (
+          request.auth.token.get('email_verified', false) == true
+          || (
+            'firebase' in request.auth.token
+            && request.auth.token.firebase.get('sign_in_provider', '') == 'password'
+          )
+        );
+    }
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+    function userExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+    function isOptionalStringOrNull(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+    function isOptionalNumberOrNull(data, field, minVal, maxVal) {
+      return !(field in data) || data[field] == null || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+    function isValidEmotion(val) {
+      return val in [
+        'calm', 'grateful', 'hopeful', 'content', 'tired', 'restless',
+        'anxious', 'overwhelmed', 'sad', 'frustrated', 'lonely', 'conflicted'
+      ];
+    }
+
+    // Entity Validation Blueprints (Pillar 2)
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'email', 'adultConfirmed', 'countryCode',
+          'preferredLanguage', 'onboardingCompleted', 'voiceName',
+          'speechLanguage', 'avatarStyle', 'speakResponses',
+          'memoryEnabled', 'askPermissionBeforeAdvice', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'email', 'adultConfirmed', 'disclosureAcceptedAt',
+          'countryCode', 'preferredLanguage', 'onboardingCompleted', 'voiceName',
+          'speechLanguage', 'avatarStyle', 'speakResponses',
+          'memoryEnabled', 'askPermissionBeforeAdvice', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() <= 200
+        && data.adultConfirmed is bool
+        && isOptionalStringOrNull(data, 'disclosureAcceptedAt', 40)
+        && data.countryCode in ['IN', 'US', 'UK', 'CA', 'AU', 'SG', 'MY', 'AE', 'EU', 'INTL']
+        && data.preferredLanguage in ['auto', 'en-US', 'en-IN', 'ta-IN']
+        && data.onboardingCompleted is bool
+        && data.voiceName is string && data.voiceName.size() >= 1 && data.voiceName.size() <= 40
+        && data.speechLanguage in ['auto', 'ta-IN', 'en-IN', 'en-US']
+        && data.avatarStyle in ['minimal_boy', 'handsome_boy', 'cute_robot', 'holo_blob']
+        && data.speakResponses is bool
+        && data.memoryEnabled is bool
+        && data.askPermissionBeforeAdvice is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemoryItem(data, userId) {
+      return data.keys().hasAll(['ownerId', 'text', 'category', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'text', 'category', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 280
+        && data.category in ['preference', 'boundary', 'coping', 'context']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMoodCheckIn(data, userId) {
+      return data.keys().hasAll(['ownerId', 'emotion', 'intensity', 'note', 'tags', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'emotion', 'intensity', 'note', 'tags', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && isValidEmotion(data.emotion)
+        && data.intensity is number && data.intensity >= 1 && data.intensity <= 10
+        && data.note is string && data.note.size() <= 600
+        && data.tags is list && data.tags.size() <= 4
+        && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 32))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidJournalEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'content', 'followUpQuestions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'content', 'moodEmotion', 'moodIntensity',
+          'followUpQuestions', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 6000
+        && (!('moodEmotion' in data) || data.moodEmotion == null || isValidEmotion(data.moodEmotion))
+        && isOptionalNumberOrNull(data, 'moodIntensity', 1, 10)
+        && data.followUpQuestions is list && data.followUpQuestions.size() <= 5
+        && (data.followUpQuestions.size() == 0 || (data.followUpQuestions[0] is string && data.followUpQuestions[0].size() <= 260))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPracticeSession(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'exerciseId', 'exerciseTitle', 'category',
+          'durationMinutes', 'reflectionNote', 'completedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'exerciseId', 'exerciseTitle', 'category',
+          'durationMinutes', 'reflectionNote', 'beforeMood', 'afterFeeling',
+          'completedAt', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.exerciseId is string && data.exerciseId.size() >= 1 && data.exerciseId.size() <= 80
+        && data.exerciseTitle is string && data.exerciseTitle.size() >= 1 && data.exerciseTitle.size() <= 140
+        && data.category in [
+          'grounding', 'breathing', 'mindfulness', 'reframing',
+          'self_compassion', 'problem_solving', 'sleep', 'small_step'
+        ]
+        && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 60
+        && data.reflectionNote is string && data.reflectionNote.size() <= 1200
+        && (!('beforeMood' in data) || data.beforeMood == null || isValidEmotion(data.beforeMood))
+        && isOptionalStringOrNull(data, 'afterFeeling', 200)
+        && data.completedAt is string && data.completedAt.size() >= 4 && data.completedAt.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCompanionMessage(data, userId) {
+      return data.keys().hasAll(['ownerId', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'role', 'text', 'mode', 'toolsUsed', 'crisisFlag', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.role in ['assistant', 'user', 'system']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 6000
+        && (!('mode' in data) || data.mode in ['reflect', 'practice'])
+        && (!('toolsUsed' in data) || (
+          data.toolsUsed is list && data.toolsUsed.size() <= 10
+          && (data.toolsUsed.size() == 0 || (data.toolsUsed[0] is string && data.toolsUsed[0].size() <= 80))
+        ))
+        && (!('crisisFlag' in data) || data.crisisFlag is bool)
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Private User Workspace Root Document
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update Profile & Disclosure
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'email', 'adultConfirmed', 'disclosureAcceptedAt',
+            'countryCode', 'preferredLanguage', 'onboardingCompleted', 'updatedAt'
+          ]) ||
+          // Action: Update Companion Voice, Avatar & Memory Preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'voiceName', 'speechLanguage', 'avatarStyle', 'speakResponses',
+            'memoryEnabled', 'askPermissionBeforeAdvice', 'countryCode', 'preferredLanguage', 'updatedAt'
+          ])
+        );
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. User-Controlled Memory Notes
+      match /memories/{memoryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(memoryId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(memoryId)
+          && isValidMemoryItem(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(memoryId)
+          && isValidMemoryItem(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'category', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(memoryId) && userExists(userId);
+      }
+
+      // 3. Daily Mood Check-Ins
+      match /moodCheckIns/{moodId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(moodId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(moodId)
+          && isValidMoodCheckIn(incoming(), userId)
+          && incoming().createdAt == request.time
+          && userExists(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(moodId) && userExists(userId);
+      }
+
+      // 4. Private Journal Entries
+      match /journalEntries/{entryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(entryId)
+          && isValidJournalEntry(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(entryId)
+          && isValidJournalEntry(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && userExists(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'content', 'moodEmotion', 'moodIntensity', 'followUpQuestions', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && userExists(userId);
+      }
+
+      // 5. Completed Coping Practice Sessions
+      match /practiceSessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(sessionId)
+          && isValidPracticeSession(incoming(), userId)
+          && incoming().createdAt == request.time
+          && userExists(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(sessionId) && userExists(userId);
+      }
+
+      // 6. Private Companion Conversation Messages
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(messageId)
+          && isValidCompanionMessage(incoming(), userId)
+          && incoming().createdAt == request.time
+          && userExists(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && userExists(userId);
+      }
+    }
+  }
+}

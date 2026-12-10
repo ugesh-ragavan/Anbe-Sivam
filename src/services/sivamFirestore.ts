@@ -1,0 +1,535 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { firestoreDb, handleFirestoreError, OperationType } from '../firebase';
+import type {
+  AvatarStyle,
+  CompanionSettings,
+  CountryCode,
+  ExerciseCategory,
+  JournalEntry,
+  MemoryCategory,
+  MemoryItem,
+  MoodCheckIn,
+  MoodEmotion,
+  PracticeSessionRecord,
+  SivamDatabase,
+  TranscriptEntry,
+  UserProfile,
+} from '../types';
+import { detectDefaultCountryCode } from './crisisController';
+
+export const MAX_CLOUD_MESSAGES = 80;
+
+const VALID_ID_RE = /[^a-zA-Z0-9_-]/g;
+
+export function safeId(raw: string, prefix = 'item'): string {
+  const cleaned = String(raw || '')
+    .replace(VALID_ID_RE, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 120);
+  return cleaned || `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function clampStr(val: unknown, maxLen: number): string {
+  return String(val ?? '').trim().slice(0, maxLen);
+}
+
+function tsToIso(ts: unknown, fallback = new Date().toISOString()): string {
+  if (ts instanceof Timestamp) return ts.toDate().toISOString();
+  if (typeof ts === 'string' && ts.trim()) return ts;
+  return fallback;
+}
+
+export function createEmptySivamDb(params: {
+  name: string;
+  email: string;
+}): SivamDatabase {
+  const defaultCountry = detectDefaultCountryCode();
+  return {
+    profile: {
+      name: clampStr(params.name || params.email.split('@')[0] || 'Friend', 120),
+      email: clampStr(params.email, 200),
+      adultConfirmed: false,
+      disclosureAcceptedAt: null,
+      countryCode: defaultCountry,
+      preferredLanguage: 'auto',
+      onboardingCompleted: false,
+    },
+    settings: {
+      voiceName: 'Zephyr',
+      speechLanguage: 'auto',
+      avatarStyle: 'sivam_rive',
+      speakResponses: true,
+      memoryEnabled: true,
+      askPermissionBeforeAdvice: true,
+      reducedMotion: false,
+      customRivUrl: '',
+      customGlbUrl: '',
+    },
+    memories: [],
+    moodCheckIns: [],
+    journalEntries: [],
+    practiceSessions: [],
+    nextSteps: [],
+    messages: [],
+  };
+}
+
+export async function loadSivamWorkspaceCloud(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+}): Promise<SivamDatabase> {
+  const { uid, email, displayName } = params;
+  const userPath = `users/${uid}`;
+  const userRef = doc(firestoreDb, 'users', uid);
+
+  let userSnap;
+  try {
+    userSnap = await getDoc(userRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, userPath);
+  }
+
+  if (!userSnap.exists()) {
+    const initial = createEmptySivamDb({
+      name: displayName || email.split('@')[0] || 'Friend',
+      email,
+    });
+    try {
+      await setDoc(userRef, {
+        ownerId: uid,
+        name: initial.profile.name,
+        email: initial.profile.email,
+        adultConfirmed: false,
+        disclosureAcceptedAt: null,
+        countryCode: initial.profile.countryCode,
+        preferredLanguage: initial.profile.preferredLanguage,
+        onboardingCompleted: false,
+        voiceName: initial.settings.voiceName,
+        speechLanguage: initial.settings.speechLanguage,
+        avatarStyle:
+          initial.settings.avatarStyle === 'sivam_rive' ||
+          initial.settings.avatarStyle === 'sivam_curly' ||
+          initial.settings.avatarStyle === 'sivam_3d'
+            ? 'minimal_boy'
+            : initial.settings.avatarStyle,
+        speakResponses: initial.settings.speakResponses,
+        memoryEnabled: initial.settings.memoryEnabled,
+        askPermissionBeforeAdvice: initial.settings.askPermissionBeforeAdvice,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, userPath);
+    }
+    return initial;
+  }
+
+  const u = userSnap.data() as Record<string, unknown>;
+  const validCountries = new Set<CountryCode>(['IN', 'US', 'UK', 'CA', 'AU', 'SG', 'MY', 'AE', 'EU', 'INTL']);
+  const countryCode: CountryCode = validCountries.has(u.countryCode as CountryCode)
+    ? (u.countryCode as CountryCode)
+    : detectDefaultCountryCode();
+
+  const profile: UserProfile = {
+    name: clampStr(u.name || displayName || 'Friend', 120),
+    email: clampStr(u.email || email, 200),
+    adultConfirmed: Boolean(u.adultConfirmed),
+    disclosureAcceptedAt: typeof u.disclosureAcceptedAt === 'string' ? u.disclosureAcceptedAt : null,
+    countryCode,
+    preferredLanguage:
+      u.preferredLanguage === 'en-US' || u.preferredLanguage === 'en-IN' || u.preferredLanguage === 'ta-IN'
+        ? u.preferredLanguage
+        : 'auto',
+    onboardingCompleted: Boolean(u.onboardingCompleted),
+  };
+
+  const settings: CompanionSettings = {
+    voiceName: clampStr(u.voiceName || 'Zephyr', 40),
+    speechLanguage:
+      u.speechLanguage === 'ta-IN' || u.speechLanguage === 'en-IN' || u.speechLanguage === 'en-US'
+        ? u.speechLanguage
+        : 'auto',
+    avatarStyle: (() => {
+      try {
+        const localPref = window.localStorage.getItem('sivam_preferred_avatar_v1');
+        if (localPref === 'sivam_curly' || localPref === 'sivam_rive') {
+          if (u.avatarStyle === 'minimal_boy' || !u.avatarStyle) {
+            return localPref;
+          }
+        }
+      } catch {
+        // ignore storage access issues
+      }
+      return u.avatarStyle === 'minimal_boy' ||
+        u.avatarStyle === 'handsome_boy' ||
+        u.avatarStyle === 'cute_robot' ||
+        u.avatarStyle === 'holo_blob'
+        ? (u.avatarStyle as AvatarStyle)
+        : 'sivam_rive';
+    })(),
+    speakResponses: u.speakResponses !== false,
+    memoryEnabled: u.memoryEnabled !== false,
+    askPermissionBeforeAdvice: u.askPermissionBeforeAdvice !== false,
+    reducedMotion: Boolean(u.reducedMotion),
+    customRivUrl: typeof u.customRivUrl === 'string' ? clampStr(u.customRivUrl, 500) : '',
+    customGlbUrl: typeof u.customGlbUrl === 'string' ? clampStr(u.customGlbUrl, 500) : '',
+  };
+
+  const loadSubcollection = async (sub: string, cap: number) => {
+    const colPath = `users/${uid}/${sub}`;
+    try {
+      const q = query(collection(firestoreDb, 'users', uid, sub), where('ownerId', '==', uid), limit(cap));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, colPath);
+    }
+  };
+
+  const [memDocs, moodDocs, journalDocs, practiceDocs, msgDocs] = await Promise.all([
+    loadSubcollection('memories', 100),
+    loadSubcollection('moodCheckIns', 150),
+    loadSubcollection('journalEntries', 150),
+    loadSubcollection('practiceSessions', 150),
+    loadSubcollection('messages', MAX_CLOUD_MESSAGES),
+  ]);
+
+  const memories: MemoryItem[] = memDocs
+    .map(({ id, data }) => ({
+      id,
+      text: clampStr(data.text, 280),
+      category:
+        data.category === 'boundary' || data.category === 'coping' || data.category === 'context'
+          ? (data.category as MemoryCategory)
+          : 'preference',
+      createdAt: tsToIso(data.createdAt),
+      updatedAt: tsToIso(data.updatedAt),
+    }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+  const moodCheckIns: MoodCheckIn[] = moodDocs
+    .map(({ id, data }) => ({
+      id,
+      emotion: String(data.emotion || 'calm') as MoodEmotion,
+      intensity: Math.max(1, Math.min(10, Number(data.intensity) || 5)),
+      note: clampStr(data.note, 600),
+      tags: Array.isArray(data.tags) ? data.tags.map((t) => clampStr(t, 32)).filter(Boolean).slice(0, 4) : [],
+      createdAt: tsToIso(data.createdAt),
+    }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const journalEntries: JournalEntry[] = journalDocs
+    .map(({ id, data }) => ({
+      id,
+      title: clampStr(data.title || 'Private Reflection', 140),
+      content: clampStr(data.content, 6000),
+      moodEmotion: typeof data.moodEmotion === 'string' ? (data.moodEmotion as MoodEmotion) : null,
+      moodIntensity: typeof data.moodIntensity === 'number' ? data.moodIntensity : null,
+      followUpQuestions: Array.isArray(data.followUpQuestions)
+        ? data.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5)
+        : [],
+      createdAt: tsToIso(data.createdAt),
+      updatedAt: tsToIso(data.updatedAt),
+    }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  const practiceSessions: PracticeSessionRecord[] = practiceDocs
+    .map(({ id, data }) => ({
+      id,
+      exerciseId: clampStr(data.exerciseId, 80),
+      exerciseTitle: clampStr(data.exerciseTitle, 140),
+      category: String(data.category || 'grounding') as ExerciseCategory,
+      durationMinutes: Math.max(1, Math.min(60, Number(data.durationMinutes) || 3)),
+      reflectionNote: clampStr(data.reflectionNote, 1200),
+      beforeMood: typeof data.beforeMood === 'string' ? (data.beforeMood as MoodEmotion) : null,
+      afterFeeling: typeof data.afterFeeling === 'string' ? clampStr(data.afterFeeling, 200) : undefined,
+      completedAt: typeof data.completedAt === 'string' ? data.completedAt : tsToIso(data.createdAt),
+    }))
+    .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+
+  const messages: TranscriptEntry[] = msgDocs
+    .map(({ id, data }) => ({
+      id,
+      role:
+        data.role === 'user' || data.role === 'system'
+          ? (data.role as 'user' | 'system')
+          : ('assistant' as const),
+      text: clampStr(data.text, 6000),
+      timestamp: tsToIso(data.createdAt),
+      mode: data.mode === 'practice' ? ('practice' as const) : ('reflect' as const),
+      toolsUsed: Array.isArray(data.toolsUsed)
+        ? data.toolsUsed.map((t) => clampStr(t, 80)).filter(Boolean).slice(0, 10)
+        : undefined,
+      crisisFlag: Boolean(data.crisisFlag),
+    }))
+    .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+  return {
+    profile,
+    settings,
+    memories,
+    moodCheckIns,
+    journalEntries,
+    practiceSessions,
+    nextSteps: [],
+    messages,
+  };
+}
+
+export async function updateProfileCloud(uid: string, profile: Partial<UserProfile>): Promise<void> {
+  const path = `users/${uid}`;
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (profile.name !== undefined) payload.name = clampStr(profile.name, 120) || 'Friend';
+  if (profile.email !== undefined) payload.email = clampStr(profile.email, 200);
+  if (profile.adultConfirmed !== undefined) payload.adultConfirmed = Boolean(profile.adultConfirmed);
+  if (profile.disclosureAcceptedAt !== undefined) {
+    payload.disclosureAcceptedAt = profile.disclosureAcceptedAt
+      ? clampStr(profile.disclosureAcceptedAt, 40)
+      : null;
+  }
+  if (profile.countryCode !== undefined) payload.countryCode = profile.countryCode;
+  if (profile.preferredLanguage !== undefined) payload.preferredLanguage = profile.preferredLanguage;
+  if (profile.onboardingCompleted !== undefined) payload.onboardingCompleted = Boolean(profile.onboardingCompleted);
+
+  try {
+    await updateDoc(doc(firestoreDb, 'users', uid), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateSettingsCloud(
+  uid: string,
+  settings: Partial<CompanionSettings> & { countryCode?: CountryCode; preferredLanguage?: UserProfile['preferredLanguage'] }
+): Promise<void> {
+  const path = `users/${uid}`;
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (settings.voiceName !== undefined) payload.voiceName = clampStr(settings.voiceName, 40) || 'Zephyr';
+  if (settings.speechLanguage !== undefined) payload.speechLanguage = settings.speechLanguage;
+  if (settings.avatarStyle !== undefined) {
+    try {
+      window.localStorage.setItem('sivam_preferred_avatar_v1', settings.avatarStyle);
+    } catch {
+      // ignore storage access issues
+    }
+    payload.avatarStyle =
+      settings.avatarStyle === 'sivam_rive' ||
+      settings.avatarStyle === 'sivam_curly' ||
+      settings.avatarStyle === 'sivam_3d'
+        ? 'minimal_boy'
+        : settings.avatarStyle;
+  }
+  if (settings.speakResponses !== undefined) payload.speakResponses = Boolean(settings.speakResponses);
+  if (settings.memoryEnabled !== undefined) payload.memoryEnabled = Boolean(settings.memoryEnabled);
+  if (settings.askPermissionBeforeAdvice !== undefined) {
+    payload.askPermissionBeforeAdvice = Boolean(settings.askPermissionBeforeAdvice);
+  }
+  if (settings.countryCode !== undefined) payload.countryCode = settings.countryCode;
+  if (settings.preferredLanguage !== undefined) payload.preferredLanguage = settings.preferredLanguage;
+
+  try {
+    await updateDoc(doc(firestoreDb, 'users', uid), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function createMemoryCloud(uid: string, item: MemoryItem): Promise<void> {
+  const docId = safeId(item.id, 'mem');
+  const path = `users/${uid}/memories/${docId}`;
+  try {
+    await setDoc(doc(firestoreDb, 'users', uid, 'memories', docId), {
+      ownerId: uid,
+      text: clampStr(item.text, 280),
+      category: item.category,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateMemoryCloud(
+  uid: string,
+  memoryId: string,
+  patch: { text: string; category: MemoryCategory }
+): Promise<void> {
+  const docId = safeId(memoryId, 'mem');
+  const path = `users/${uid}/memories/${docId}`;
+  try {
+    await updateDoc(doc(firestoreDb, 'users', uid, 'memories', docId), {
+      text: clampStr(patch.text, 280),
+      category: patch.category,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMemoryCloud(uid: string, memoryId: string): Promise<void> {
+  const docId = safeId(memoryId, 'mem');
+  const path = `users/${uid}/memories/${docId}`;
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'memories', docId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function createMoodCheckInCloud(uid: string, entry: MoodCheckIn): Promise<void> {
+  const docId = safeId(entry.id, 'mood');
+  const path = `users/${uid}/moodCheckIns/${docId}`;
+  try {
+    await setDoc(doc(firestoreDb, 'users', uid, 'moodCheckIns', docId), {
+      ownerId: uid,
+      emotion: entry.emotion,
+      intensity: Math.max(1, Math.min(10, Math.round(entry.intensity))),
+      note: clampStr(entry.note, 600),
+      tags: entry.tags.map((t) => clampStr(t, 32)).filter(Boolean).slice(0, 4),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteMoodCheckInCloud(uid: string, moodId: string): Promise<void> {
+  const docId = safeId(moodId, 'mood');
+  const path = `users/${uid}/moodCheckIns/${docId}`;
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'moodCheckIns', docId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function createJournalEntryCloud(uid: string, entry: JournalEntry): Promise<void> {
+  const docId = safeId(entry.id, 'journal');
+  const path = `users/${uid}/journalEntries/${docId}`;
+  try {
+    await setDoc(doc(firestoreDb, 'users', uid, 'journalEntries', docId), {
+      ownerId: uid,
+      title: clampStr(entry.title, 140) || 'Private Reflection',
+      content: clampStr(entry.content, 6000),
+      moodEmotion: entry.moodEmotion ?? null,
+      moodIntensity:
+        typeof entry.moodIntensity === 'number'
+          ? Math.max(1, Math.min(10, Math.round(entry.moodIntensity)))
+          : null,
+      followUpQuestions: entry.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateJournalEntryCloud(
+  uid: string,
+  entry: JournalEntry
+): Promise<void> {
+  const docId = safeId(entry.id, 'journal');
+  const path = `users/${uid}/journalEntries/${docId}`;
+  try {
+    await updateDoc(doc(firestoreDb, 'users', uid, 'journalEntries', docId), {
+      title: clampStr(entry.title, 140) || 'Private Reflection',
+      content: clampStr(entry.content, 6000),
+      moodEmotion: entry.moodEmotion ?? null,
+      moodIntensity:
+        typeof entry.moodIntensity === 'number'
+          ? Math.max(1, Math.min(10, Math.round(entry.moodIntensity)))
+          : null,
+      followUpQuestions: entry.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteJournalEntryCloud(uid: string, entryId: string): Promise<void> {
+  const docId = safeId(entryId, 'journal');
+  const path = `users/${uid}/journalEntries/${docId}`;
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'journalEntries', docId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function createPracticeSessionCloud(
+  uid: string,
+  record: PracticeSessionRecord
+): Promise<void> {
+  const docId = safeId(record.id, 'practice');
+  const path = `users/${uid}/practiceSessions/${docId}`;
+  try {
+    await setDoc(doc(firestoreDb, 'users', uid, 'practiceSessions', docId), {
+      ownerId: uid,
+      exerciseId: clampStr(record.exerciseId, 80),
+      exerciseTitle: clampStr(record.exerciseTitle, 140),
+      category: record.category,
+      durationMinutes: Math.max(1, Math.min(60, Math.round(record.durationMinutes))),
+      reflectionNote: clampStr(record.reflectionNote, 1200),
+      beforeMood: record.beforeMood ?? null,
+      afterFeeling: record.afterFeeling ? clampStr(record.afterFeeling, 200) : null,
+      completedAt: clampStr(record.completedAt, 40),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function appendMessageCloud(uid: string, entry: TranscriptEntry): Promise<void> {
+  const docId = safeId(entry.id, 'msg');
+  const path = `users/${uid}/messages/${docId}`;
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    role: entry.role,
+    text: clampStr(entry.text, 6000) || '...',
+    mode: entry.mode === 'practice' ? 'practice' : 'reflect',
+    crisisFlag: Boolean(entry.crisisFlag),
+    createdAt: serverTimestamp(),
+  };
+  if (entry.toolsUsed && entry.toolsUsed.length > 0) {
+    payload.toolsUsed = entry.toolsUsed.map((t) => clampStr(t, 80)).slice(0, 10);
+  }
+  try {
+    await setDoc(doc(firestoreDb, 'users', uid, 'messages', docId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteAllUserDataCloud(uid: string): Promise<void> {
+  const subcollections = ['memories', 'moodCheckIns', 'journalEntries', 'practiceSessions', 'messages'];
+  for (const sub of subcollections) {
+    const colPath = `users/${uid}/${sub}`;
+    try {
+      const q = query(collection(firestoreDb, 'users', uid, sub), where('ownerId', '==', uid), limit(300));
+      const snap = await getDocs(q);
+      await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, colPath);
+    }
+  }
+}
