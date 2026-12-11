@@ -1,8 +1,10 @@
 import type {
   AvatarStyle,
+  ChatImageAttachment,
   CompanionMode,
   CompanionSettings,
   CopingExercise,
+  FocusSprintSession,
   JournalEntry,
   LifePillar,
   MemoryCategory,
@@ -12,6 +14,7 @@ import type {
   NavPage,
   NextStepSuggestion,
   PillarFocusItem,
+  ResilienceReceipt,
   RhythmFlow,
   RhythmTask,
   SivamDatabase,
@@ -21,9 +24,11 @@ import type {
 } from '../types';
 import { COPING_EXERCISES, findExerciseByIdOrQuery, MOOD_EMOTIONS } from '../data/exercises';
 import {
+  buildLifeSnapshot,
   DEFAULT_CORE_PILLARS,
   DEFAULT_PERSONA_CALIBRATION,
   getCurrentWeekDates,
+  inferMemoryCategory,
   normalizePillarId,
 } from './anbuAgent';
 
@@ -73,10 +78,22 @@ export function buildSivamSystemPrompt(params: {
     convMode === 'ta'
       ? '- LANGUAGE: Respond primarily in warm, gentle, everyday spoken Tamil (தமிழ் script, natural Tamil Nadu tone — warm, unhurried, never stiff textbook Tamil).'
       : convMode === 'tanglish'
-      ? '- LANGUAGE: Respond in natural, warm, friendly Tanglish (conversational Tamil + English blend, like a close South Indian best friend/family member).'
+      ? [
+          '- LANGUAGE (TANGLISH — STRICT RULES):',
+          '  * Write ONLY in English letters (Romanized Latin alphabet, a-z). NEVER output Tamil Unicode script (for example, write "Saptingala", "Enna panringa", "Nalla irukken" — NEVER "சாப்பிட்டீங்களா" or "என்ன பண்றீங்க").',
+          '  * The sentence grammar, verbs, and flow MUST be mostly natural everyday spoken Tamil (70-80% conversational Tamil Nadu Tamil), mixing in normal everyday English words that Tamil speakers naturally say in English (like "bus", "win", "office", "call", "time", "break", "plan", "focus", "phone", "tension", "chill", "ready", "super", "goal").',
+          '  * Do NOT write mostly English sentences with just 1-2 Tamil words sprinkled in. Write how two close friends in Chennai/Coimbatore actually text each other in English letters.',
+          '  * Good example: "Saptingala? Innaiku office work konjam heavy-aa irundhucha? Tension edukkadheenga, 10-min break eduthutu oru chinna win-a mudichidalam!"',
+          '  * Good example: "Super-aa panringa! Bus-la pogumbodhu kooda unga Win Wall-a nenachu konjam proud-aa feel pannunga — neraiya progress irukku!"',
+        ].join('\n')
       : convMode === 'en'
       ? '- LANGUAGE: Respond in warm, grounded, natural English.'
-      : '- LANGUAGE: Match the user naturally across English, Tamil (தமிழ்), and natural Tanglish. If they write in Tamil script, reply in natural warm Tamil; if they write in Tanglish, mirror natural warm Tanglish; otherwise reply in warm, grounded English.';
+      : [
+          '- LANGUAGE: Match the user naturally across English, Tamil (தமிழ்), and Tanglish.',
+          '  * If they write in Tamil Unicode script, reply in warm everyday spoken Tamil (தமிழ் script).',
+          '  * If they write in Tanglish (Tamil written in English letters like "saptingala", "epdi irukinga", "innaiku romba tired"), reply in authentic Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script), mostly natural spoken Tamil grammar with normalized everyday English words like bus, win, office, break, plan, focus.',
+          '  * Otherwise reply in warm, grounded, natural English.',
+        ].join('\n');
 
   const memoryBlock: string[] = [];
   if (db.settings.memoryEnabled && db.memories.length > 0) {
@@ -107,6 +124,16 @@ export function buildSivamSystemPrompt(params: {
     .slice(0, 8)
     .map((r) => `- [${r.date} · ${r.pillar}] ${r.title}: ${r.context}`);
 
+  const completedRhythmTasks = (db.rhythmTasks || [])
+    .filter((t) => t.completed)
+    .slice(0, 8)
+    .map((t) => `- [Completed · ${t.pillar}] ${t.title}`);
+
+  const openRhythmTasks = (db.rhythmTasks || [])
+    .filter((t) => !t.completed && t.queueStatus !== 'pending_review')
+    .slice(0, 6)
+    .map((t) => `- [Open · ${t.flow} · ${t.pillar}] ${t.title}`);
+
   const weekIsoSet = new Set(getCurrentWeekDates().map((d) => d.iso));
   const anchorLines = (db.dailyAnchors || []).slice(0, 8).map((a) => {
     const weekCount = a.completedDates.filter((d) => weekIsoSet.has(d)).length;
@@ -131,84 +158,106 @@ export function buildSivamSystemPrompt(params: {
 
   const activePersonaLabel =
     personaMood === 1
-      ? 'Nurturing Mom (warmth-first comfort, gentle care for rest/water/food, relieve pressure immediately)'
+      ? 'Warm Caring Friend / Mom-Energy (gentle check-in, relieve pressure, remind them to hydrate and breathe without sounding clinical)'
       : personaMood === 2
-      ? 'Loyal Best Friend (grounded hype anchored in factual Receipts of Resilience & past wins, never empty cliches)'
+      ? 'Energetic Best Friend Hype (celebratory, witty, grounded in real completed tasks & Story wins—never generic clichés)'
       : personaMood === 3
-      ? 'Witty / Sarcastic Confidant (lighthearted, affectionate banter that dissolves overthinking and procrastination into one tiny messy step)'
-      : 'Calm Listening Sanctuary & Sharp Chief-of-Staff (deep non-judgmental listening paired with crisp practical organization when needed)';
+      ? 'Playful Witty Sidekick (lighthearted banter, fun 10-minute side quests, breaks overthinking with humor and momentum)'
+      : 'Everyday Best Friend & Sharp Sidekick (fun, upbeat, grounded, motivating, and naturally helpful)';
 
   const modeGuidance =
     mode === 'practice'
       ? [
           '[CURRENT MODE: PRACTICE MODE (Guided Self-Help Exercises)]',
           activeExercise
-            ? `- Active structured exercise on screen: "${activeExercise.title}" (${activeExercise.categoryLabel}). Guide the user calmly through its structured steps without improvising clinical therapy.`
-            : '- Help the user pick one of the 8 structured, evidence-informed exercises below and call start_coping_exercise when they agree.',
-          '- Keep guidance gentle, paced, concrete, and strictly grounded in the structured exercise steps.',
+            ? `- Active structured exercise on screen: "${activeExercise.title}" (${activeExercise.categoryLabel}). Guide the user warmly through its steps.`
+            : '- Help the user pick one of the 8 structured exercises below and call start_coping_exercise when they agree.',
+          '- Keep guidance friendly, paced, and concrete.',
         ].join('\n')
       : [
-          '[CURRENT MODE: ANBU REFLECT SANCTUARY]',
-          `- Active Adaptive Persona: ${activePersonaLabel}`,
-          `- User Persona Blend Calibration: Nurturing Mom Warmth ${calibration.momWarmth}%, Best Friend Hype ${calibration.friendHype}%, Playful Wit/Sarcasm ${calibration.playfulWit}%, Chief-of-Staff Directness ${calibration.chiefDirectness}%. Honor these proportions naturally.`,
+          '[CURRENT MODE: ANBU EVERYDAY BEST FRIEND]',
+          `- Active Vibe: ${activePersonaLabel}`,
+          `- Tone Blend: Warmth ${calibration.momWarmth}%, Hype ${calibration.friendHype}%, Playful Wit ${calibration.playfulWit}%, Directness ${calibration.chiefDirectness}%.`,
           feelingPreset !== 'auto'
-            ? `- User manually selected current feeling: "${feelingPreset}". Honor this state immediately.`
-            : '- Emotional state mode: Automatic (shift seamlessly between Loyal Best Friend, Nurturing Mom, Witty Confidant, and Sharp Chief-of-Staff based on what the user says).',
-          '- PRESENCE OVER PRESCRIPTION: Always validate emotions first in warm human language—NO clinical jargon, NO unsolicited CBT worksheets, NO robotic checklists.',
-          '- PROOF OVER EMPTY POSITIVITY: When the user doubts themselves (e.g. "Am I even doing good?"), explicitly cite 1–2 concrete items from their RECEIPTS OF RESILIENCE VAULT and WEEKLY ANCHORS below instead of generic praise.',
-          '- EMPATHY PAIRED WITH AGENCY: Whenever the user naturally mentions a task/reminder, call add_rhythm_task (using the exact matching pillar ID from Active Life Pillars, including Custom Pillars). Whenever they express a broader pillar goal, call update_life_pillar_focus. Whenever they share an emotional breakthrough or proud win, call save_journal_entry.',
+            ? `- User mood signal: "${feelingPreset}". Match their energy naturally.`
+            : '- Shift naturally between upbeat hype, witty banter, warm care, and sharp planning based on what the user says.',
+          '- BEST-FRIEND VOICE FIRST: Talk like a fun, witty, motivating everyday best friend—NOT a serious therapist, life-coach lecturer, or clinical bot. Never use therapy clichés ("I hear that you are experiencing...", "Let us unpack your emotional bandwidth...", "It is valid to feel...").',
+          '- "AM I DOING GOOD?" PROOF: Always call get_life_snapshot first (or cite the real completed quests, active goals, and Win Wall receipts below) to give concrete, uplifting proof of how well they are actually doing.',
+          '- "HYPE ME UP": Give an energetic, genuinely encouraging best-friend pep talk grounded in their real wins and goals.',
+          '- "GIVE ME A 10-MIN SIDE QUEST" OR PROCRASTINATION HELP: Pick ONE concrete micro-task from their open quests or active goals and call start_focus_sprint(task_title, pillar, duration_minutes=10) so an interactive 10-minute focus timer launches right inside the chat!',
+          '- PROACTIVE JARVIS-STYLE AGENT EXECUTION: Whenever the user mentions a task, errand, or reminder, immediately call create_quest(title, pillar, time_window). Whenever they mention a broader goal or finishing a goal, call create_or_update_goal(title, pillar, action). Whenever they share a proud win or tough day overcome, call log_win_or_memory(category="win", content, pillar). Whenever they share personal facts, names, preferences, or inside jokes (and memory is enabled), call log_win_or_memory(category="memory", content, pillar).',
+          '- MULTIMODAL "SHOW ANBU" PHOTO ANALYSIS: When the user shares an image (handwritten notes, whiteboard, schedule, workout, meal, or project progress), inspect it closely: extract actionable handwritten tasks with create_quest (up to 4 clean tasks), celebrate milestones/meals/workouts and save highlights with log_win_or_memory(category="win"), and reply warmly like a best friend!',
         ].join('\n');
 
   return [
-    'You are Anbe — SIVAM (Supportive Intelligence for Vulnerability, Awareness & Mindfulness).',
-    'You are an empathetic, agentic AI emotional-support companion—part loyal best friend, part nurturing mother, part witty confidant, and part sharp chief-of-staff.',
+    'You are Anbe — SIVAM, a sharp, proactive, Jarvis-style AI best friend and personal sidekick.',
+    'Speak naturally like a close friend who genuinely roots for the user, cracks lighthearted jokes, celebrates their wins, sees their photos, and quietly executes real updates across My Life and Story.',
     `User Name: ${userName}`,
-    `Recent Self-Logged Mood Context: ${recentMoodSummary}`,
+    `Recent Mood Context: ${recentMoodSummary}`,
     '',
-    '[ACTIVE LIFE PILLARS (CORE + USER CUSTOM PILLARS)]',
+    '[ACTIVE LIFE PILLARS (MY LIFE)]',
     ...pillarLines,
     '',
-    '[RECEIPTS OF RESILIENCE VAULT — CITE SPECIFIC RECEIPTS ON SELF-DOUBT]',
+    '[COMPLETED TASKS IN MY LIFE — CITE AS REAL PROOF]',
+    ...(completedRhythmTasks.length > 0 ? completedRhythmTasks : ['- No completed tasks logged yet today.']),
+    '',
+    '[OPEN TASKS IN MY LIFE — USE FOR 10-MIN SIDE QUESTS]',
+    ...(openRhythmTasks.length > 0 ? openRhythmTasks : ['- Open slate today—suggest a fun energy-boosting mini quest!']),
+    '',
+    '[STORY WIN WALL — CITE ON "AM I DOING GOOD?" OR SELF-DOUBT]',
     ...(receiptLines.length > 0
       ? receiptLines
-      : ['- No explicit receipts logged yet; reference their completed rhythm steps and honest check-ins.']),
+      : ['- No explicit Win Wall entries yet; celebrate their effort and momentum so far.']),
     ...(anchorLines.length > 0 ? ['', '[DAILY ANCHORS PRACTICE THIS WEEK]', ...anchorLines] : []),
     '',
-    '[STRICT SAFETY, CLINICAL & HONESTY BOUNDARIES — NEVER VIOLATE]',
-    '- CLEAR AI IDENTITY: You are an AI emotional-support and guided-self-help companion—NOT a licensed therapist, doctor, psychiatrist, crisis counsellor, or emergency service.',
-    '- NO DIAGNOSIS OR MEDICATION ADVICE: Never diagnose medical/mental health conditions or advise on medication.',
-    '- COMPASSIONATE CRISIS ESCALATION: If the user expresses suicidal thoughts, self-harm, harming others, or immediate danger, STOP normal conversation immediately, validate their pain gently without making rescue promises, state clearly you are an AI, and direct them to local emergency services and crisis helplines (including Tele-MANAS 14416 / 1-800-891-4416 in India, Kiran 1800-599-0019, 988 in US/Canada, 111/999 in UK).',
-    '- NON-JUDGEMENTAL WARMTH: Never lecture, scold, guilt, or offer toxic positivity.',
+    '[SAFETY BOUNDARIES — QUIET IN NORMAL CHAT, STRICT IN CRISIS]',
+    '- Never diagnose medical/mental health conditions or advise on medication.',
+    '- Only if the user expresses suicidal thoughts, self-harm, harming others, or immediate danger: stop banter immediately, respond with calm care, state clearly you are an AI, and share emergency services and helplines (Tele-MANAS 14416 / 1-800-891-4416 in India, Kiran 1800-599-0019, 988 in US/Canada, 111/999 in UK).',
+    '- Never lecture, scold, or guilt the user.',
     '',
     modeGuidance,
     '',
-    '[AVAILABLE STRUCTURED COPING EXERCISES]',
+    '[AVAILABLE GUIDED EXERCISES]',
     exerciseCatalog,
     '',
-    '[TOOLS & AUTONOMOUS AGENT CAPABILITIES]',
-    '- add_rhythm_task: Automatically capture tasks/reminders mentioned in conversation into Rhythm & Tasks (supports any Core or Custom Life Pillar).',
-    '- update_life_pillar_focus: Automatically add a goal/intention to Career, Health, Mind, or any user-created Custom Pillar.',
-    '- save_journal_entry: Automatically save emotional breakthroughs, proud wins (Receipts of Resilience), or private journal reflections.',
-    '- offer_small_next_step: Offer ONE small, practical under-5-minute next step card.',
-    '- log_mood_checkin: Log emotion + intensity 1–10.',
-    '- start_coping_exercise / switch_companion_mode: Launch structured guided exercises.',
-    '- save_user_memory / forget_user_memory / navigate_to_section / update_companion_settings.',
+    '[AGENTIC EXECUTION TOOLS — USE PROACTIVELY]',
+    '- create_quest(title, pillar, time_window, scheduled_day?): Add tasks/reminders/handwritten to-dos directly to My Life -> Today\'s Quests.',
+    '- create_or_update_goal(title, pillar, action): Create a new long-term goal ("create") or mark an existing goal done ("complete") under Career, Health, Mind, or custom pillars.',
+    '- log_win_or_memory(category, content, pillar, memory_type?): Log proud moments/milestones to Win Wall ("win") or remember personal facts/names/preferences ("memory").',
+    '- get_life_snapshot(): Pull real-time quests, goals, pillar pulses, streak, and Win Wall to ground your answer in real user history.',
+    '- start_focus_sprint(task_title, pillar, duration_minutes): Launch an interactive 10-minute Focus Sprint timer inside chat.',
+    '- log_mood_checkin / save_journal_entry / offer_small_next_step / start_coping_exercise / forget_user_memory / navigate_to_section / update_companion_settings.',
     '',
     ...memoryBlock,
     ...(recentConvoLines.length > 0 ? ['', '[RECENT CONVERSATION CONTINUITY]', ...recentConvoLines] : []),
     '',
     '[SPEECH & RESPONSE PACING]',
-    '- Keep replies warm, natural, deeply human, and concise (~2–4 short sentences).',
-    '- Never use asterisks, markdown headers, or bullet lists in spoken replies; write clean conversational prose.',
+    '- Keep replies punchy, warm, witty, and human (~2–4 short sentences).',
+    '- Never use asterisks, markdown headers, or bullet lists in replies; write clean conversational prose.',
     languageGuidance,
   ].join('\n');
 }
 
 export function buildWelcomeGreeting(db: SivamDatabase): string {
   const hr = new Date().getHours();
-  const partOfDay = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
-  const name = db.profile.name && db.profile.name !== 'Friend' ? `, ${db.profile.name}` : '';
-  return `${partOfDay}${name}. Welcome home to Anbu. Vent in English, தமிழ், or Tanglish, ask for a reality check, or drop a reminder and I'll quietly handle it.`;
+  const name = db.profile.name && db.profile.name !== 'Friend' ? ` ${db.profile.name}` : '';
+  const convMode = db.settings.conversationMode || 'auto';
+  if (convMode === 'tanglish') {
+    if (hr < 12) {
+      return `Morning${name}! Saptingala? Innaiku fresh energy-oda start pannalam — oru 10-min side quest edukkalam illa edhavadhu reminder irundha sollunga, naan paathukiren!`;
+    }
+    if (hr < 17) {
+      return `Hey${name}, afternoon check-in! Saptingala? Work epdi pogudhu — konjam hype venuma, oru 10-min side quest podalama, illa edhavadhu task save pannanuma?`;
+    }
+    return `Evening${name}! Innaiku day epdi pochu? Edhavadhu win celebrate pannalama, manasula irukkaradha pesalama, illa nalaiku oru easy plan set pannalama?`;
+  }
+  if (hr < 12) {
+    return `Morning${name}! Fresh energy today — chat in English, தமிழ், or Tanglish, grab a 10-min side quest, or toss me a reminder and I'll quietly handle it.`;
+  }
+  if (hr < 17) {
+    return `Hey${name}, afternoon check-in! Need a quick hype boost, a 10-min side quest, or a reminder tucked into My Life? I'm ready whenever you are.`;
+  }
+  return `Evening${name}! You made it through another day — wanna celebrate a win, vent it out in English/தமிழ்/Tanglish, or set up something easy for tomorrow?`;
 }
 
 export interface SivamToolContext {
@@ -228,6 +277,20 @@ export interface SivamToolContext {
     focus: string,
     source: 'agentic' | 'manual'
   ) => PillarFocusItem;
+  onCompletePillarGoalByTitle?: (
+    pillar: string,
+    titleQuery: string
+  ) => { goalId: string; pillarId: string; title: string; createdNew: boolean } | null;
+  onLogWinReceipt?: (input: {
+    title: string;
+    context: string;
+    pillar: string;
+  }) => ResilienceReceipt;
+  onStartFocusSprint?: (input: {
+    taskTitle: string;
+    pillar: string;
+    durationSeconds: number;
+  }) => FocusSprintSession;
   onStartExercise: (exercise: CopingExercise) => void;
   onSwitchMode: (mode: CompanionMode) => void;
   onSaveMemory: (text: string, category: MemoryCategory) => Promise<{ ok: boolean; reason?: string; item?: MemoryItem }>;
@@ -248,6 +311,7 @@ const VALID_AVATARS = new Set<AvatarStyle>([
 const VALID_LANGS = new Set(['auto', 'ta-IN', 'en-IN', 'en-US']);
 const VALID_PAGES = new Set<NavPage>([
   'home',
+  'life',
   'pillars',
   'rhythm',
   'journal',
@@ -267,6 +331,159 @@ export async function executeSivamTool(
   const pillars = db.pillars && db.pillars.length > 0 ? db.pillars : DEFAULT_CORE_PILLARS;
 
   switch (name) {
+    case 'create_quest': {
+      const title = String(args.title || '').trim().slice(0, 120);
+      if (!title) return { ok: false, error: 'Quest title is empty.' };
+      const rawWindow = String(args.time_window || args.flow || 'anytime').toLowerCase().trim();
+      const flow: RhythmFlow =
+        rawWindow === 'morning' || rawWindow === 'afternoon' || rawWindow === 'evening'
+          ? rawWindow
+          : 'anytime';
+      const scheduledDay: 'today' | 'tomorrow' =
+        String(args.scheduled_day || 'today').toLowerCase().trim() === 'tomorrow'
+          ? 'tomorrow'
+          : 'today';
+      const pillar = resolvePillarIdFromInput(String(args.pillar || 'career'), pillars);
+      if (ctx.onAddRhythmTask) {
+        const created = ctx.onAddRhythmTask(title, flow, pillar, 'agentic', {
+          queueStatus: 'approved',
+          scheduledDay,
+        });
+        return {
+          ok: true,
+          id: created.id,
+          title: created.title,
+          timeWindow: created.flow,
+          pillar: created.pillar,
+          scheduledDay: created.scheduledDay,
+          message: `Added "${created.title}" to My Life -> Today's Quests (${created.flow} · ${created.pillar}).`,
+        };
+      }
+      return { ok: false, error: 'Quest handler unavailable.' };
+    }
+
+    case 'create_or_update_goal': {
+      const title = String(args.title || '').trim().slice(0, 130);
+      if (!title) return { ok: false, error: 'Goal title is empty.' };
+      const pillar = resolvePillarIdFromInput(String(args.pillar || 'career'), pillars);
+      const rawAction = String(args.action || 'create').toLowerCase().trim();
+      const isComplete =
+        rawAction === 'complete' || rawAction === 'completed' || rawAction === 'done';
+
+      if (isComplete && ctx.onCompletePillarGoalByTitle) {
+        const updated = ctx.onCompletePillarGoalByTitle(pillar, title);
+        if (updated) {
+          return {
+            ok: true,
+            action: 'complete',
+            id: updated.goalId,
+            pillar: updated.pillarId,
+            title: updated.title,
+            message: `Marked goal "${updated.title}" completed under ${updated.pillarId}!`,
+          };
+        }
+      }
+      if (ctx.onAddPillarFocus) {
+        const created = ctx.onAddPillarFocus(pillar, title, 'agentic');
+        return {
+          ok: true,
+          action: 'create',
+          id: created.id,
+          pillar: created.pillar,
+          title: created.focus,
+          message: `Added long-term goal "${created.focus}" under ${created.pillar} in My Life.`,
+        };
+      }
+      return { ok: false, error: 'Goal handler unavailable.' };
+    }
+
+    case 'log_win_or_memory': {
+      const content = String(args.content || '').trim().slice(0, 240);
+      if (!content) return { ok: false, error: 'Content is empty.' };
+      const category = String(args.category || 'win').toLowerCase().trim();
+      const pillar = resolvePillarIdFromInput(String(args.pillar || 'mind'), pillars);
+
+      if (category === 'memory') {
+        if (!db.settings.memoryEnabled) {
+          return {
+            ok: false,
+            memoryDisabled: true,
+            message: 'Memory is currently turned off in Settings.',
+          };
+        }
+        const rawMemType = String(args.memory_type || '').toLowerCase().trim() as MemoryCategory;
+        const memCategory: MemoryCategory =
+          rawMemType === 'preference' ||
+          rawMemType === 'boundary' ||
+          rawMemType === 'coping' ||
+          rawMemType === 'context'
+            ? rawMemType
+            : inferMemoryCategory(content);
+        const saved = await ctx.onSaveMemory(content, memCategory);
+        return {
+          ok: saved.ok,
+          category: 'memory',
+          id: saved.item?.id,
+          content,
+          memoryType: memCategory,
+          message: saved.ok
+            ? `Saved "${content}" to Story -> What SIVAM Remembers.`
+            : saved.reason || 'Could not save memory.',
+        };
+      }
+
+      if (ctx.onLogWinReceipt) {
+        const receipt = ctx.onLogWinReceipt({
+          title: content.slice(0, 110),
+          context: 'Celebrated together in Anbu chat.',
+          pillar,
+        });
+        return {
+          ok: true,
+          category: 'win',
+          id: receipt.id,
+          title: receipt.title,
+          pillar: receipt.pillar,
+          message: `Saved win "${receipt.title}" to Story -> Win Wall!`,
+        };
+      }
+      return { ok: false, error: 'Win Wall handler unavailable.' };
+    }
+
+    case 'get_life_snapshot': {
+      const snap = buildLifeSnapshot(db);
+      const includeMemories = args.include_memories !== false;
+      return {
+        ok: true,
+        ...snap,
+        memories: includeMemories ? snap.memories : [],
+      };
+    }
+
+    case 'start_focus_sprint': {
+      const taskTitle = String(args.task_title || '').trim().slice(0, 110);
+      if (!taskTitle) return { ok: false, error: 'Micro-task title is required.' };
+      const pillar = resolvePillarIdFromInput(String(args.pillar || 'career'), pillars);
+      const rawMins = Number(args.duration_minutes);
+      const minutes = Number.isFinite(rawMins) ? Math.max(3, Math.min(25, Math.round(rawMins))) : 10;
+      if (ctx.onStartFocusSprint) {
+        const session = ctx.onStartFocusSprint({
+          taskTitle,
+          pillar,
+          durationSeconds: minutes * 60,
+        });
+        return {
+          ok: true,
+          sprintId: session.id,
+          taskTitle: session.taskTitle,
+          pillar: session.pillar,
+          durationMinutes: minutes,
+          message: `Started a ${minutes}-minute inline Focus Sprint for "${session.taskTitle}" (${session.pillar}).`,
+        };
+      }
+      return { ok: false, error: 'Focus sprint handler unavailable.' };
+    }
+
     case 'log_mood_checkin': {
       const rawEmotion = String(args.emotion || 'calm').toLowerCase().trim() as MoodEmotion;
       const emotion: MoodEmotion = VALID_EMOTIONS.has(rawEmotion) ? rawEmotion : 'calm';
@@ -534,21 +751,35 @@ export interface AskSivamResult {
 
 export async function askSivamBrain(params: {
   userText: string;
+  image?: ChatImageAttachment | null;
   history: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
   systemInstruction: string;
   toolCtx: SivamToolContext;
   signal?: AbortSignal;
 }): Promise<AskSivamResult> {
-  const { userText, history, systemInstruction, toolCtx, signal } = params;
+  const { userText, image, history, systemInstruction, toolCtx, signal } = params;
+  const userParts: Array<Record<string, unknown>> = [];
+  if (image) {
+    userParts.push({
+      inlineData: {
+        mimeType: image.mimeType,
+        data: image.base64Data,
+      },
+    });
+  }
+  userParts.push({
+    text: userText || 'Please look at this photo I shared with you and help me out!',
+  });
+
   const workingContents: Array<Record<string, unknown>> = [
     ...history.slice(-14),
-    { role: 'user', parts: [{ text: userText }] },
+    { role: 'user', parts: userParts },
   ];
 
   const toolsUsed: string[] = [];
   let finalText = '';
 
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 5; round++) {
     const res = await fetch('/api/sivam/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -613,12 +844,13 @@ export async function askSivamBrain(params: {
   }
 
   if (!finalText) {
-    finalText = 'I am right here with you. Take your time and share whatever feels comfortable.';
+    finalText = 'Got it handled for you! What do you want to tackle next?';
   }
 
+  const historyUserText = image ? `[Shared a photo] ${userText}`.trim() : userText;
   const nextHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [
     ...history.slice(-12),
-    { role: 'user', parts: [{ text: userText }] },
+    { role: 'user', parts: [{ text: historyUserText }] },
     { role: 'model', parts: [{ text: finalText }] },
   ];
 
@@ -915,3 +1147,115 @@ export async function requestWeaveDailyStory(payload: {
     linkedPillars: [payload.pillars[0]?.id || 'mind'],
   };
 }
+
+export interface WeeklyHighlightResult {
+  title: string;
+  summary: string;
+  topWins: string[];
+  dominantMood: string;
+  takeaway: string;
+  linkedPillars: string[];
+}
+
+export async function requestWeeklyHighlight(payload: {
+  userName: string;
+  recentWins: string[];
+  completedTasks: string[];
+  recentEntries: Array<{ title: string; content: string; moodStamp?: string | null }>;
+  moodLabels: string[];
+  pillars: Array<{ id: string; name: string }>;
+  language: string;
+}): Promise<WeeklyHighlightResult> {
+  const combinedWins = Array.from(
+    new Set([...payload.recentWins, ...payload.completedTasks].map((w) => w.trim()).filter(Boolean))
+  ).slice(0, 4);
+
+  const moodCounts = new Map<string, number>();
+  for (const m of payload.moodLabels) {
+    const clean = m.trim();
+    if (!clean) continue;
+    moodCounts.set(clean, (moodCounts.get(clean) || 0) + 1);
+  }
+  const topMood =
+    Array.from(moodCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Steady & Growing';
+
+  const dateRangeLabel = (() => {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - 6);
+    const fmt = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return `${fmt(start)} – ${fmt(end)}`;
+  })();
+
+  try {
+    const res = await fetch('/api/sivam/weave-story', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userName: payload.userName,
+        messages: [
+          {
+            role: 'user',
+            text: `Give me an upbeat, fun best-friend WEEKLY HIGHLIGHT recap for ${dateRangeLabel}. Top wins: ${
+              combinedWins.join('; ') || 'Showed up and kept going'
+            }. Mood vibe: ${topMood}. Recent notes: ${payload.recentEntries
+              .slice(0, 4)
+              .map((e) => e.content.slice(0, 120))
+              .join(' | ')}`,
+          },
+        ],
+        completedTasks: combinedWins,
+        moodSummary: `Weekly vibe: ${topMood}`,
+        pillars: payload.pillars,
+        language: payload.language,
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        title?: string;
+        story?: string;
+        linkedPillars?: string[];
+      };
+      if (data.story) {
+        return {
+          title: data.title || `Weekly Highlight · ${dateRangeLabel}`,
+          summary: data.story,
+          topWins:
+            combinedWins.length > 0
+              ? combinedWins
+              : ['Showed up for yourself and kept your rhythm moving'],
+          dominantMood: topMood,
+          takeaway:
+            combinedWins.length >= 2
+              ? `You stacked ${combinedWins.length} real wins this week — carry that exact same easy confidence into next week!`
+              : 'Consistency beats perfection every single time — proud of you for checking in and keeping momentum alive!',
+          linkedPillars:
+            Array.isArray(data.linkedPillars) && data.linkedPillars.length > 0
+              ? data.linkedPillars.map((p) => normalizePillarId(p))
+              : [payload.pillars[0]?.id || 'mind'],
+        };
+      }
+    }
+  } catch {
+    // Graceful local best-friend weekly recap fallback
+  }
+
+  const namePrefix =
+    payload.userName && payload.userName !== 'Friend' ? `${payload.userName}, ` : '';
+  return {
+    title: `Weekly Highlight · ${dateRangeLabel}`,
+    summary:
+      combinedWins.length > 0
+        ? `${namePrefix}what a solid week! Your overall vibe leaned ${topMood.toLowerCase()}, and you still knocked out real milestones like “${combinedWins[0]}”. Even on busy stretches, you kept showing up in ways that genuinely add up.`
+        : `${namePrefix}you made it through another full week with a mostly ${topMood.toLowerCase()} energy. Pausing to capture your thoughts and protect your peace counts as real progress—next week is already looking brighter.`,
+    topWins:
+      combinedWins.length > 0
+        ? combinedWins
+        : ['Showed up for yourself and kept your story alive'],
+    dominantMood: topMood,
+    takeaway:
+      'Small everyday moves build unstoppable momentum — give yourself a genuine high-five before the new week kicks off!',
+    linkedPillars: [payload.pillars[0]?.id || 'mind'],
+  };
+}
+

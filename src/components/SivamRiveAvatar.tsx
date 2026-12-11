@@ -32,15 +32,15 @@ export interface SivamRiveAvatarProps {
 }
 
 const ANIMATION_LABELS: Record<AvatarAnimationState, string> = {
-  idle: 'Here with you',
-  listening: 'Listening with you',
+  idle: 'Ready to chat',
+  listening: 'Listening...',
   thinking: 'Thinking...',
-  speaking: 'Speaking with you',
+  speaking: 'Chatting with you',
   guiding: 'Breathing with you',
-  completed: 'Saved quietly',
+  completed: 'Hyping you up!',
   paused: 'Paused',
   loading: 'Thinking...',
-  error: 'Here with you',
+  error: 'Ready to chat',
   safety: 'Safety support',
 };
 
@@ -524,6 +524,10 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
   const captionText =
     effectiveAnimationState === 'guiding' && breathCue
       ? `${breathCue} slowly`
+      : statusDetail.trim()
+      ? statusDetail.trim()
+      : effectiveAnimationState === 'speaking' && effectiveMood === 2
+      ? 'Hyping you up'
       : ANIMATION_LABELS[effectiveAnimationState];
 
   return (

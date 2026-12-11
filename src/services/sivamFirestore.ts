@@ -5,15 +5,19 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { firestoreDb, handleFirestoreError, OperationType } from '../firebase';
 import type {
+  ActivationCodeRecord,
+  AdminUserRecord,
   AvatarStyle,
   CompanionSettings,
   CountryCode,
@@ -31,8 +35,42 @@ import type {
 import { detectDefaultCountryCode } from './crisisController';
 
 export const MAX_CLOUD_MESSAGES = 80;
+export const ADMIN_EMAIL = 'its.me.ugesh@gmail.com';
+export const ADMIN_ACTIVATION_CODE = 'UG3010';
+export const USER_ACTIVATION_CODE = 'ANBU00';
 
 const VALID_ID_RE = /[^a-zA-Z0-9_-]/g;
+
+export function isAdminEmail(email?: string | null): boolean {
+  return String(email || '').trim().toLowerCase() === ADMIN_EMAIL;
+}
+
+export function normalizeActivationCode(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 32);
+}
+
+export function generateActivationCodeString(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const pick = (len: number) => {
+    let out = '';
+    const bytes = new Uint8Array(len);
+    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+      crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    for (let i = 0; i < len; i++) {
+      out += alphabet[bytes[i] % alphabet.length];
+    }
+    return out;
+  };
+  return `SIVAM-${pick(4)}-${pick(4)}`;
+}
 
 export function safeId(raw: string, prefix = 'item'): string {
   const cleaned = String(raw || '')
@@ -104,21 +142,31 @@ export async function loadSivamWorkspaceCloud(params: {
     handleFirestoreError(err, OperationType.GET, userPath);
   }
 
+  const userIsAdmin = isAdminEmail(email);
+
   if (!userSnap.exists()) {
     const initial = createEmptySivamDb({
       name: displayName || email.split('@')[0] || 'Friend',
       email,
     });
+    initial.profile.role = userIsAdmin ? 'admin' : 'member';
+    initial.profile.activated = userIsAdmin;
+    initial.profile.disabled = false;
+    initial.profile.activationCodeUsed = null;
+    if (userIsAdmin) {
+      initial.profile.adultConfirmed = true;
+      initial.profile.onboardingCompleted = true;
+    }
     try {
       await setDoc(userRef, {
         ownerId: uid,
         name: initial.profile.name,
         email: initial.profile.email,
-        adultConfirmed: false,
-        disclosureAcceptedAt: null,
+        adultConfirmed: initial.profile.adultConfirmed,
+        disclosureAcceptedAt: userIsAdmin ? new Date().toISOString() : null,
         countryCode: initial.profile.countryCode,
         preferredLanguage: initial.profile.preferredLanguage,
-        onboardingCompleted: false,
+        onboardingCompleted: initial.profile.onboardingCompleted,
         voiceName: initial.settings.voiceName,
         speechLanguage: initial.settings.speechLanguage,
         avatarStyle:
@@ -130,6 +178,10 @@ export async function loadSivamWorkspaceCloud(params: {
         speakResponses: initial.settings.speakResponses,
         memoryEnabled: initial.settings.memoryEnabled,
         askPermissionBeforeAdvice: initial.settings.askPermissionBeforeAdvice,
+        role: initial.profile.role,
+        activated: initial.profile.activated,
+        disabled: false,
+        activationCodeUsed: null,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -140,6 +192,27 @@ export async function loadSivamWorkspaceCloud(params: {
   }
 
   const u = userSnap.data() as Record<string, unknown>;
+  let activated = Boolean(u.activated) || userIsAdmin;
+  let role: 'member' | 'admin' =
+    userIsAdmin || u.role === 'admin' ? 'admin' : 'member';
+  let disabled = userIsAdmin ? false : Boolean(u.disabled);
+
+  if (userIsAdmin && (!u.activated || u.role !== 'admin' || u.disabled === true)) {
+    try {
+      await updateDoc(userRef, {
+        role: 'admin',
+        activated: true,
+        disabled: false,
+        updatedAt: serverTimestamp(),
+      });
+      activated = true;
+      role = 'admin';
+      disabled = false;
+    } catch {
+      // ignore if email not verified yet
+    }
+  }
+
   const validCountries = new Set<CountryCode>(['IN', 'US', 'UK', 'CA', 'AU', 'SG', 'MY', 'AE', 'EU', 'INTL']);
   const countryCode: CountryCode = validCountries.has(u.countryCode as CountryCode)
     ? (u.countryCode as CountryCode)
@@ -156,6 +229,10 @@ export async function loadSivamWorkspaceCloud(params: {
         ? u.preferredLanguage
         : 'auto',
     onboardingCompleted: Boolean(u.onboardingCompleted),
+    role,
+    activated,
+    disabled,
+    activationCodeUsed: typeof u.activationCodeUsed === 'string' ? u.activationCodeUsed : null,
   };
 
   const settings: CompanionSettings = {
@@ -189,6 +266,20 @@ export async function loadSivamWorkspaceCloud(params: {
     customRivUrl: typeof u.customRivUrl === 'string' ? clampStr(u.customRivUrl, 500) : '',
     customGlbUrl: typeof u.customGlbUrl === 'string' ? clampStr(u.customGlbUrl, 500) : '',
   };
+
+  // Respect Master Gate: if user is disabled, skip subcollection queries cleanly
+  if (disabled) {
+    return {
+      profile,
+      settings,
+      memories: [],
+      moodCheckIns: [],
+      journalEntries: [],
+      practiceSessions: [],
+      nextSteps: [],
+      messages: [],
+    };
+  }
 
   const loadSubcollection = async (sub: string, cap: number) => {
     const colPath = `users/${uid}/${sub}`;
@@ -532,4 +623,322 @@ export async function deleteAllUserDataCloud(uid: string): Promise<void> {
       handleFirestoreError(err, OperationType.DELETE, colPath);
     }
   }
+}
+
+/**
+ * Redeems either a built-in 6-character code (UG3010 -> admin, ANBU00 -> member)
+ * or an Admin-issued custom Activation Code from /activationCodes/{codeId}.
+ */
+export async function redeemActivationCodeCloud(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+  rawCode: string;
+}): Promise<{ ok: boolean; code?: string; role?: 'member' | 'admin'; error?: string }> {
+  const code = normalizeActivationCode(params.rawCode);
+  if (!code || code.length < 4 || code.length > 32 || !/^[A-Z0-9-]+$/.test(code)) {
+    return {
+      ok: false,
+      error: 'Please enter a valid 6-character activation code (e.g. ANBU00).',
+    };
+  }
+
+  const userRef = doc(firestoreDb, 'users', params.uid);
+  let userSnap;
+  try {
+    userSnap = await getDoc(userRef);
+  } catch {
+    userSnap = null;
+  }
+
+  if (userSnap?.exists()) {
+    const existingData = userSnap.data() as Record<string, unknown>;
+    if (existingData.disabled === true) {
+      return {
+        ok: false,
+        error: 'Your account has been disabled by an administrator. Contact your admin to restore access.',
+      };
+    }
+    if (existingData.activated === true) {
+      return {
+        ok: true,
+        code: typeof existingData.activationCodeUsed === 'string' ? existingData.activationCodeUsed : code,
+        role: existingData.role === 'admin' ? 'admin' : 'member',
+      };
+    }
+  }
+
+  const isBuiltInAdmin = code === ADMIN_ACTIVATION_CODE;
+  const isBuiltInUser = code === USER_ACTIVATION_CODE;
+  const isBuiltIn = isBuiltInAdmin || isBuiltInUser;
+
+  const codeRef = doc(firestoreDb, 'activationCodes', code);
+  let codeSnap = null;
+  try {
+    codeSnap = await getDoc(codeRef);
+  } catch (err) {
+    if (!isBuiltIn) {
+      console.error('[SIVAM] activation code lookup failed', err);
+      return { ok: false, error: 'Could not verify that activation code right now. Please try again.' };
+    }
+  }
+
+  let grantedRole: 'member' | 'admin' = isBuiltInAdmin ? 'admin' : 'member';
+  let hasFirestoreCodeDoc = false;
+  let usedCount = 0;
+
+  if (codeSnap && codeSnap.exists()) {
+    hasFirestoreCodeDoc = true;
+    const codeData = codeSnap.data() as Record<string, unknown>;
+    const isActive = codeData.active === true;
+    const maxUses = Number(codeData.maxUses) || 1;
+    usedCount = Number(codeData.usedCount) || 0;
+    if (!isActive) {
+      return { ok: false, error: 'This activation code has been paused by the admin.' };
+    }
+    if (usedCount >= maxUses) {
+      return { ok: false, error: 'This activation code has already reached its usage limit.' };
+    }
+    if (!isBuiltIn) {
+      grantedRole = codeData.grantsRole === 'admin' ? 'admin' : 'member';
+    }
+  } else if (!isBuiltIn) {
+    return { ok: false, error: 'Invalid activation code. Please check your 6-digit code and try again.' };
+  }
+
+  const batch = writeBatch(firestoreDb);
+
+  if (hasFirestoreCodeDoc) {
+    batch.update(codeRef, {
+      usedCount: usedCount + 1,
+      lastUsedBy: params.uid,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (userSnap?.exists()) {
+    batch.update(userRef, {
+      activated: true,
+      role: grantedRole,
+      disabled: false,
+      activationCodeUsed: code,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    const initial = createEmptySivamDb({
+      name: params.displayName || params.email.split('@')[0] || 'Friend',
+      email: params.email,
+    });
+    batch.set(userRef, {
+      ownerId: params.uid,
+      name: initial.profile.name,
+      email: initial.profile.email,
+      adultConfirmed: true,
+      disclosureAcceptedAt: new Date().toISOString(),
+      countryCode: initial.profile.countryCode,
+      preferredLanguage: initial.profile.preferredLanguage,
+      onboardingCompleted: true,
+      voiceName: initial.settings.voiceName,
+      speechLanguage: initial.settings.speechLanguage,
+      avatarStyle: 'minimal_boy',
+      speakResponses: initial.settings.speakResponses,
+      memoryEnabled: initial.settings.memoryEnabled,
+      askPermissionBeforeAdvice: initial.settings.askPermissionBeforeAdvice,
+      role: grantedRole,
+      activated: true,
+      disabled: false,
+      activationCodeUsed: code,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return { ok: true, code, role: grantedRole };
+  } catch (err) {
+    console.error('[SIVAM] activation commit failed', err);
+    return {
+      ok: false,
+      error: 'Could not activate account with that code. It may have been paused or already used.',
+    };
+  }
+}
+
+export async function listActivationCodesCloud(): Promise<ActivationCodeRecord[]> {
+  const path = 'activationCodes';
+  try {
+    const q = query(collection(firestoreDb, 'activationCodes'), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          code: clampStr(data.code || d.id, 32),
+          label: clampStr(data.label || '', 80),
+          createdBy: clampStr(data.createdBy || '', 128),
+          active: data.active === true,
+          maxUses: Math.max(1, Number(data.maxUses) || 1),
+          usedCount: Math.max(0, Number(data.usedCount) || 0),
+          grantsRole: data.grantsRole === 'admin' ? ('admin' as const) : ('member' as const),
+          lastUsedBy: typeof data.lastUsedBy === 'string' ? data.lastUsedBy : null,
+          createdAt: tsToIso(data.createdAt),
+          updatedAt: tsToIso(data.updatedAt),
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function createActivationCodeCloud(params: {
+  adminUid: string;
+  customCode?: string;
+  label?: string;
+  maxUses?: number;
+  grantsRole?: 'member' | 'admin';
+}): Promise<ActivationCodeRecord> {
+  const code = params.customCode
+    ? normalizeActivationCode(params.customCode)
+    : generateActivationCodeString();
+  if (!code || code.length < 4 || code.length > 32) {
+    throw new Error('Activation code must be 4–32 uppercase letters, numbers, or dashes.');
+  }
+  const maxUses = Math.max(1, Math.min(1000, Math.round(params.maxUses || 1)));
+  const label = clampStr(params.label || 'Member Invite', 80);
+  const grantsRole: 'member' | 'admin' = params.grantsRole === 'admin' ? 'admin' : 'member';
+  const path = `activationCodes/${code}`;
+  try {
+    await setDoc(doc(firestoreDb, 'activationCodes', code), {
+      code,
+      label,
+      createdBy: params.adminUid,
+      active: true,
+      maxUses,
+      usedCount: 0,
+      grantsRole,
+      lastUsedBy: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const nowIso = new Date().toISOString();
+    return {
+      code,
+      label,
+      createdBy: params.adminUid,
+      active: true,
+      maxUses,
+      usedCount: 0,
+      grantsRole,
+      lastUsedBy: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function toggleActivationCodeCloud(code: string, active: boolean): Promise<void> {
+  const cleanCode = normalizeActivationCode(code);
+  const path = `activationCodes/${cleanCode}`;
+  try {
+    await updateDoc(doc(firestoreDb, 'activationCodes', cleanCode), {
+      active: Boolean(active),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteActivationCodeCloud(code: string): Promise<void> {
+  const cleanCode = normalizeActivationCode(code);
+  const path = `activationCodes/${cleanCode}`;
+  try {
+    await deleteDoc(doc(firestoreDb, 'activationCodes', cleanCode));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Admin-only: lists registered user accounts so the Admin can inspect and enable/disable access.
+ */
+export async function listAllUsersCloud(): Promise<AdminUserRecord[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(firestoreDb, 'users'), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        const email = clampStr(data.email || '', 200);
+        const primaryAdmin = isAdminEmail(email);
+        return {
+          uid: d.id,
+          name: clampStr(data.name || email.split('@')[0] || 'Friend', 120),
+          email,
+          role: primaryAdmin || data.role === 'admin' ? ('admin' as const) : ('member' as const),
+          activated: primaryAdmin || Boolean(data.activated),
+          disabled: primaryAdmin ? false : Boolean(data.disabled),
+          activationCodeUsed:
+            typeof data.activationCodeUsed === 'string' ? data.activationCodeUsed : null,
+          createdAt: tsToIso(data.createdAt),
+          updatedAt: tsToIso(data.updatedAt),
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+/**
+ * Admin-only: enables/disables a user's access or updates their activation/role status.
+ */
+export async function updateUserAccessCloud(
+  targetUid: string,
+  patch: { disabled?: boolean; activated?: boolean; role?: 'member' | 'admin' }
+): Promise<void> {
+  const cleanUid = safeId(targetUid, 'user');
+  const path = `users/${cleanUid}`;
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (patch.disabled !== undefined) payload.disabled = Boolean(patch.disabled);
+  if (patch.activated !== undefined) payload.activated = Boolean(patch.activated);
+  if (patch.role !== undefined) payload.role = patch.role === 'admin' ? 'admin' : 'member';
+  try {
+    await updateDoc(doc(firestoreDb, 'users', cleanUid), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Subscribes to the current signed-in user's root doc so Admin enable/disable or role changes
+ * take effect in real time without needing a manual page refresh.
+ */
+export function subscribeUserAccessCloud(
+  uid: string,
+  onChange: (access: { activated: boolean; disabled: boolean; role: 'member' | 'admin' }) => void
+): () => void {
+  const userRef = doc(firestoreDb, 'users', uid);
+  return onSnapshot(
+    userRef,
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data() as Record<string, unknown>;
+      const email = String(data.email || '');
+      const primaryAdmin = isAdminEmail(email);
+      onChange({
+        activated: primaryAdmin || Boolean(data.activated),
+        disabled: primaryAdmin ? false : Boolean(data.disabled),
+        role: primaryAdmin || data.role === 'admin' ? 'admin' : 'member',
+      });
+    },
+    (err) => {
+      console.warn('[SIVAM] user access listener warning:', err);
+    }
+  );
 }

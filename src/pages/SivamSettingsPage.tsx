@@ -1,35 +1,39 @@
 import React, { useState } from 'react';
 import {
   BellOff,
-  Box,
   Check,
-  Clock,
   Cloud,
+  Copy,
   Download,
   FileJson,
   FileText,
-  Globe,
-  HeartHandshake,
+  KeyRound,
   LogOut,
   Mic,
-  PhoneCall,
+  PauseCircle,
   Play,
+  PlayCircle,
   Plus,
-  RotateCcw,
+  RefreshCw,
+  Search,
   ShieldAlert,
-  Sliders,
-  Sparkles,
+  ShieldCheck,
+  Ticket,
   Trash2,
-  Upload,
-  User,
+  Tv,
+  UserCheck,
+  UserX,
+  Users,
   Volume2,
 } from 'lucide-react';
 import type {
+  ActivationCodeRecord,
+  AdminUserRecord,
   AvatarStyle,
   CheckInSchedule,
   CompanionSettings,
   ConversationLanguageMode,
-  CountryCode,
+  MicInputMode,
   NavPage,
   PersonaCalibration,
   SivamDatabase,
@@ -37,20 +41,49 @@ import type {
   TrustedContact,
   UserProfile,
 } from '../types';
-import { CRISIS_DIRECTORIES } from '../services/crisisController';
+import {
+  ADMIN_ACTIVATION_CODE,
+  ADMIN_EMAIL,
+  USER_ACTIVATION_CODE,
+} from '../services/sivamFirestore';
 import {
   buildPersonaPreviewSample,
   DEFAULT_CHECKIN_SCHEDULE,
   DEFAULT_PERSONA_CALIBRATION,
+  detectToneBalancePreset,
+  SIVAM_VOICE_OPTIONS,
+  TONE_BALANCE_PRESETS,
+  type ToneBalancePreset,
 } from '../services/anbuAgent';
-import { PWAInstallButton } from '../components/PWAInstallButton';
 import { HerbaAvatar } from '../components/HerbaAvatar';
 
 export interface SivamSettingsPageProps {
   db: SivamDatabase;
   isSignedIn: boolean;
+  isAdmin?: boolean;
+  currentUid?: string;
+  userEmail?: string;
+  adminUsers?: AdminUserRecord[];
+  usersLoading?: boolean;
+  onRefreshUsers?: () => Promise<void>;
+  onUpdateUserAccess?: (
+    targetUid: string,
+    patch: { disabled?: boolean; activated?: boolean; role?: 'member' | 'admin' }
+  ) => Promise<void>;
+  activationCodes?: ActivationCodeRecord[];
+  codesLoading?: boolean;
+  onRefreshActivationCodes?: () => Promise<void>;
+  onCreateActivationCode?: (input: {
+    customCode?: string;
+    label: string;
+    maxUses: number;
+    grantsRole?: 'member' | 'admin';
+  }) => Promise<ActivationCodeRecord>;
+  onToggleActivationCode?: (code: string, active: boolean) => Promise<void>;
+  onDeleteActivationCode?: (code: string) => Promise<void>;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   onUpdateSettings: (patch: Partial<CompanionSettings>) => Promise<void>;
+  onChangeVoice?: (voiceName: string) => void;
   onOpenOptionalSignIn: () => void;
   onSignOut: () => void;
   onExportJson: () => void;
@@ -58,57 +91,39 @@ export interface SivamSettingsPageProps {
   onClearChatHistory: () => void;
   onWipeMemories: () => Promise<void>;
   onResetAllData: () => Promise<void>;
-  onSpeakPreview?: (text: string) => void;
+  onSpeakPreview?: (text: string, overrideVoiceName?: string) => void;
+  onOpenCrisisSupport?: () => void;
   onNavigate?: (page: NavPage) => void;
 }
 
-const AVATAR_OPTIONS: Array<{ id: AvatarStyle; label: string; description: string }> = [
-  {
-    id: 'sivam_rive',
-    label: 'SIVAM Classic · Wavy Hair (2D)',
-    description: 'Background-free 2D companion in terracotta tee with swept wavy hair, eye tracking & lip-sync',
-  },
-  {
-    id: 'sivam_curly',
-    label: 'SIVAM Warm · Curly Hair (2D)',
-    description: 'Background-free 2D companion in raglan baseball tee with curly hair, bright smile & lip-sync',
-  },
-  {
-    id: 'minimal_boy',
-    label: 'Warm Companion · Glasses (2D)',
-    description: 'Calm HerbaRAJ-style 2D friend with glasses & headphones',
-  },
-  {
-    id: 'handsome_boy',
-    label: 'Friendly Guide (2D)',
-    description: 'Expressive animated HerbaRAJ-style 2D portrait',
-  },
-  {
-    id: 'cute_robot',
-    label: 'Gentle Bot (2D)',
-    description: 'Soft glowing visor companion with warm expressions',
-  },
-  {
-    id: 'holo_blob',
-    label: 'Calm Aura (2D)',
-    description: 'Organic floating light orb synced to voice',
-  },
-];
-
-const VOICE_OPTIONS = [
-  { id: 'Zephyr', label: 'Zephyr · Warm & steady (Default)' },
-  { id: 'Aoede', label: 'Aoede · Soft & gentle' },
-  { id: 'Kore', label: 'Kore · Clear & calm' },
-  { id: 'Puck', label: 'Puck · Friendly & conversational' },
-  { id: 'Charon', label: 'Charon · Deep & grounded' },
-  { id: 'Fenrir', label: 'Fenrir · Reassuring & warm' },
+const AVATAR_OPTIONS: Array<{ id: AvatarStyle; label: string }> = [
+  { id: 'sivam_rive', label: 'SIVAM Classic · Wavy Hair' },
+  { id: 'sivam_curly', label: 'SIVAM Warm · Curly Hair' },
+  { id: 'minimal_boy', label: 'Warm Companion · Glasses' },
+  { id: 'handsome_boy', label: 'Friendly Guide' },
+  { id: 'cute_robot', label: 'Gentle Bot' },
+  { id: 'holo_blob', label: 'Calm Aura' },
 ];
 
 export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   db,
   isSignedIn,
+  isAdmin = false,
+  currentUid,
+  userEmail,
+  adminUsers = [],
+  usersLoading = false,
+  onRefreshUsers,
+  onUpdateUserAccess,
+  activationCodes = [],
+  codesLoading = false,
+  onRefreshActivationCodes,
+  onCreateActivationCode,
+  onToggleActivationCode,
+  onDeleteActivationCode,
   onUpdateProfile,
   onUpdateSettings,
+  onChangeVoice,
   onOpenOptionalSignIn,
   onSignOut,
   onExportJson,
@@ -117,32 +132,43 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   onWipeMemories,
   onResetAllData,
   onSpeakPreview,
-  onNavigate,
+  onOpenCrisisSupport,
 }) => {
   const [name, setName] = useState(db.profile.name);
-  const [countryCode, setCountryCode] = useState<CountryCode>(db.profile.countryCode);
-  const [savedProfile, setSavedProfile] = useState(false);
-  const [rivUrlInput, setRivUrlInput] = useState(db.settings.customRivUrl || '');
-  const [savedRiv, setSavedRiv] = useState(false);
+  const [savedName, setSavedName] = useState(false);
 
-  // Live Persona Preview state
+  // Live Tone Preview state
   const [previewMood, setPreviewMood] = useState<SivamMoodMode>(0);
   const [previewNonce, setPreviewNonce] = useState(0);
-  const [previewBubble, setPreviewBubble] = useState<{ text: string; label: string } | null>(null);
+  const [previewText, setPreviewText] = useState<string | null>(null);
 
-  // Trusted Contact composer
+  // Trusted Contact inputs
   const [contactName, setContactName] = useState('');
-  const [contactRelation, setContactRelation] = useState('');
   const [contactPhone, setContactPhone] = useState('');
 
-  // Confirmations for selective/full resets
+  // Admin Users management state
+  const [userSearch, setUserSearch] = useState('');
+  const [updatingUid, setUpdatingUid] = useState<string | null>(null);
+  const [userActionError, setUserActionError] = useState<string | null>(null);
+
+  // Admin Activation Code Generator state
+  const [codeLabel, setCodeLabel] = useState('');
+  const [customCode, setCustomCode] = useState('');
+  const [codeMaxUses, setCodeMaxUses] = useState<number>(1);
+  const [codeRole, setCodeRole] = useState<'member' | 'admin'>('member');
+  const [creatingCode, setCreatingCode] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
+  // Reset confirmation
   const [confirmAction, setConfirmAction] = useState<'chat' | 'memories' | 'all' | null>(null);
-  const [resetBanner, setResetBanner] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
 
   const calibration: PersonaCalibration = {
     ...DEFAULT_PERSONA_CALIBRATION,
     ...(db.settings.personaCalibration || {}),
   };
+  const activeTone: ToneBalancePreset = detectToneBalancePreset(calibration);
 
   const schedule: CheckInSchedule = {
     ...DEFAULT_CHECKIN_SCHEDULE,
@@ -151,16 +177,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
 
   const trustedContacts: TrustedContact[] = db.settings.trustedContacts || [];
   const convMode: ConversationLanguageMode = db.settings.conversationMode || 'auto';
-  const micLang = db.settings.micLanguage || 'en-IN';
-  const voiceRate = db.settings.voiceRate ?? 1.0;
-  const voicePitch = db.settings.voicePitch ?? 1.0;
-  const regionDir = CRISIS_DIRECTORIES[db.profile.countryCode] || CRISIS_DIRECTORIES.IN;
-
-  const updateCalibration = (patch: Partial<PersonaCalibration>) => {
-    void onUpdateSettings({
-      personaCalibration: { ...calibration, ...patch },
-    });
-  };
+  const micInputMode: MicInputMode = db.settings.micInputMode || 'auto';
+  const selectedVoice = db.settings.voiceName || 'Zephyr';
 
   const updateSchedule = (patch: Partial<CheckInSchedule>) => {
     void onUpdateSettings({
@@ -168,829 +186,1157 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     });
   };
 
-  const handleTestPersonaPreview = () => {
+  const handleSelectTone = (preset: ToneBalancePreset) => {
+    const found = TONE_BALANCE_PRESETS.find((t) => t.id === preset);
+    if (!found) return;
+    void onUpdateSettings({ personaCalibration: found.calibration });
+    const sample = buildPersonaPreviewSample(found.calibration, convMode, db.profile.name);
+    setPreviewMood(sample.moodMode);
+    setPreviewText(null);
+  };
+
+  const handlePreviewTone = () => {
     const sample = buildPersonaPreviewSample(calibration, convMode, db.profile.name);
     setPreviewMood(sample.moodMode);
     setPreviewNonce((n) => n + 1);
-    setPreviewBubble({ text: sample.text, label: sample.label });
-    if (db.settings.speakResponses && onSpeakPreview) {
+    setPreviewText(sample.text);
+    if (onSpeakPreview) {
       onSpeakPreview(sample.text);
     }
   };
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await onUpdateProfile({
-      name: name.trim() || 'Friend',
-      countryCode,
-    });
-    setSavedProfile(true);
-    window.setTimeout(() => setSavedProfile(false), 2400);
+  const handleTestVoice = () => {
+    const friendName = db.profile.name && db.profile.name !== 'Friend' ? db.profile.name : '';
+    const sampleText =
+      convMode === 'tanglish'
+        ? friendName
+          ? `Hey ${friendName}! Saptingala? Naan Anbu — innaiku chill-aa pesi super-aa plan pannalaam!`
+          : `Hey machan! Saptingala? Naan Anbu — innaiku chill-aa pesi super-aa plan pannalaam!`
+        : convMode === 'ta'
+        ? 'வணக்கம் நண்பா! நான் அன்பு — இன்னைக்கு உங்க நாள் எப்படி போகுது?'
+        : friendName
+        ? `Hey ${friendName}! I'm Anbu — ready to chat, hype you up, and tackle today together.`
+        : `Hey friend! I'm Anbu — ready to chat, hype you up, and tackle today together.`;
+    setPreviewNonce((n) => n + 1);
+    onSpeakPreview?.(sampleText, selectedVoice);
   };
 
-  const handleAddTrustedContact = (e: React.FormEvent) => {
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onUpdateProfile({ name: name.trim() || 'Friend' });
+    setSavedName(true);
+    window.setTimeout(() => setSavedName(false), 2000);
+  };
+
+  const handleAddContact = (e: React.FormEvent) => {
     e.preventDefault();
     if (!contactName.trim() || !contactPhone.trim() || trustedContacts.length >= 2) return;
-    const next: TrustedContact[] = [
-      ...trustedContacts,
-      {
-        id: `contact-${Date.now()}`,
-        name: contactName.trim(),
-        relation: contactRelation.trim() || 'Trusted Person',
-        phone: contactPhone.trim(),
-      },
-    ];
-    void onUpdateSettings({ trustedContacts: next });
+    void onUpdateSettings({
+      trustedContacts: [
+        ...trustedContacts,
+        {
+          id: `contact-${Date.now()}`,
+          name: contactName.trim(),
+          relation: 'Trusted Contact',
+          phone: contactPhone.trim(),
+        },
+      ],
+    });
     setContactName('');
-    setContactRelation('');
     setContactPhone('');
   };
 
-  const handleRemoveTrustedContact = (id: string) => {
+  const handleRemoveContact = (id: string) => {
     void onUpdateSettings({
       trustedContacts: trustedContacts.filter((c) => c.id !== id),
     });
   };
 
+  const handleGenerateCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCreateActivationCode) return;
+    setCodeError(null);
+    setCreatingCode(true);
+    try {
+      const created = await onCreateActivationCode({
+        customCode: customCode.trim() || undefined,
+        label: codeLabel.trim() || (codeRole === 'admin' ? 'Admin Invite' : 'Member Invite'),
+        maxUses: codeMaxUses,
+        grantsRole: codeRole,
+      });
+      setCodeLabel('');
+      setCustomCode('');
+      setCodeMaxUses(1);
+      setCodeRole('member');
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(created.code).catch(() => undefined);
+        setCopiedCode(created.code);
+        window.setTimeout(() => setCopiedCode(null), 2000);
+      }
+    } catch (err) {
+      setCodeError(err instanceof Error ? err.message : 'Failed to create activation code.');
+    } finally {
+      setCreatingCode(false);
+    }
+  };
+
+  const handleToggleUserDisabled = async (u: AdminUserRecord) => {
+    if (!onUpdateUserAccess) return;
+    setUserActionError(null);
+    setUpdatingUid(u.uid);
+    try {
+      await onUpdateUserAccess(u.uid, { disabled: !u.disabled });
+    } catch (err) {
+      setUserActionError(err instanceof Error ? err.message : 'Could not update user access.');
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
+
+  const handleApprovePendingUser = async (u: AdminUserRecord) => {
+    if (!onUpdateUserAccess) return;
+    setUserActionError(null);
+    setUpdatingUid(u.uid);
+    try {
+      await onUpdateUserAccess(u.uid, { activated: true, disabled: false });
+    } catch (err) {
+      setUserActionError(err instanceof Error ? err.message : 'Could not activate user.');
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
+
+  const filteredAdminUsers = adminUsers.filter((u) => {
+    const q = userSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.name.toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q) ||
+      (u.activationCodeUsed || '').toLowerCase().includes(q)
+    );
+  });
+
+  const handleCopyCode = (code: string) => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(code).catch(() => undefined);
+    }
+    setCopiedCode(code);
+    window.setTimeout(() => setCopiedCode(null), 1800);
+  };
+
   const handleConfirmReset = async () => {
     if (confirmAction === 'chat') {
       onClearChatHistory();
-      setResetBanner('Chat history cleared cleanly.');
+      setResetNotice('Chat history cleared.');
     } else if (confirmAction === 'memories') {
       await onWipeMemories();
-      setResetBanner('Learned memories wiped.');
+      setResetNotice('Saved memories cleared.');
     } else if (confirmAction === 'all') {
       await onResetAllData();
-      setResetBanner('All personal data reset to a fresh sanctuary.');
+      setResetNotice('All personal data reset.');
     }
     setConfirmAction(null);
-    window.setTimeout(() => setResetBanner(null), 3000);
+    window.setTimeout(() => setResetNotice(null), 2800);
   };
 
   return (
-    <div className="space-y-6 pb-12 max-w-4xl mx-auto">
+    <div className="space-y-6 pb-12 max-w-3xl mx-auto">
       <header>
-        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#477C83]">
-          Persona · Voice · Rhythm · Sovereignty
-        </p>
-        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#234653] mt-1">
-          Settings &amp; Controls
+        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#234653] tracking-tight">
+          Settings
         </h1>
-        <p className="mt-1 text-sm text-[#58747D]">
-          Tune SIVAM’s emotional blend, 2D/Rive companion avatar, language &amp; voice, proactive check-ins, safety anchors, and complete data ownership.
+        <p className="text-sm text-[#58747D] mt-1">
+          Tune Anbu’s voice, vibe, check-ins, and account access so it fits your everyday flow.
         </p>
-        {onNavigate && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('journal')}
-              className="rounded-full bg-[#F8F4EC] border border-[#B9D0CE] px-3.5 py-1.5 text-xs font-semibold text-[#234653] hover:bg-white transition"
-            >
-              Core Memory Ledger ({db.memories.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('progress')}
-              className="rounded-full bg-[#F8F4EC] border border-[#B9D0CE] px-3.5 py-1.5 text-xs font-semibold text-[#234653] hover:bg-white transition"
-            >
-              Mood &amp; Progress ({db.moodCheckIns.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('exercises')}
-              className="rounded-full bg-[#F8F4EC] border border-[#B9D0CE] px-3.5 py-1.5 text-xs font-semibold text-[#234653] hover:bg-white transition"
-            >
-              Guided Exercises
-            </button>
-          </div>
-        )}
       </header>
 
-      {/* ================= 1. PERSONA & EMOTIONAL TONE CALIBRATION + LIVE AVATAR ================= */}
-      <section className="rounded-3xl bg-[#F8F4EC] border border-[#B9D0CE]/85 p-5 sm:p-6 space-y-5 shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* ── 1. LANGUAGE, VOICE & COMPANION ── */}
+      <section className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-5">
+        <h2 className="text-base font-bold text-[#234653]">Language &amp; Voice</h2>
+
+        <div className="grid grid-cols-1 md:grid-cols-[164px_1fr] gap-5 items-center">
+          {/* Compact Live Companion Avatar Preview */}
+          <div className="rounded-2xl bg-gradient-to-b from-[#234653] to-[#1A3640] p-2.5 flex items-center justify-center h-[174px] overflow-hidden">
+            <HerbaAvatar
+              style={db.settings.avatarStyle}
+              state={previewNonce > 0 ? 'speaking' : 'idle'}
+              emotion={
+                previewMood === 1
+                  ? 'caring'
+                  : previewMood === 2
+                  ? 'excited'
+                  : previewMood === 3
+                  ? 'happy'
+                  : 'calm'
+              }
+              moodMode={previewMood}
+              previewTalkNonce={previewNonce}
+              reducedMotion={Boolean(db.settings.reducedMotion)}
+              rivUrl={db.settings.customRivUrl || ''}
+              size={134}
+              responsive
+            />
+          </div>
+
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="sivam-language-select"
+                  className="block text-xs font-semibold text-[#58747D] mb-1"
+                >
+                  Default Language
+                </label>
+                <select
+                  id="sivam-language-select"
+                  value={convMode}
+                  onChange={(e) => {
+                    const mode = e.target.value as ConversationLanguageMode;
+                    void onUpdateSettings({
+                      conversationMode: mode,
+                      speechLanguage:
+                        mode === 'ta' ? 'ta-IN' : mode === 'en' ? 'en-IN' : 'auto',
+                      micLanguage: mode === 'ta' ? 'ta-IN' : 'en-IN',
+                    });
+                  }}
+                  className="w-full rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2.5 text-sm text-[#234653] cursor-pointer"
+                >
+                  <option value="auto">Auto-Match</option>
+                  <option value="en">English</option>
+                  <option value="ta">Tamil (தமிழ்)</option>
+                  <option value="tanglish">Tanglish (Tamil in English letters)</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="sivam-avatar-dropdown"
+                  className="block text-xs font-semibold text-[#58747D] mb-1"
+                >
+                  Companion Avatar
+                </label>
+                <select
+                  id="sivam-avatar-dropdown"
+                  value={
+                    db.settings.avatarStyle === 'sivam_3d'
+                      ? 'sivam_rive'
+                      : db.settings.avatarStyle
+                  }
+                  onChange={(e) =>
+                    onUpdateSettings({ avatarStyle: e.target.value as AvatarStyle })
+                  }
+                  className="w-full rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2.5 text-sm text-[#234653] cursor-pointer"
+                >
+                  {AVATAR_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Companion Voice Selector + Test Voice */}
+            <div>
+              <label
+                htmlFor="sivam-voice-select"
+                className="block text-xs font-semibold text-[#58747D] mb-1"
+              >
+                Companion Voice
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <Volume2 className="w-4 h-4 text-[#477C83] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <select
+                    id="sivam-voice-select"
+                    value={selectedVoice}
+                    onChange={(e) => {
+                      const nextVoice = e.target.value;
+                      if (onChangeVoice) {
+                        onChangeVoice(nextVoice);
+                      } else {
+                        void onUpdateSettings({ voiceName: nextVoice });
+                      }
+                    }}
+                    className="w-full rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] pl-9 pr-3.5 py-2.5 text-sm text-[#234653] cursor-pointer"
+                  >
+                    {SIVAM_VOICE_OPTIONS.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label} — {v.tagline}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleTestVoice}
+                  className="inline-flex items-center gap-1.5 min-h-[42px] rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] text-[#234653] px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
+                >
+                  <Play className="w-3.5 h-3.5 text-[#477C83]" />
+                  <span>Test</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Display Name & Spoken Voice Replies */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <form onSubmit={handleSaveName}>
+                <label
+                  htmlFor="sivam-display-name"
+                  className="block text-xs font-semibold text-[#58747D] mb-1"
+                >
+                  Display Name
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="sivam-display-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    maxLength={60}
+                    placeholder="What should Anbu call you?"
+                    className="flex-1 min-w-0 rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2 text-sm text-[#234653]"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[38px] rounded-2xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    {savedName ? <Check className="w-3.5 h-3.5" /> : 'Save'}
+                  </button>
+                </div>
+              </form>
+
+              <label className="flex items-center gap-3 rounded-2xl border border-[#E4ECEB] bg-[#F8F4EC]/60 px-3.5 py-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={db.settings.speakResponses}
+                  onChange={(e) =>
+                    onUpdateSettings({ speakResponses: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-[#477C83] shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#234653]">Spoken Voice Replies</p>
+                  <p className="text-[11px] text-[#6B8086] truncate">
+                    Read replies aloud with lip-sync
+                  </p>
+                </div>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        {/* Cross-Device Mic Input Mode */}
+        <div className="pt-4 border-t border-[#ECF2F1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#234653] flex items-center gap-1.5">
+              <Mic className="w-3.5 h-3.5 text-[#477C83]" />
+              <span>Mic Input Mode</span>
+            </p>
+            <p className="text-xs text-[#6B8086] mt-0.5">
+              Switch to TV-Safe on Android or Smart TV browsers to prevent call-routing audio conflicts.
+            </p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Mic Input Mode"
+            className="inline-flex rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] p-1 shrink-0 self-start sm:self-auto"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={micInputMode === 'auto'}
+              onClick={() => void onUpdateSettings({ micInputMode: 'auto' })}
+              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                micInputMode === 'auto'
+                  ? 'bg-[#234653] text-[#F8F4EC] shadow-xs'
+                  : 'text-[#58747D] hover:text-[#234653]'
+              }`}
+            >
+              Auto
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={micInputMode === 'tv_safe'}
+              onClick={() => void onUpdateSettings({ micInputMode: 'tv_safe' })}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                micInputMode === 'tv_safe'
+                  ? 'bg-[#234653] text-[#F8F4EC] shadow-xs'
+                  : 'text-[#58747D] hover:text-[#234653]'
+              }`}
+            >
+              <Tv className="w-3.5 h-3.5" />
+              <span>TV-Safe Mic Mode</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ── 2. TONE BALANCE (4-OPTION STYLE SELECTOR) ── */}
+      <section className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-[#477C83]" />
-              <span>Persona &amp; Emotional Tone Calibration</span>
-            </h2>
+            <h2 className="text-base font-bold text-[#234653]">Tone Balance</h2>
             <p className="text-xs text-[#58747D] mt-0.5">
-              Blend SIVAM’s four voices in real time and test how your companion feels immediately.
+              Pick Anbu’s everyday energy — it naturally adapts to your mood.
             </p>
           </div>
           <button
             type="button"
-            onClick={handleTestPersonaPreview}
-            className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-full bg-[#234653] hover:bg-[#1B3741] text-[#F8F4EC] px-4 py-2 text-xs font-semibold shadow-sm transition"
+            onClick={handlePreviewTone}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] text-[#234653] px-3 py-2 text-xs font-semibold cursor-pointer shrink-0"
           >
-            <Play className="w-3.5 h-3.5" />
-            <span>Test Persona Preview</span>
+            <Play className="w-3.5 h-3.5 text-[#477C83]" />
+            <span>Preview</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] gap-5 items-start">
-          {/* Live Interactive Avatar Preview wired to moodMode + previewTalkNonce */}
-          <div className="space-y-2.5">
-            <div className="rounded-2xl bg-gradient-to-b from-[#234653] to-[#1A3640] border border-[#234653]/25 p-3 flex items-center justify-center h-[215px] overflow-hidden">
-              <HerbaAvatar
-                style={db.settings.avatarStyle}
-                state={previewNonce > 0 ? 'speaking' : 'idle'}
-                emotion={previewMood === 1 ? 'caring' : previewMood === 2 ? 'happy' : 'calm'}
-                moodMode={previewMood}
-                previewTalkNonce={previewNonce}
-                reducedMotion={Boolean(db.settings.reducedMotion)}
-                rivUrl={db.settings.customRivUrl || ''}
-                size={158}
-                responsive
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="sivam-avatar-select"
-                className="block text-[11px] font-bold uppercase tracking-wider text-[#58747D] mb-1"
-              >
-                Avatar Character
-              </label>
-              <select
-                id="sivam-avatar-select"
-                value={db.settings.avatarStyle === 'sivam_3d' ? 'sivam_rive' : db.settings.avatarStyle}
-                onChange={(e) => onUpdateSettings({ avatarStyle: e.target.value as AvatarStyle })}
-                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs font-semibold text-[#234653] cursor-pointer"
-              >
-                {AVATAR_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* 4 Tone Sliders */}
-          <div className="space-y-3.5">
-            {(
-              [
-                {
-                  key: 'momWarmth',
-                  label: 'Nurturing Mom Warmth',
-                  hint: 'Protective, gentle comfort when you’re exhausted or low',
-                },
-                {
-                  key: 'friendHype',
-                  label: 'Best Friend Hype',
-                  hint: 'Warm encouragement & reminding you of real past wins',
-                },
-                {
-                  key: 'playfulWit',
-                  label: 'Playful Sarcasm / Wit',
-                  hint: 'Lighthearted roasting when overthinking or procrastinating',
-                },
-                {
-                  key: 'chiefDirectness',
-                  label: 'Chief-of-Staff Directness',
-                  hint: 'Proactively breaking down plans & capturing tasks',
-                },
-              ] as Array<{ key: keyof PersonaCalibration; label: string; hint: string }>
-            ).map((slider) => (
-              <div key={slider.key} className="rounded-2xl bg-white/90 border border-[#D4E2E1] px-4 py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-[#234653]">{slider.label}</span>
-                  <span className="text-xs font-bold tabular-nums text-[#477C83]">
-                    {calibration[slider.key]}%
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#668087] mt-0.5">{slider.hint}</p>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={calibration[slider.key]}
-                  onChange={(e) =>
-                    updateCalibration({ [slider.key]: Number(e.target.value) })
-                  }
-                  className="w-full mt-2 accent-[#477C83] cursor-pointer"
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {previewBubble && (
-          <div className="rounded-2xl border border-[#477C83]/35 bg-[#EFF6F5] px-4 py-3.5 space-y-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#477C83]">
-              Live Preview · {previewBubble.label} (moodMode = {previewMood})
-            </p>
-            <p className="text-sm text-[#234653] leading-relaxed">“{previewBubble.text}”</p>
-          </div>
-        )}
-
-        {/* Custom Rive (.riv) + Reduced Motion */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-          <div className="rounded-2xl border border-[#D4E2E1] bg-white/80 p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#234653]">
-                <Box className="w-3.5 h-3.5 text-[#477C83]" />
-                <span>Custom Rive (.riv) State Machine</span>
-              </div>
-              {db.settings.customRivUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRivUrlInput('');
-                    void onUpdateSettings({ customRivUrl: '', avatarStyle: 'sivam_rive' });
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#477C83] hover:underline"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  Reset
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="url"
-                value={rivUrlInput}
-                onChange={(e) => setRivUrlInput(e.target.value)}
-                placeholder="/anbe_sivam.riv"
-                className="flex-1 min-w-0 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-2.5 py-1.5 text-xs text-[#234653]"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  void onUpdateSettings({ customRivUrl: rivUrlInput.trim(), avatarStyle: 'sivam_rive' });
-                  setSavedRiv(true);
-                  window.setTimeout(() => setSavedRiv(false), 2000);
-                }}
-                className="rounded-xl bg-[#234653] text-white px-3 py-1.5 text-xs font-semibold"
-              >
-                {savedRiv ? 'Applied' : 'Load'}
-              </button>
-              <label className="rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#234653] cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <input
-                  type="file"
-                  accept=".riv"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const blobUrl = URL.createObjectURL(file);
-                    setRivUrlInput(blobUrl);
-                    void onUpdateSettings({ customRivUrl: blobUrl, avatarStyle: 'sivam_rive' });
-                  }}
-                />
-              </label>
-            </div>
-          </div>
-
-          <label className="flex items-center justify-between gap-3 rounded-2xl border border-[#D4E2E1] bg-white/80 px-4 py-3 cursor-pointer">
-            <div>
-              <p className="text-xs font-bold text-[#234653]">Reduced Motion</p>
-              <p className="text-[11px] text-[#668087]">
-                Minimizes head sway and ambient halo movement for visual stillness.
-              </p>
-            </div>
-            <input
-              type="checkbox"
-              checked={Boolean(db.settings.reducedMotion)}
-              onChange={(e) => onUpdateSettings({ reducedMotion: e.target.checked })}
-              className="h-4 w-4 accent-[#477C83]"
-            />
-          </label>
-        </div>
-      </section>
-
-      {/* ================= 2. LANGUAGE & VOICE PREFERENCES ================= */}
-      <section className="rounded-3xl bg-[#F8F4EC] border border-[#B9D0CE]/85 p-5 sm:p-6 space-y-4 shadow-sm">
-        <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
-          <Volume2 className="w-4 h-4 text-[#477C83]" />
-          <span>Language &amp; Voice Preferences</span>
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-[#58747D] mb-1 flex items-center gap-1">
-              <Globe className="w-3.5 h-3.5" />
-              <span>Default Conversation Mode</span>
-            </label>
-            <select
-              value={convMode}
-              onChange={(e) => {
-                const mode = e.target.value as ConversationLanguageMode;
-                void onUpdateSettings({
-                  conversationMode: mode,
-                  speechLanguage: mode === 'ta' ? 'ta-IN' : mode === 'en' ? 'en-IN' : 'auto',
-                });
-              }}
-              className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653]"
-            >
-              <option value="auto">Auto-Match User (English · தமிழ் · Tanglish)</option>
-              <option value="en">English</option>
-              <option value="ta">Tamil (தமிழ்)</option>
-              <option value="tanglish">Natural Tanglish</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-[#58747D] mb-1 flex items-center gap-1">
-              <Mic className="w-3.5 h-3.5" />
-              <span>Microphone Recognition Language</span>
-            </label>
-            <select
-              value={micLang}
-              onChange={(e) =>
-                onUpdateSettings({ micLanguage: e.target.value as 'en-IN' | 'ta-IN' })
-              }
-              className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653]"
-            >
-              <option value="en-IN">English · India (en-IN — great for Tanglish)</option>
-              <option value="ta-IN">Tamil · India (ta-IN — தமிழ்)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-[#58747D] mb-1">
-              Voice Persona
-            </label>
-            <select
-              value={db.settings.voiceName}
-              onChange={(e) => onUpdateSettings({ voiceName: e.target.value })}
-              className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653]"
-            >
-              {VOICE_OPTIONS.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 rounded-2xl bg-white border border-[#D4E2E1] px-3.5 py-2.5">
-            <div>
-              <div className="flex justify-between text-[11px] font-semibold text-[#234653]">
-                <span>Speed</span>
-                <span className="tabular-nums text-[#477C83]">{voiceRate.toFixed(2)}×</span>
-              </div>
-              <input
-                type="range"
-                min={0.8}
-                max={1.25}
-                step={0.05}
-                value={voiceRate}
-                onChange={(e) => onUpdateSettings({ voiceRate: Number(e.target.value) })}
-                className="w-full mt-1.5 accent-[#477C83]"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-[11px] font-semibold text-[#234653]">
-                <span>Pitch</span>
-                <span className="tabular-nums text-[#477C83]">{voicePitch.toFixed(2)}</span>
-              </div>
-              <input
-                type="range"
-                min={0.85}
-                max={1.2}
-                step={0.05}
-                value={voicePitch}
-                onChange={(e) => onUpdateSettings({ voicePitch: Number(e.target.value) })}
-                className="w-full mt-1.5 accent-[#477C83]"
-              />
-            </div>
-          </div>
-        </div>
-
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="flex items-center justify-between gap-3 rounded-2xl border border-[#D4E2E1] bg-white px-4 py-3 cursor-pointer">
-            <div>
-              <p className="text-xs font-bold text-[#234653]">Spoken Replies (TTS)</p>
-              <p className="text-[11px] text-[#668087]">Read replies aloud with live lip-sync</p>
-            </div>
-            <input
-              type="checkbox"
-              checked={db.settings.speakResponses}
-              onChange={(e) => onUpdateSettings({ speakResponses: e.target.checked })}
-              className="h-4 w-4 accent-[#477C83]"
-            />
-          </label>
-
-          <label className="flex items-center justify-between gap-3 rounded-2xl border border-[#D4E2E1] bg-white px-4 py-3 cursor-pointer">
-            <div>
-              <p className="text-xs font-bold text-[#234653]">Ask Before Offering Advice</p>
-              <p className="text-[11px] text-[#668087]">Listen and validate first in Reflect Mode</p>
-            </div>
-            <input
-              type="checkbox"
-              checked={db.settings.askPermissionBeforeAdvice}
-              onChange={(e) => onUpdateSettings({ askPermissionBeforeAdvice: e.target.checked })}
-              className="h-4 w-4 accent-[#477C83]"
-            />
-          </label>
+          {TONE_BALANCE_PRESETS.map((preset) => {
+            const selected = activeTone === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleSelectTone(preset.id)}
+                className={`text-left rounded-2xl border p-4 transition cursor-pointer ${
+                  selected
+                    ? 'border-[#234653] bg-[#EFF6F5]'
+                    : 'border-[#DCE6E5] bg-[#F8F4EC]/50 hover:bg-[#F8F4EC]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-[#234653]">{preset.label}</span>
+                  {selected && <Check className="w-4 h-4 text-[#477C83]" />}
+                </div>
+                <p className="text-xs text-[#58747D] mt-1 leading-relaxed">
+                  {preset.description}
+                </p>
+              </button>
+            );
+          })}
         </div>
+
+        {previewText && (
+          <p className="text-sm text-[#234653] bg-[#F8F4EC] rounded-2xl px-4 py-3 leading-relaxed">
+            “{previewText}”
+          </p>
+        )}
       </section>
 
-      {/* ================= 3. PROACTIVE CHECK-IN RHYTHM & QUIET HOURS ================= */}
-      <section className="rounded-3xl bg-[#F8F4EC] border border-[#B9D0CE]/85 p-5 sm:p-6 space-y-4 shadow-sm">
+      {/* ── 3. CHECK-IN NUDGES & QUIET MODE ── */}
+      <section className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#477C83]" />
-              <span>Proactive Check-In Rhythm &amp; Quiet Hours</span>
-            </h2>
+            <h2 className="text-base font-bold text-[#234653]">Check-In Nudges</h2>
             <p className="text-xs text-[#58747D] mt-0.5">
-              Choose when Anbu may gently check in—and protect your uninterrupted quiet hours.
+              Friendly pings to start and wrap up your day — pause anytime with Quiet Mode.
             </p>
           </div>
           <button
             type="button"
             onClick={() => updateSchedule({ pausedAll: !schedule.pausedAll })}
-            className={`inline-flex items-center gap-1.5 self-start sm:self-auto rounded-full px-4 py-2 text-xs font-semibold border transition ${
+            className={`inline-flex items-center gap-2 self-start sm:self-auto min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold border transition cursor-pointer ${
               schedule.pausedAll
                 ? 'bg-[#C9826B] text-white border-[#C9826B]'
-                : 'bg-white text-[#234653] border-[#B9D0CE] hover:bg-[#E9DCC8]/50'
+                : 'bg-[#F8F4EC] text-[#234653] border-[#B9D0CE] hover:bg-[#EFF6F5]'
             }`}
           >
             <BellOff className="w-3.5 h-3.5" />
-            {schedule.pausedAll ? 'All Proactive Nudges Paused' : 'Pause All Proactive Nudges'}
+            <span>{schedule.pausedAll ? 'Quiet Mode On' : 'Quiet Mode Off'}</span>
           </button>
         </div>
 
-        <div className={`space-y-2.5 ${schedule.pausedAll ? 'opacity-50 pointer-events-none' : ''}`}>
-          {(
-            [
-              {
-                enKey: 'morningEnabled',
-                timeKey: 'morningTime',
-                label: 'Morning Intention Check',
-                desc: 'Soft morning hello & choosing 1–2 light priorities',
-              },
-              {
-                enKey: 'afternoonEnabled',
-                timeKey: 'afternoonTime',
-                label: 'Afternoon Energy & Hydration Nudge',
-                desc: 'Quick water, breath, and shoulder-drop check',
-              },
-              {
-                enKey: 'eveningEnabled',
-                timeKey: 'eveningTime',
-                label: 'Evening Wind-Down & Story Reflection',
-                desc: 'Weave today’s 3-sentence chapter & celebrate small wins',
-              },
-            ] as const
-          ).map((row) => (
-            <div
-              key={row.enKey}
-              className="rounded-2xl border border-[#D4E2E1] bg-white px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-            >
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={schedule[row.enKey]}
-                  onChange={(e) => updateSchedule({ [row.enKey]: e.target.checked })}
-                  className="mt-1 h-4 w-4 accent-[#477C83]"
-                />
-                <div>
-                  <p className="text-xs font-bold text-[#234653]">{row.label}</p>
-                  <p className="text-[11px] text-[#668087]">{row.desc}</p>
-                </div>
-              </label>
-              <input
-                type="time"
-                value={schedule[row.timeKey]}
-                onChange={(e) => updateSchedule({ [row.timeKey]: e.target.value })}
-                className="rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-3 py-1.5 text-xs font-semibold text-[#234653] self-start sm:self-auto"
-              />
-            </div>
-          ))}
-
-          {/* Quiet Mode / DND */}
-          <div className="rounded-2xl border border-[#DFCEB5] bg-[#FBF7F0] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <label className="flex items-start gap-3 cursor-pointer">
+        <div
+          className={`divide-y divide-[#ECF2F1] ${
+            schedule.pausedAll ? 'opacity-45 pointer-events-none' : ''
+          }`}
+        >
+          <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
-                checked={schedule.quietHoursEnabled}
-                onChange={(e) => updateSchedule({ quietHoursEnabled: e.target.checked })}
-                className="mt-1 h-4 w-4 accent-[#477C83]"
+                checked={schedule.morningEnabled}
+                onChange={(e) => updateSchedule({ morningEnabled: e.target.checked })}
+                className="h-4 w-4 accent-[#477C83]"
               />
               <div>
-                <p className="text-xs font-bold text-[#234653]">Quiet Mode / Do Not Disturb</p>
-                <p className="text-[11px] text-[#668087]">
-                  Zero proactive check-ins or reminder nudges during your protected rest window.
+                <p className="text-sm font-semibold text-[#234653]">Morning Kickoff</p>
+                <p className="text-xs text-[#6B8086]">
+                  Quick hello to pick 1–2 easy wins for the day
                 </p>
               </div>
             </label>
-            <div className="flex items-center gap-2 text-xs text-[#234653]">
+            <input
+              type="time"
+              value={schedule.morningTime}
+              onChange={(e) => updateSchedule({ morningTime: e.target.value })}
+              className="rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-3 py-1.5 text-xs font-semibold text-[#234653]"
+            />
+          </div>
+
+          <div className="py-3 flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-3 cursor-pointer">
               <input
-                type="time"
-                value={schedule.quietStart}
-                onChange={(e) => updateSchedule({ quietStart: e.target.value })}
-                className="rounded-xl border border-[#DFCEB5] bg-white px-2.5 py-1.5 text-xs font-semibold"
+                type="checkbox"
+                checked={schedule.eveningEnabled}
+                onChange={(e) => updateSchedule({ eveningEnabled: e.target.checked })}
+                className="h-4 w-4 accent-[#477C83]"
               />
-              <span>to</span>
-              <input
-                type="time"
-                value={schedule.quietEnd}
-                onChange={(e) => updateSchedule({ quietEnd: e.target.value })}
-                className="rounded-xl border border-[#DFCEB5] bg-white px-2.5 py-1.5 text-xs font-semibold"
-              />
-            </div>
+              <div>
+                <p className="text-sm font-semibold text-[#234653]">Evening Wrap-Up</p>
+                <p className="text-xs text-[#6B8086]">
+                  Capture today’s highlight and leave anything unfinished for tomorrow
+                </p>
+              </div>
+            </label>
+            <input
+              type="time"
+              value={schedule.eveningTime}
+              onChange={(e) => updateSchedule({ eveningTime: e.target.value })}
+              className="rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-3 py-1.5 text-xs font-semibold text-[#234653]"
+            />
           </div>
         </div>
       </section>
 
-      {/* ================= 4. SAFETY, CRISIS ANCHORS & TRUSTED PERSONAL CONTACTS ================= */}
-      <section className="rounded-3xl bg-[#F8F4EC] border border-[#B9D0CE]/85 p-5 sm:p-6 space-y-4 shadow-sm">
-        <div>
-          <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
-            <HeartHandshake className="w-4 h-4 text-[#C9826B]" />
-            <span>Safety, Crisis Anchors &amp; Trusted Personal Contacts</span>
-          </h2>
-          <p className="text-xs text-[#58747D] mt-0.5">
-            Save 1–2 trusted people so Anbu can surface their direct call/text buttons immediately if you ever hit a heavy distress moment.
-          </p>
-        </div>
-
-        {/* Saved Trusted Contacts */}
-        {trustedContacts.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {trustedContacts.map((c) => (
-              <div
-                key={c.id}
-                className="rounded-2xl border border-[#D4E2E1] bg-white p-3.5 flex items-center justify-between gap-2"
-              >
-                <div>
-                  <p className="text-sm font-bold text-[#234653]">{c.name}</p>
-                  <p className="text-xs text-[#58747D]">
-                    {c.relation} · <span className="tabular-nums font-medium">{c.phone}</span>
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveTrustedContact(c.id)}
-                  className="p-1.5 text-[#8FA5AB] hover:text-[#B85D43]"
-                  aria-label="Remove trusted contact"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {trustedContacts.length < 2 && (
-          <form onSubmit={handleAddTrustedContact} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-            <input
-              type="text"
-              required
-              value={contactName}
-              onChange={(e) => setContactName(e.target.value)}
-              placeholder="Trusted person’s name"
-              className="sm:col-span-4 rounded-2xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs text-[#234653]"
-            />
-            <input
-              type="text"
-              value={contactRelation}
-              onChange={(e) => setContactRelation(e.target.value)}
-              placeholder="Relation (e.g., Sister, Best Friend)"
-              className="sm:col-span-3 rounded-2xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs text-[#234653]"
-            />
-            <input
-              type="tel"
-              required
-              value={contactPhone}
-              onChange={(e) => setContactPhone(e.target.value)}
-              placeholder="Phone number"
-              className="sm:col-span-3 rounded-2xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs text-[#234653]"
-            />
-            <button
-              type="submit"
-              className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-full bg-[#234653] text-[#F8F4EC] py-2 text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Save
-            </button>
-          </form>
-        )}
-
-        {/* Clear 24/7 Helplines & Transparent AI Disclosure */}
-        <div className="rounded-2xl border border-[#DFCEB5] bg-white p-4 space-y-3">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <p className="text-xs font-bold text-[#234653] flex items-center gap-1.5">
-              <PhoneCall className="w-3.5 h-3.5 text-[#477C83]" />
-              <span>24/7 Human Crisis Helplines ({regionDir.countryName})</span>
-            </p>
-            <span className="text-[11px] font-semibold text-[#58747D]">
-              Emergency: {regionDir.emergencyNumber}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-            <div className="rounded-xl bg-[#F8F4EC] border border-[#E4D8C5] p-3">
-              <p className="font-bold text-[#234653]">Tele-MANAS (India 24/7 Mental Health)</p>
-              <p className="text-[#477C83] font-semibold mt-0.5 tabular-nums">
-                14416 / 1-800-891-4416
+      {/* ── 4A. ADMIN USER ACCESS MANAGEMENT (VISIBLE ONLY TO ADMIN) ── */}
+      {isAdmin && (
+        <section className="rounded-3xl bg-white border border-[#B9D0CE] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#477C83]" />
+                <span>Users &amp; Access Control</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#234653] text-[#F8F4EC]">
+                  {adminUsers.length} {adminUsers.length === 1 ? 'User' : 'Users'}
+                </span>
+              </h2>
+              <p className="text-xs text-[#58747D] mt-0.5">
+                View all registered members and enable or disable their access anytime.
               </p>
             </div>
-            <div className="rounded-xl bg-[#F8F4EC] border border-[#E4D8C5] p-3">
-              <p className="font-bold text-[#234653]">Kiran Mental Health Helpline (India)</p>
-              <p className="text-[#477C83] font-semibold mt-0.5 tabular-nums">1800-599-0019</p>
-            </div>
+            {onRefreshUsers && (
+              <button
+                type="button"
+                onClick={() => void onRefreshUsers()}
+                disabled={usersLoading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-3 py-1.5 text-xs font-semibold text-[#234653] cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            )}
           </div>
-          <p className="text-[11px] text-[#58747D] leading-relaxed flex items-start gap-2">
-            <ShieldAlert className="w-4 h-4 text-[#C9826B] shrink-0 mt-0.5" />
-            <span>
-              <strong>Transparent AI Disclosure:</strong> Anbe — SIVAM is an AI emotional-support companion designed for reflection, gentle mindfulness, and daily rhythm. It is <strong>not</strong> a licensed therapist, medical professional, or emergency crisis service.
-            </span>
-          </p>
-        </div>
-      </section>
 
-      {/* ================= 5. PROFILE & LOCATION ================= */}
-      <form
-        onSubmit={handleSaveProfile}
-        className="rounded-3xl bg-[#F8F4EC] border border-[#B9D0CE]/85 p-5 sm:p-6 space-y-4 shadow-sm"
-      >
-        <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
-          <User className="w-4 h-4 text-[#477C83]" />
-          <span>Profile &amp; Helpline Region</span>
-        </h2>
+          {userActionError && (
+            <div className="rounded-2xl bg-[#FDF2EE] border border-[#E5B8A8] px-3.5 py-2 text-xs text-[#8E3B25]">
+              {userActionError}
+            </div>
+          )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-[#58747D] mb-1">
-              Preferred Name
-            </label>
+          {/* Quick Search */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#6B8086] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={80}
-              className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653]"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="Search users by name, email, or code..."
+              className="w-full rounded-2xl border border-[#C6D8D6] bg-[#F8F4EC] pl-10 pr-3.5 py-2 text-xs text-[#234653] placeholder:text-[#7E949A]"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-[#58747D] mb-1">
-              Country / Region (for local helplines)
-            </label>
-            <select
-              value={countryCode}
-              onChange={(e) => setCountryCode(e.target.value as CountryCode)}
-              className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653]"
-            >
-              {Object.values(CRISIS_DIRECTORIES).map((dir) => (
-                <option key={dir.code} value={dir.code}>
-                  {dir.countryName} (Emergency: {dir.emergencyNumber})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+          {filteredAdminUsers.length === 0 ? (
+            <p className="text-xs text-[#6B8086] py-2">
+              {usersLoading ? 'Loading users...' : 'No users match your search.'}
+            </p>
+          ) : (
+            <ul className="divide-y divide-[#ECF2F1]">
+              {filteredAdminUsers.map((u) => {
+                const isSelf = u.uid === currentUid;
+                const isPrimaryAdmin = u.email.toLowerCase() === ADMIN_EMAIL;
+                const canModify = !isSelf && !isPrimaryAdmin;
+                const busyRow = updatingUid === u.uid;
+                const statusBadge = u.disabled
+                  ? { label: 'Disabled', cls: 'bg-[#F8EAE4] text-[#9E4C35]' }
+                  : u.activated
+                  ? { label: 'Enabled', cls: 'bg-[#E5F2EE] text-[#286455]' }
+                  : { label: 'Pending Code', cls: 'bg-[#EFECE4] text-[#6B8086]' };
 
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#234653] text-[#F8F4EC] px-5 py-2 text-xs font-semibold hover:bg-[#1B3741] transition"
-          >
-            {savedProfile ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>Saved</span>
-              </>
-            ) : (
-              <span>Save Profile</span>
+                return (
+                  <li
+                    key={u.uid}
+                    className="py-3 flex flex-wrap items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-[#234653] truncate">
+                          {u.name}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            u.role === 'admin'
+                              ? 'bg-[#234653] text-[#F8F4EC]'
+                              : 'bg-[#EFF6F5] text-[#477C83] border border-[#D4E2E1]'
+                          }`}
+                        >
+                          {u.role === 'admin' ? 'Admin' : 'User'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${statusBadge.cls}`}
+                        >
+                          {statusBadge.label}
+                        </span>
+                        {u.activationCodeUsed && (
+                          <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F8F4EC] border border-[#DCE6E5] text-[#58747D]">
+                            {u.activationCodeUsed}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#6B8086] mt-0.5 truncate">
+                        {u.email}
+                        {isSelf ? ' · You' : ''}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {canModify && !u.activated && !u.disabled && (
+                        <button
+                          type="button"
+                          disabled={busyRow}
+                          onClick={() => void handleApprovePendingUser(u)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#B7DBD0] bg-[#ECF6F3] hover:bg-[#DFF0EA] px-2.5 py-1.5 text-[11px] font-semibold text-[#1E5649] cursor-pointer disabled:opacity-50"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          <span>Activate</span>
+                        </button>
+                      )}
+                      {canModify ? (
+                        <button
+                          type="button"
+                          disabled={busyRow}
+                          onClick={() => void handleToggleUserDisabled(u)}
+                          className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-semibold border transition cursor-pointer disabled:opacity-50 ${
+                            u.disabled
+                              ? 'border-[#B7DBD0] bg-[#ECF6F3] hover:bg-[#DFF0EA] text-[#1E5649]'
+                              : 'border-[#E5B8A8] bg-[#FDF2EE] hover:bg-[#F9E3DB] text-[#8E3B25]'
+                          }`}
+                        >
+                          {u.disabled ? (
+                            <>
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>{busyRow ? '...' : 'Enable'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <UserX className="w-3.5 h-3.5" />
+                              <span>{busyRow ? '...' : 'Disable'}</span>
+                            </>
+                          )}
+                        </button>
+                      ) : (
+                        <span className="text-[11px] font-semibold text-[#8FA5AB] px-2">
+                          Protected
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {/* ── 4B. ADMIN ACTIVATION CODES (VISIBLE ONLY TO ADMIN) ── */}
+      {isAdmin && (
+        <section className="rounded-3xl bg-white border border-[#B9D0CE] p-5 sm:p-6 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
+                <Ticket className="w-4 h-4 text-[#477C83]" />
+                <span>Activation Codes</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#234653] text-[#F8F4EC]">
+                  Admin
+                </span>
+              </h2>
+              <p className="text-xs text-[#58747D] mt-0.5">
+                Share the built-in 6-digit codes below or generate custom invite codes.
+              </p>
+            </div>
+            {onRefreshActivationCodes && (
+              <button
+                type="button"
+                onClick={() => void onRefreshActivationCodes()}
+                disabled={codesLoading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-3 py-1.5 text-xs font-semibold text-[#234653] cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${codesLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
             )}
-          </button>
-        </div>
-      </form>
+          </div>
 
-      {/* ================= 6. DATA SOVEREIGNTY, PRIVACY & CLOUD SYNC ================= */}
-      <section className="rounded-3xl bg-[#F8F4EC] border border-[#B9D0CE]/85 p-5 sm:p-6 space-y-5 shadow-sm">
-        <div>
-          <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#477C83]" />
-            <span>Data Sovereignty, Privacy &amp; Sync</span>
-          </h2>
-          <p className="text-xs text-[#58747D] mt-0.5">
-            Your story belongs strictly to you. Export everything in readable Markdown or JSON, control cloud sync, or selectively wipe data anytime.
+          {/* Standard Built-in 6-Digit Codes */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="rounded-2xl bg-[#EFF6F5] border border-[#B9D0CE] px-4 py-3 flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#477C83]">
+                  Admin 6-Digit Code
+                </p>
+                <p className="font-mono text-base font-extrabold tracking-widest text-[#234653] mt-0.5">
+                  {ADMIN_ACTIVATION_CODE}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyCode(ADMIN_ACTIVATION_CODE)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#B9D0CE] bg-white hover:bg-[#F8F4EC] px-2.5 py-1.5 text-[11px] font-semibold text-[#234653] cursor-pointer"
+              >
+                {copiedCode === ADMIN_ACTIVATION_CODE ? (
+                  <>
+                    <Check className="w-3 h-3 text-[#286455]" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3 text-[#477C83]" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-[#F8F4EC] border border-[#DCE6E5] px-4 py-3 flex items-center justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#58747D]">
+                  Normal User 6-Digit Code
+                </p>
+                <p className="font-mono text-base font-extrabold tracking-widest text-[#234653] mt-0.5">
+                  {USER_ACTIVATION_CODE}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopyCode(USER_ACTIVATION_CODE)}
+                className="inline-flex items-center gap-1 rounded-xl border border-[#C6D8D6] bg-white hover:bg-[#EFF6F5] px-2.5 py-1.5 text-[11px] font-semibold text-[#234653] cursor-pointer"
+              >
+                {copiedCode === USER_ACTIVATION_CODE ? (
+                  <>
+                    <Check className="w-3 h-3 text-[#286455]" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3 h-3 text-[#477C83]" />
+                    <span>Copy</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {codeError && (
+            <div className="rounded-2xl bg-[#FDF2EE] border border-[#E5B8A8] px-3.5 py-2 text-xs text-[#8E3B25]">
+              {codeError}
+            </div>
+          )}
+
+          {/* Create Custom Activation Code Form */}
+          <form
+            onSubmit={handleGenerateCode}
+            className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end rounded-2xl bg-[#F8F4EC] border border-[#DCE6E5] p-3.5"
+          >
+            <div className="sm:col-span-3">
+              <label
+                htmlFor="admin-code-label"
+                className="block text-[11px] font-semibold text-[#58747D] mb-1"
+              >
+                Label / Note
+              </label>
+              <input
+                id="admin-code-label"
+                type="text"
+                value={codeLabel}
+                onChange={(e) => setCodeLabel(e.target.value)}
+                placeholder="e.g. For Priya"
+                maxLength={80}
+                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs text-[#234653]"
+              />
+            </div>
+
+            <div className="sm:col-span-3">
+              <label
+                htmlFor="admin-custom-code"
+                className="block text-[11px] font-semibold text-[#58747D] mb-1"
+              >
+                Custom Code
+              </label>
+              <input
+                id="admin-custom-code"
+                type="text"
+                value={customCode}
+                onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
+                placeholder="Auto-generate"
+                maxLength={32}
+                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs font-mono uppercase text-[#234653] placeholder:font-sans placeholder:normal-case"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="admin-code-role"
+                className="block text-[11px] font-semibold text-[#58747D] mb-1"
+              >
+                Role
+              </label>
+              <select
+                id="admin-code-role"
+                value={codeRole}
+                onChange={(e) => setCodeRole(e.target.value === 'admin' ? 'admin' : 'member')}
+                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-2 text-xs font-semibold text-[#234653] cursor-pointer"
+              >
+                <option value="member">User</option>
+                <option value="admin">Admin</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label
+                htmlFor="admin-code-uses"
+                className="block text-[11px] font-semibold text-[#58747D] mb-1"
+              >
+                Max Uses
+              </label>
+              <select
+                id="admin-code-uses"
+                value={codeMaxUses}
+                onChange={(e) => setCodeMaxUses(Number(e.target.value) || 1)}
+                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-2 text-xs font-semibold text-[#234653] cursor-pointer"
+              >
+                <option value={1}>1 use</option>
+                <option value={5}>5 uses</option>
+                <option value={10}>10 uses</option>
+                <option value={25}>25 uses</option>
+                <option value={50}>50 uses</option>
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
+              <button
+                type="submit"
+                disabled={creatingCode}
+                className="w-full min-h-[34px] inline-flex items-center justify-center gap-1 rounded-xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{creatingCode ? '...' : 'Create'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Custom Codes List */}
+          {activationCodes.length > 0 && (
+            <ul className="divide-y divide-[#ECF2F1]">
+              {activationCodes.map((item) => {
+                const exhausted = item.usedCount >= item.maxUses;
+                const statusLabel = !item.active
+                  ? 'Paused'
+                  : exhausted
+                  ? 'Used Up'
+                  : 'Active';
+                return (
+                  <li
+                    key={item.code}
+                    className="py-3 flex flex-wrap items-center justify-between gap-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-xs sm:text-sm font-bold text-[#234653] tracking-wider">
+                          {item.code}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            item.grantsRole === 'admin'
+                              ? 'bg-[#234653] text-[#F8F4EC]'
+                              : 'bg-[#EFF6F5] text-[#477C83]'
+                          }`}
+                        >
+                          {item.grantsRole === 'admin' ? 'Admin' : 'User'}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                            !item.active
+                              ? 'bg-[#EFECE4] text-[#6B8086]'
+                              : exhausted
+                              ? 'bg-[#F8EAE4] text-[#9E4C35]'
+                              : 'bg-[#E5F2EE] text-[#286455]'
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#6B8086] mt-0.5">
+                        {item.label || 'Member Invite'} ·{' '}
+                        <span className="font-semibold tabular-nums text-[#234653]">
+                          {item.usedCount} / {item.maxUses}
+                        </span>{' '}
+                        used
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyCode(item.code)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#C6D8D6] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-2.5 py-1.5 text-[11px] font-semibold text-[#234653] cursor-pointer"
+                        title="Copy activation code"
+                      >
+                        {copiedCode === item.code ? (
+                          <>
+                            <Check className="w-3 h-3 text-[#286455]" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3 text-[#477C83]" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
+
+                      {onToggleActivationCode && (
+                        <button
+                          type="button"
+                          onClick={() => void onToggleActivationCode(item.code, !item.active)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#DCE6E5] bg-white hover:bg-[#F8F4EC] px-2.5 py-1.5 text-[11px] font-semibold text-[#58747D] cursor-pointer"
+                          title={item.active ? 'Pause code' : 'Enable code'}
+                        >
+                          {item.active ? (
+                            <PauseCircle className="w-3.5 h-3.5" />
+                          ) : (
+                            <PlayCircle className="w-3.5 h-3.5 text-[#286455]" />
+                          )}
+                          <span>{item.active ? 'Pause' : 'Enable'}</span>
+                        </button>
+                      )}
+
+                      {onDeleteActivationCode && (
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteActivationCode(item.code)}
+                          aria-label={`Delete code ${item.code}`}
+                          className="p-1.5 rounded-xl text-[#8FA5AB] hover:text-[#B85D43] hover:bg-[#FDF2EE] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {/* ── 5. SAFETY, ACCOUNT & PRIVACY ── */}
+      <section className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-base font-bold text-[#234653]">Safety &amp; Privacy</h2>
+          {onOpenCrisisSupport && (
+            <button
+              type="button"
+              onClick={onOpenCrisisSupport}
+              className="text-xs font-semibold text-[#B85D43] hover:underline cursor-pointer"
+            >
+              Open 24/7 Support Card
+            </button>
+          )}
+        </div>
+
+        {/* Non-Medical Companion Notice */}
+        <div className="rounded-2xl bg-[#F8F4EC] border border-[#DCE6E5] px-4 py-3 flex items-start gap-2.5">
+          <ShieldAlert className="w-4 h-4 text-[#C9826B] shrink-0 mt-0.5" />
+          <p className="text-xs text-[#4C6872] leading-relaxed">
+            <strong className="font-semibold text-[#234653]">Companion Notice:</strong> Anbe — SIVAM is an AI companion for everyday motivation, reflection, and daily rhythm — not a licensed therapist, doctor, or emergency service.
           </p>
         </div>
 
-        {/* Memory Enable Toggle */}
-        <label className="flex items-center justify-between gap-3 rounded-2xl border border-[#D4E2E1] bg-white px-4 py-3 cursor-pointer">
+        {/* Trusted Contact */}
+        <div className="space-y-3">
           <div>
-            <p className="text-xs font-bold text-[#234653]">Allow Anbu to Remember Context</p>
-            <p className="text-[11px] text-[#668087]">
-              When off, Anbu never saves new memories or recalls prior Ledger notes.
+            <p className="text-sm font-semibold text-[#234653]">Trusted Contact</p>
+            <p className="text-xs text-[#6B8086]">
+              Shown immediately with a quick call button if a crisis check-in is ever triggered.
             </p>
           </div>
-          <input
-            type="checkbox"
-            checked={db.settings.memoryEnabled}
-            onChange={(e) => onUpdateSettings({ memoryEnabled: e.target.checked })}
-            className="h-4 w-4 accent-[#477C83]"
-          />
-        </label>
 
-        {/* Export My Story & Data (Markdown + JSON) */}
-        <div className="rounded-2xl border border-[#D4E2E1] bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {trustedContacts.length > 0 && (
+            <ul className="divide-y divide-[#ECF2F1]">
+              {trustedContacts.map((c) => (
+                <li key={c.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-[#234653]">{c.name}</p>
+                    <a
+                      href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}
+                      className="text-xs text-[#477C83] font-medium hover:underline tabular-nums"
+                    >
+                      {c.phone}
+                    </a>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveContact(c.id)}
+                    aria-label="Remove trusted contact"
+                    className="p-1.5 text-[#8FA5AB] hover:text-[#B85D43] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {trustedContacts.length < 2 && (
+            <form onSubmit={handleAddContact} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <input
+                type="text"
+                required
+                value={contactName}
+                onChange={(e) => setContactName(e.target.value)}
+                placeholder="Name (e.g., Amma, Best Friend)"
+                className="sm:col-span-5 rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2 text-xs text-[#234653]"
+              />
+              <input
+                type="tel"
+                required
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="Phone number"
+                className="sm:col-span-5 rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2 text-xs text-[#234653]"
+              />
+              <button
+                type="submit"
+                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 rounded-2xl bg-[#234653] text-[#F8F4EC] text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add</span>
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Account & Access */}
+        <div className="pt-4 border-t border-[#ECF2F1] flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-bold text-[#234653] flex items-center gap-1.5">
-              <Download className="w-3.5 h-3.5 text-[#477C83]" />
-              <span>Export My Story &amp; Data</span>
+            <p className="text-sm font-semibold text-[#234653] flex items-center gap-1.5">
+              {isAdmin ? (
+                <ShieldCheck className="w-4 h-4 text-[#477C83]" />
+              ) : (
+                <KeyRound className="w-4 h-4 text-[#477C83]" />
+              )}
+              <span>Account &amp; Cloud Sync</span>
+              {isSignedIn && (
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#EFF6F5] text-[#234653] border border-[#C6D8D6]">
+                  {isAdmin ? 'Admin' : 'Activated'}
+                </span>
+              )}
             </p>
-            <p className="text-[11px] text-[#668087] mt-0.5">
-              Includes your Life Pillars, Rhythm &amp; Tasks, Living Stories, Private Sanctuary, Receipts of Resilience, and Core Memories.
+            <p className="text-xs text-[#6B8086] mt-0.5">
+              {isSignedIn
+                ? `Signed in as ${userEmail || db.profile.email}${
+                    db.profile.activationCodeUsed
+                      ? ` · Code ${db.profile.activationCodeUsed}`
+                      : ''
+                  }`
+                : 'Not signed in'}
+            </p>
+          </div>
+          {isSignedIn ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFC7BE] bg-[#FDF8F5] hover:bg-[#FAF0EC] px-3.5 py-2 text-xs font-semibold text-[#8E4B37] cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenOptionalSignIn}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-3.5 py-2 text-xs font-semibold text-[#234653] cursor-pointer"
+            >
+              <Cloud className="w-3.5 h-3.5 text-[#477C83]" />
+              <span>Log In</span>
+            </button>
+          )}
+        </div>
+
+        {/* 1-Click Export Data */}
+        <div className="pt-4 border-t border-[#ECF2F1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-[#234653] flex items-center gap-1.5">
+              <Download className="w-4 h-4 text-[#477C83]" />
+              <span>Export Your Data</span>
+            </p>
+            <p className="text-xs text-[#6B8086]">
+              Download your pillars, stories, notes, Win Wall, and memories in one click.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={onExportMarkdown}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#234653] hover:bg-[#1B3741] text-[#F8F4EC] px-3.5 py-2 text-xs font-semibold transition"
+              onClick={onExportJson}
+              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] text-[#234653] px-3.5 py-2 text-xs font-semibold cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5" />
-              Markdown (.md)
+              <FileJson className="w-3.5 h-3.5 text-[#477C83]" />
+              <span>JSON</span>
             </button>
             <button
               type="button"
-              onClick={onExportJson}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-white text-[#234653] px-3.5 py-2 text-xs font-semibold transition"
+              onClick={onExportMarkdown}
+              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3.5 py-2 text-xs font-semibold cursor-pointer"
             >
-              <FileJson className="w-3.5 h-3.5 text-[#477C83]" />
-              JSON (.json)
+              <FileText className="w-3.5 h-3.5" />
+              <span>Markdown</span>
             </button>
           </div>
         </div>
 
-        {/* Cloud Sync Toggle + PWA Install */}
-        <div className="rounded-2xl border border-[#D4E2E1] bg-white p-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold text-[#234653] flex items-center gap-1.5">
-              <Cloud className="w-3.5 h-3.5 text-[#477C83]" />
-              <span>Storage &amp; Cloud Sync Mode</span>
-            </p>
-            <p className="text-[11px] text-[#668087] mt-0.5">
-              {isSignedIn
-                ? `Cloud Sync active (${db.profile.email}) · Synced alongside local device backup`
-                : 'Local-Only Device Mode · Your reflections stay privately in this browser'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <PWAInstallButton variant="light" />
-            {isSignedIn ? (
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#B9D0CE] px-3.5 py-2 text-xs font-semibold text-[#234653] hover:bg-[#F8F4EC]"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Switch to Local-Only
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenOptionalSignIn}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#477C83] hover:bg-[#3A686E] text-white px-4 py-2 text-xs font-semibold"
-              >
-                <Cloud className="w-3.5 h-3.5" />
-                Enable Firebase Cloud Sync
-              </button>
-            )}
-          </div>
-        </div>
+        {/* Clear Memory & Reset Data Controls */}
+        <div className="pt-4 border-t border-[#ECF2F1] space-y-3">
+          <p className="text-sm font-semibold text-[#8E4B37]">Reset Memory &amp; Data</p>
 
-        {/* Selective & Full Reset Controls */}
-        <div className="rounded-2xl border border-[#E6CFC6] bg-[#FDF8F5] p-4 space-y-3">
-          <p className="text-xs font-bold text-[#8E4B37]">Selective &amp; Full Reset Controls</p>
-
-          {resetBanner && (
-            <p className="text-xs font-semibold text-[#477C83]">{resetBanner}</p>
+          {resetNotice && (
+            <p className="text-xs font-semibold text-[#477C83]">{resetNotice}</p>
           )}
 
           {confirmAction ? (
-            <div className="rounded-xl bg-white border border-[#E6CFC6] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="rounded-2xl bg-[#FDF8F5] border border-[#E6CFC6] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p className="text-xs text-[#234653] font-medium">
                 {confirmAction === 'chat'
-                  ? 'Clear all conversation messages from Anbu chat? Your pillars, journal, and memories stay intact.'
+                  ? 'Clear all messages from Anbu chat?'
                   : confirmAction === 'memories'
-                  ? 'Wipe all learned items in your Core Memory Ledger? This cannot be undone.'
-                  : 'Reset ALL personal data (chats, journal, receipts, tasks, custom pillars, memories) to a fresh start?'}
+                  ? 'Clear everything in What SIVAM Remembers?'
+                  : 'Reset all personal data (chats, stories, quests, custom pillars, memories)?'}
               </p>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setConfirmAction(null)}
-                  className="rounded-full px-3 py-1.5 text-xs font-semibold text-[#58747D]"
+                  className="px-3 py-1.5 text-xs font-semibold text-[#58747D] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmReset}
-                  className="rounded-full bg-[#B85D43] text-white px-4 py-1.5 text-xs font-semibold"
+                  className="rounded-xl bg-[#B85D43] text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
                 >
-                  Confirm Reset
+                  Confirm
                 </button>
               </div>
             </div>
@@ -999,24 +1345,24 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmAction('chat')}
-                className="rounded-full border border-[#DFC7BE] bg-white hover:bg-[#FAF0EC] px-3.5 py-1.5 text-xs font-semibold text-[#7E4332]"
+                className="rounded-xl border border-[#DFC7BE] bg-white hover:bg-[#FAF0EC] px-3.5 py-2 text-xs font-semibold text-[#7E4332] cursor-pointer"
               >
-                Clear Chat History
+                Clear Chat
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmAction('memories')}
-                className="rounded-full border border-[#DFC7BE] bg-white hover:bg-[#FAF0EC] px-3.5 py-1.5 text-xs font-semibold text-[#7E4332]"
+                className="rounded-xl border border-[#DFC7BE] bg-white hover:bg-[#FAF0EC] px-3.5 py-2 text-xs font-semibold text-[#7E4332] cursor-pointer"
               >
-                Wipe Learned Memories
+                Clear Memory
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmAction('all')}
-                className="inline-flex items-center gap-1 rounded-full bg-[#B85D43] hover:bg-[#9E4C35] text-white px-3.5 py-1.5 text-xs font-semibold"
+                className="inline-flex items-center gap-1 rounded-xl bg-[#B85D43] hover:bg-[#9E4C35] text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Reset All Data
+                <span>Reset All Data</span>
               </button>
             </div>
           )}

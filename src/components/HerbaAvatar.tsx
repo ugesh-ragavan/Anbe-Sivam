@@ -18,21 +18,24 @@ const STATE_META: Record<
   HerbaState,
   { label: string; pri: string; acc: string; avState: 'LISTENING' | 'THINKING' | 'PROCESSING' | 'SPEAKING' }
 > = {
-  idle: { label: 'HERE WITH YOU', pri: PALETTE.CERULEAN_BLUE, acc: PALETTE.AQUA_TEAL, avState: 'LISTENING' },
-  listening: { label: 'LISTENING', pri: PALETTE.AQUA_TEAL, acc: PALETTE.CERULEAN_BLUE, avState: 'LISTENING' },
+  idle: { label: 'READY TO CHAT', pri: PALETTE.CERULEAN_BLUE, acc: PALETTE.AQUA_TEAL, avState: 'LISTENING' },
+  listening: { label: 'LISTENING...', pri: PALETTE.AQUA_TEAL, acc: PALETTE.CERULEAN_BLUE, avState: 'LISTENING' },
   muted: { label: 'MIC MUTED', pri: PALETTE.ATTN_CORAL, acc: PALETTE.INDIGO_VIOLET, avState: 'LISTENING' },
-  thinking: { label: 'REFLECTING', pri: PALETTE.CERULEAN_BLUE, acc: PALETTE.INDIGO_VIOLET, avState: 'THINKING' },
-  working: { label: 'SAVING', pri: PALETTE.AQUA_TEAL, acc: PALETTE.SLATE_COBALT, avState: 'PROCESSING' },
-  speaking: { label: 'SPEAKING', pri: PALETTE.AQUA_TEAL, acc: PALETTE.CERULEAN_BLUE, avState: 'SPEAKING' },
-  crisis: { label: 'SAFETY PAUSE', pri: PALETTE.CRISIS_SOFT, acc: PALETTE.CRISIS_DEEP, avState: 'LISTENING' },
-  completed: { label: 'LOGGED', pri: PALETTE.AQUA_TEAL, acc: PALETTE.CERULEAN_BLUE, avState: 'LISTENING' },
-  error: { label: 'ATTENTION', pri: PALETTE.ATTN_CORAL, acc: PALETTE.DEEP_PLUM, avState: 'LISTENING' },
+  thinking: { label: 'THINKING...', pri: PALETTE.CERULEAN_BLUE, acc: PALETTE.INDIGO_VIOLET, avState: 'THINKING' },
+  working: { label: 'SAVING...', pri: PALETTE.AQUA_TEAL, acc: PALETTE.SLATE_COBALT, avState: 'PROCESSING' },
+  speaking: { label: 'HYPING YOU UP', pri: PALETTE.AQUA_TEAL, acc: PALETTE.CERULEAN_BLUE, avState: 'SPEAKING' },
+  crisis: { label: 'SAFETY SUPPORT', pri: PALETTE.CRISIS_SOFT, acc: PALETTE.CRISIS_DEEP, avState: 'LISTENING' },
+  completed: { label: 'CELEBRATING!', pri: PALETTE.AQUA_TEAL, acc: PALETTE.CERULEAN_BLUE, avState: 'SPEAKING' },
+  error: { label: 'READY TO CHAT', pri: PALETTE.ATTN_CORAL, acc: PALETTE.DEEP_PLUM, avState: 'LISTENING' },
 };
 
 export function inferEmotion(text: string): AvatarEmotion {
   const t = (text || '').toLowerCase();
-  if (!t) return 'calm';
-  if (/\b(proud|grateful|relief|relieved|happy|glad|hopeful|joy|wonderful|progress|celebrate)\b/.test(t)) {
+  if (!t) return 'happy';
+  if (/\b(yes!!|huge|crushed|crush it|victory|side quest|main-character|main character|high-five|celebrate|nailed|boom|proud|hype)\b/.test(t)) {
+    return 'excited';
+  }
+  if (/\b(grateful|relief|relieved|happy|glad|hopeful|joy|wonderful|progress|win|momentum)\b/.test(t)) {
     return 'happy';
   }
   if (/\b(breathe|inhale|exhale|ground|calm|still|quiet|peace|slowly|gentle|mindful)\b/.test(t)) {
@@ -44,7 +47,7 @@ export function inferEmotion(text: string): AvatarEmotion {
   if (/\b(let's explore|curious|notice|reflect|wonder|question)\b/.test(t)) {
     return 'thinking';
   }
-  return 'calm';
+  return 'happy';
 }
 
 function hexToRgba(hex: string, alpha01: number): string {

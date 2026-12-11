@@ -61,6 +61,7 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
   fallback.settings.themePreference = 'dark';
   fallback.settings.conversationMode = 'auto';
   fallback.settings.micLanguage = 'en-IN';
+  fallback.settings.micInputMode = 'auto';
   fallback.settings.voiceRate = 1.0;
   fallback.settings.voicePitch = 1.0;
   fallback.settings.personaCalibration = { ...DEFAULT_PERSONA_CALIBRATION };

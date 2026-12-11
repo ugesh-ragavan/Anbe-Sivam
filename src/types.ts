@@ -1,5 +1,6 @@
 export type NavPage =
   | 'home'
+  | 'life'
   | 'pillars'
   | 'rhythm'
   | 'journal'
@@ -98,6 +99,8 @@ export type CountryCode =
 
 export type ConversationLanguageMode = 'auto' | 'en' | 'ta' | 'tanglish';
 
+export type MicInputMode = 'auto' | 'tv_safe';
+
 export interface PersonaCalibration {
   momWarmth: number; // 0-100
   friendHype: number; // 0-100
@@ -133,6 +136,35 @@ export interface UserProfile {
   countryCode: CountryCode;
   preferredLanguage: 'auto' | 'en-US' | 'en-IN' | 'ta-IN';
   onboardingCompleted: boolean;
+  role?: 'member' | 'admin';
+  activated?: boolean;
+  disabled?: boolean;
+  activationCodeUsed?: string | null;
+}
+
+export interface ActivationCodeRecord {
+  code: string;
+  label: string;
+  createdBy: string;
+  active: boolean;
+  maxUses: number;
+  usedCount: number;
+  grantsRole?: 'member' | 'admin';
+  lastUsedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminUserRecord {
+  uid: string;
+  name: string;
+  email: string;
+  role: 'member' | 'admin';
+  activated: boolean;
+  disabled: boolean;
+  activationCodeUsed: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CompanionSettings {
@@ -140,6 +172,7 @@ export interface CompanionSettings {
   speechLanguage: 'auto' | 'ta-IN' | 'en-IN' | 'en-US';
   conversationMode?: ConversationLanguageMode;
   micLanguage?: 'en-IN' | 'ta-IN';
+  micInputMode?: MicInputMode;
   voiceRate?: number; // 0.8 - 1.25
   voicePitch?: number; // 0.85 - 1.2
   avatarStyle: AvatarStyle;
@@ -173,14 +206,24 @@ export interface MoodCheckIn {
   createdAt: string;
 }
 
+export type StoryMoodStamp =
+  | 'Energized'
+  | 'Chill'
+  | 'Grateful'
+  | 'Tired'
+  | 'Overthinking'
+  | 'Proud';
+
 export interface JournalEntry {
   id: string;
   title: string;
   content: string;
   moodEmotion?: MoodEmotion | null;
+  moodStamp?: StoryMoodStamp | null;
   moodIntensity?: number | null;
+  pinned?: boolean;
   followUpQuestions: string[];
-  entryType?: 'freeform' | 'auto_story' | 'receipt';
+  entryType?: 'freeform' | 'auto_story' | 'receipt' | 'weekly_highlight';
   linkedPillars?: string[];
   aiReflection?: string;
   createdAt: string;
@@ -310,13 +353,54 @@ export interface PillarFocusItem {
 }
 
 export interface AgenticActionNotice {
-  kind: 'task' | 'pillar' | 'journal' | 'mood';
+  kind:
+    | 'quest'
+    | 'goal_created'
+    | 'goal_completed'
+    | 'win'
+    | 'memory'
+    | 'task'
+    | 'pillar'
+    | 'journal'
+    | 'mood';
   taskId: string;
   taskTitle: string;
   flow?: RhythmFlow;
   pillar?: string;
-  targetPage: 'rhythm' | 'pillars' | 'journal' | 'progress';
+  targetPage: 'life' | 'rhythm' | 'pillars' | 'journal' | 'progress';
   undone?: boolean;
+}
+
+export interface ChatImageAttachment {
+  id: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
+  base64Data: string;
+  previewDataUrl: string;
+  fileName?: string;
+}
+
+export interface FocusSprintSession {
+  id: string;
+  taskTitle: string;
+  pillar: string;
+  durationSeconds: number;
+  status: 'ready' | 'running' | 'paused' | 'completed' | 'cancelled';
+  startedAt?: string;
+  completedAt?: string;
+  winLogged?: boolean;
+}
+
+export interface ProactiveNudge {
+  id: string;
+  kind: 'overload' | 'imbalance' | 'streak' | 'evening_wrap';
+  eyebrow: string;
+  message: string;
+  actionLabel: string;
+  secondaryLabel?: string;
+  actionType: 'lighten_list' | 'start_breather_sprint' | 'send_prompt' | 'open_story';
+  promptText?: string;
+  pillarId?: string;
+  deferTaskIds?: string[];
 }
 
 export interface TranscriptEntry {
@@ -328,6 +412,9 @@ export interface TranscriptEntry {
   personaMood?: SivamMoodMode;
   toolsUsed?: string[];
   agenticAction?: AgenticActionNotice;
+  agenticActions?: AgenticActionNotice[];
+  imagePreviewUrl?: string;
+  focusSprint?: FocusSprintSession;
   crisisFlag?: boolean;
 }
 

@@ -14,6 +14,23 @@ import type {
   UserFeelingPreset,
 } from '../types';
 
+export interface SivamVoiceOption {
+  id: string;
+  label: string;
+  tagline: string;
+}
+
+export const SIVAM_VOICE_OPTIONS: SivamVoiceOption[] = [
+  { id: 'Zephyr', label: 'Zephyr', tagline: 'Warm & bright best friend' },
+  { id: 'Aoede', label: 'Aoede', tagline: 'Gentle & breezy' },
+  { id: 'Kore', label: 'Kore', tagline: 'Calm & grounded' },
+  { id: 'Puck', label: 'Puck', tagline: 'Upbeat & playful' },
+  { id: 'Charon', label: 'Charon', tagline: 'Deep & steady' },
+  { id: 'Fenrir', label: 'Fenrir', tagline: 'Energetic & bold' },
+  { id: 'Leda', label: 'Leda', tagline: 'Soft & caring' },
+  { id: 'Orus', label: 'Orus', tagline: 'Clear & confident' },
+];
+
 export interface AnbuQuickPulse {
   label: string;
   targetMood: SivamMoodMode;
@@ -22,19 +39,19 @@ export interface AnbuQuickPulse {
 
 export const ANBU_QUICK_PULSES: AnbuQuickPulse[] = [
   {
-    label: 'Am I even doing good in life?',
+    label: 'Am I doing good?',
     targetMood: 2,
-    hint: 'Loyal Best Friend · Receipts of Resilience',
+    hint: 'Real proof from your My Life & Story wins',
   },
   {
-    label: 'Roast me out of procrastinating',
+    label: 'Hype me up',
+    targetMood: 2,
+    hint: 'Energetic best-friend pep talk',
+  },
+  {
+    label: 'Give me a 10-min side quest',
     targetMood: 3,
-    hint: 'Witty Confidant · Playful Momentum',
-  },
-  {
-    label: 'Help me sort out my head today',
-    targetMood: 0,
-    hint: 'Sharp Chief-of-Staff · Clear Next Step',
+    hint: 'Quick, fun 10-minute action for right now',
   },
 ];
 
@@ -87,11 +104,52 @@ export const ANBU_GREETINGS: Record<
 };
 
 export const DEFAULT_PERSONA_CALIBRATION: PersonaCalibration = {
-  momWarmth: 75,
+  momWarmth: 70,
   friendHype: 65,
   playfulWit: 45,
   chiefDirectness: 60,
 };
+
+export type ToneBalancePreset = 'balanced' | 'nurturing' | 'hype' | 'witty';
+
+export const TONE_BALANCE_PRESETS: Array<{
+  id: ToneBalancePreset;
+  label: string;
+  description: string;
+  calibration: PersonaCalibration;
+}> = [
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    description: 'Your everyday best-friend mix — warm laughs, real hype, and clear next steps.',
+    calibration: { momWarmth: 70, friendHype: 65, playfulWit: 45, chiefDirectness: 60 },
+  },
+  {
+    id: 'nurturing',
+    label: 'Extra Nurturing',
+    description: 'Warm family-style care — cozy check-ins, gentle encouragement, and zero rush.',
+    calibration: { momWarmth: 95, friendHype: 55, playfulWit: 15, chiefDirectness: 45 },
+  },
+  {
+    id: 'hype',
+    label: 'Extra Hype',
+    description: 'Ride-or-die cheerleader energy — pep talks, high-fives, and receipts of your wins.',
+    calibration: { momWarmth: 60, friendHype: 95, playfulWit: 40, chiefDirectness: 65 },
+  },
+  {
+    id: 'witty',
+    label: 'Playful / Witty',
+    description: 'Friendly banter and cheeky nudges to snap you out of stalling and get moving.',
+    calibration: { momWarmth: 45, friendHype: 65, playfulWit: 90, chiefDirectness: 75 },
+  },
+];
+
+export function detectToneBalancePreset(calibration: PersonaCalibration): ToneBalancePreset {
+  if (calibration.momWarmth >= 85 && calibration.playfulWit <= 30) return 'nurturing';
+  if (calibration.friendHype >= 85) return 'hype';
+  if (calibration.playfulWit >= 75) return 'witty';
+  return 'balanced';
+}
 
 export const DEFAULT_CHECKIN_SCHEDULE: CheckInSchedule = {
   pausedAll: false,
@@ -297,10 +355,7 @@ export function computePillarPulse(
 
   if (momentumScore >= 5) return 'Thriving';
   if (momentumScore >= 2) return 'Steady';
-  if (openTasks >= 3 || (pillar.goals.filter((g) => !g.completed).length >= 2 && momentumScore === 0)) {
-    return 'Needs Care';
-  }
-  return 'Quiet';
+  return openTasks > 0 || pillar.goals.some((g) => !g.completed) ? 'Needs Care' : 'Steady';
 }
 
 export function buildReminderNudgeCopy(task: RhythmTask, pillarName: string): string {
@@ -330,42 +385,42 @@ export function buildPersonaPreviewSample(
   languageMode: ConversationLanguageMode = 'auto',
   userName = ''
 ): { text: string; moodMode: SivamMoodMode; label: string } {
-  const name = userName && userName !== 'Friend' ? userName : 'kanna';
-  const entries: Array<{ key: keyof PersonaCalibration; val: number; mood: SivamMoodMode; label: string }> = [
-    { key: 'momWarmth', val: calibration.momWarmth, mood: 1, label: 'Nurturing Mom Lead' },
-    { key: 'friendHype', val: calibration.friendHype, mood: 2, label: 'Best Friend Hype Lead' },
-    { key: 'playfulWit', val: calibration.playfulWit, mood: 3, label: 'Witty Confidant Lead' },
-    { key: 'chiefDirectness', val: calibration.chiefDirectness, mood: 0, label: 'Chief-of-Staff Lead' },
-  ];
-  entries.sort((a, b) => b.val - a.val);
-  const top = entries[0];
+  const name = userName && userName !== 'Friend' ? userName : 'friend';
+  const preset = detectToneBalancePreset(calibration);
+  const metaMap: Record<ToneBalancePreset, { mood: SivamMoodMode; label: string }> = {
+    balanced: { mood: 0, label: 'Balanced Best Friend' },
+    nurturing: { mood: 1, label: 'Extra Nurturing Care' },
+    hype: { mood: 2, label: 'Extra Hype Crew' },
+    witty: { mood: 3, label: 'Playful / Witty Banter' },
+  };
+  const top = metaMap[preset];
 
   if (languageMode === 'ta') {
     if (top.mood === 1) {
       return {
         moodMode: 1,
         label: top.label,
-        text: `வாங்க ${name}, முதல்ல கொஞ்சம் தண்ணீர் குடிச்சிட்டு அமைதியா உட்காருங்க. இன்னைக்கு மனசுல இருக்கிற பாரத்தை மெதுவா இறக்கி வச்சுடலாம்.`,
+        text: `வாங்க ${name}, முதல்ல கொஞ்சம் தண்ணீர் குடிச்சிட்டு ரிலாக்ஸ் பண்ணுங்க. அவசரமே இல்ல — நாம பொறுமையா பார்த்துக்கலாம், நான் இங்கே இருக்கேன்!`,
       };
     }
     if (top.mood === 2) {
       return {
         moodMode: 2,
         label: top.label,
-        text: `நீங்க சும்மா நினைக்கிறதை விட ரொம்ப ஸ்ட்ராங்! இந்த வாரம் நீங்க தாண்டி வந்த விஷயங்களே உங்களுக்குப் பெரிய சாட்சி.`,
+        text: `செம ${name}! நீங்க நினைக்கிறதை விட ரொம்ப ஸ்ட்ராங் — இந்த வாரம் நீங்க முடிச்ச சின்ன சின்ன வெற்றிகளே சூப்பர் ப்ரூஃப். கமான், அடுத்த மூவ் போடலாம்!`,
       };
     }
     if (top.mood === 3) {
       return {
         moodMode: 3,
         label: top.label,
-        text: `சரி சரி, அந்த வேலையைத் தள்ளிப் போட்டுட்டே இருந்தா அது தானா முடிஞ்சுடுமா? ரெண்டு நிமிஷம் ஆரம்பிப்போம், சிரிச்சிட்டே முடிச்சுடலாம்!`,
+        text: `சரி சரி, அந்த வேலையைப் பார்த்துக்கிட்டே இருந்தா அது தானா முடிஞ்சுடுமா? 3 நிமிஷம் டைமர் வச்சு ஆரம்பிங்க, சிரிச்சிட்டே முடிச்சுடலாம்!`,
       };
     }
     return {
       moodMode: 0,
       label: top.label,
-      text: `வணக்கம் ${name}. இன்னைக்கு முக்கியமான ரெண்டு விஷயத்தை மட்டும் தெளிவா பிரிச்சு வச்சுட்டு, மீதியை நிம்மதியா நாளைக்கு மாத்திடலாம்.`,
+      text: `ஹாய் ${name}! இன்னைக்கு என்ன பிளான்? முக்கியமான ரெண்டு ஈஸி வெற்றிகளை லாக் பண்ணிட்டு, மீதியை கூலா நாளைக்கு மாத்திடலாம்.`,
     };
   }
 
@@ -374,27 +429,27 @@ export function buildPersonaPreviewSample(
       return {
         moodMode: 1,
         label: top.label,
-        text: `Hey ${name}, first konjam thanni kudichitu deep breath edu. Everything-ayum innaike mudikkanum nu avasiyam illa—I'm right here with you.`,
+        text: `Hey ${name}, saptingala? Modhalla konjam thanni kudichitu relax pannunga. Ellathayum innaike mudikkanum nu tension vendaam — porumaiya paathukalam, naan koodave irukken.`,
       };
     }
     if (top.mood === 2) {
       return {
         moodMode: 2,
         label: top.label,
-        text: `Macha, real talk—you've handled way tougher weeks than this and still showed up. Un receipts ellam solid-aa irukku, keep going!`,
+        text: `Semma ${name}! Neenga ninaikuradha vida romba strong-aa panringa — unga Win Wall-la irukkara wins ellam solid proof. Vanga, adutha move-a super-aa podalam!`,
       };
     }
     if (top.mood === 3) {
       return {
         moodMode: 3,
         label: top.label,
-        text: `Dei, antha task-a paathukitte iruntha automatic-aa complete aaguma? 3-minute timer podu, messy first step start pannu—naan cheer panren!`,
+        text: `Seri seri, andha task-a paathukitte irundha adhu thaana mudinjiduma? Oru 3-minute timer pottu start pannunga — sirichitte mudichidalam, naan cheer panren!`,
       };
     }
     return {
       moodMode: 0,
       label: top.label,
-      text: `Alright ${name}, mental tabs ellam clear pannalam. Top 2 priorities mattum lock pannitu, rest-a guilt illama tomorrow-ku shift pannidalam.`,
+      text: `Hey ${name}, saptingala? Innaiku enna plan? Mukkiyamana rendu quick wins-a mudichitu, meedhiya cool-aa nalaiku shift pannidalam!`,
     };
   }
 
@@ -403,27 +458,27 @@ export function buildPersonaPreviewSample(
     return {
       moodMode: 1,
       label: top.label,
-      text: `Hey ${name}, drop your shoulders for a second. Have you had water and a real meal today? Whatever feels heavy right now, you don't have to carry it alone.`,
+      text: `Hey ${name}, grab a glass of water and drop your shoulders for a second. Have you eaten properly today? No rush on anything — we’ll take it one easy step at a time.`,
     };
   }
   if (top.mood === 2) {
     return {
       moodMode: 2,
       label: top.label,
-      text: `Real talk—you are doing so much better than your tired brain is telling you right now. Look at the receipts you've already built just by showing up.`,
+      text: `Main-character check-in, ${name}! You’re doing way better than you give yourself credit for — your Win Wall has the receipts, so let’s grab one more fun win today!`,
     };
   }
   if (top.mood === 3) {
     return {
       moodMode: 3,
       label: top.label,
-      text: `Bold move staring at that task until it gets intimidated and finishes itself! Give me 3 gloriously imperfect minutes on it and I'll handle the celebration.`,
+      text: `Bold strategy staring at that task until it gets shy and finishes itself! Give me 3 gloriously messy minutes on it and I’ll handle the victory lap.`,
     };
   }
   return {
     moodMode: 0,
     label: top.label,
-    text: `I'm here and listening closely. Let's pick the 2 things that actually move the needle today and gently park the rest so your head stays clear.`,
+    text: `Hey ${name}! Ready to roll? Let’s pick 1–2 quick wins that’ll make today feel awesome and park the extra noise for tomorrow.`,
   };
 }
 
@@ -467,22 +522,131 @@ const WIN_PATTERNS: RegExp[] = [
   /\b(i finally|i actually did it|i stood up for myself|i finished|i completed|proud of myself|small win|breakthrough|i got through|i overcame|i nailed|i survived|i said no)\b/i,
 ];
 
-function inferFlowFromText(text: string): RhythmFlow {
+export function inferFlowFromText(text: string): RhythmFlow {
   const lower = text.toLowerCase();
-  if (/\b(morning|breakfast|am|7\s*am|8\s*am|9\s*am|10\s*am|11\s*am|early)\b/.test(lower)) {
+  if (/\b(morning|breakfast|am|7\s*am|8\s*am|9\s*am|10\s*am|11\s*am|early|wake)\b/.test(lower)) {
     return 'morning';
   }
-  if (/\b(evening|night|tonight|dinner|sleep|bed|6\s*pm|7\s*pm|8\s*pm|9\s*pm|10\s*pm)\b/.test(lower)) {
+  if (/\b(evening|night|tonight|dinner|sleep|bed|unwind|6\s*pm|7\s*pm|8\s*pm|9\s*pm|10\s*pm)\b/.test(lower)) {
     return 'evening';
   }
-  if (/\b(afternoon|lunch|noon|1\s*pm|2\s*pm|3\s*pm|4\s*pm|5\s*pm)\b/.test(lower)) {
+  if (/\b(afternoon|lunch|noon|midday|1\s*pm|2\s*pm|3\s*pm|4\s*pm|5\s*pm)\b/.test(lower)) {
     return 'afternoon';
   }
   return 'anytime';
 }
 
-function inferScheduledDay(text: string): 'today' | 'tomorrow' {
+export function inferCurrentFlowFallback(): 'morning' | 'afternoon' | 'evening' {
+  const hr = new Date().getHours();
+  if (hr < 12) return 'morning';
+  if (hr < 17) return 'afternoon';
+  return 'evening';
+}
+
+export function inferScheduledDay(text: string): 'today' | 'tomorrow' {
   return /\b(tomorrow|tmrw|next day)\b/i.test(text) ? 'tomorrow' : 'today';
+}
+
+export function inferMemoryCategory(text: string): 'preference' | 'boundary' | 'coping' | 'context' {
+  const lower = text.toLowerCase();
+  if (/\b(don't|do not|hate|avoid|boundary|never|stop asking|no lectures|prefer not)\b/.test(lower)) {
+    return 'boundary';
+  }
+  if (/\b(calm|helps me|ground|breathe|walk|music|reset|when stressed|when anxious|recharge)\b/.test(lower)) {
+    return 'coping';
+  }
+  if (/\b(prefer|like|love|favorite|favourite|tanglish|tamil|english|tone|morning person|night owl)\b/.test(lower)) {
+    return 'preference';
+  }
+  return 'context';
+}
+
+export function pickQuestCelebration(itemTitle: string, pillarName: string): string {
+  const short = itemTitle.length > 46 ? `${itemTitle.slice(0, 44).trimEnd()}…` : itemTitle;
+  const templates = [
+    `Boom! “${short}” is done — your ${pillarName} momentum just leveled up!`,
+    `Look at you go! Knocked out “${short}” and gave ${pillarName} a solid boost.`,
+    `High-five! “${short}” is off the list — future-you is smiling right now.`,
+    `Another win on the board! “${short}” done, ${pillarName} looking strong.`,
+  ];
+  const idx = Math.abs(short.length + pillarName.length) % templates.length;
+  return templates[idx];
+}
+
+export interface ExtractedStoryStandouts {
+  win: { title: string; context: string; pillar: string } | null;
+  memory: { text: string; category: 'preference' | 'boundary' | 'coping' | 'context' } | null;
+}
+
+/**
+ * Extracts standout wins (for Win Wall) and durable personal facts/people/goals
+ * (for What SIVAM Remembers) from a journal note or woven story without duplicating existing entries.
+ */
+export function extractStoryStandouts(params: {
+  text: string;
+  pillars: LifePillar[];
+  existingWinTitles: string[];
+  existingMemoryTexts: string[];
+}): ExtractedStoryStandouts {
+  const { text, pillars, existingWinTitles, existingMemoryTexts } = params;
+  const cleaned = text.trim();
+  if (cleaned.length < 12) return { win: null, memory: null };
+
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 8);
+
+  const normalizedExistingWins = new Set(
+    existingWinTitles.map((t) => t.trim().toLowerCase())
+  );
+  const normalizedExistingMemories = new Set(
+    existingMemoryTexts.map((m) => m.trim().toLowerCase())
+  );
+
+  // 1. Detect standout win sentence
+  const winRegex =
+    /\b(finished|completed|shipped|nailed|proud|win|milestone|crushed|got through|overcame|pulled off|stood up|said no|followed through|kept going|breakthrough|promoted|passed|cleared|launched|ran|worked out|cooked|stayed calm)\b/i;
+
+  let win: ExtractedStoryStandouts['win'] = null;
+  const winSentence = sentences.find((s) => winRegex.test(s));
+  if (winSentence) {
+    const concise =
+      winSentence.length > 96
+        ? `${winSentence.slice(0, 93).replace(/[.,;:\s]+$/, '')}…`
+        : winSentence.replace(/\.$/, '');
+    const key = concise.toLowerCase();
+    if (!normalizedExistingWins.has(key)) {
+      win = {
+        title: concise,
+        context: 'Captured automatically from your Story.',
+        pillar: inferPillarFromText(winSentence, pillars),
+      };
+    }
+  }
+
+  // 2. Detect durable life detail (people, goals, preferences, coping habits)
+  const memoryRegex =
+    /\b(my mom|my dad|amma|appa|my sister|my brother|my partner|my best friend|my friend|my goal|working toward|training for|preparing for|i love|i really enjoy|helps me calm|helps me recharge|prefer|hate when|trying to build|learning to|moving to|starting a new)\b/i;
+
+  let memory: ExtractedStoryStandouts['memory'] = null;
+  const memSentence = sentences.find((s) => memoryRegex.test(s) && s !== winSentence) ||
+    sentences.find((s) => memoryRegex.test(s));
+  if (memSentence) {
+    const concise =
+      memSentence.length > 110
+        ? `${memSentence.slice(0, 107).replace(/[.,;:\s]+$/, '')}…`
+        : memSentence.replace(/\.$/, '');
+    const key = concise.toLowerCase();
+    if (!normalizedExistingMemories.has(key)) {
+      memory = {
+        text: concise,
+        category: inferMemoryCategory(concise),
+      };
+    }
+  }
+
+  return { win, memory };
 }
 
 function inferClockTime(text: string): string | undefined {
@@ -567,7 +731,7 @@ function cleanExtractedTitle(raw: string): string {
 export function detectSilentTask(userText: string, pillars?: LifePillar[]): DetectedSilentTask | null {
   const text = userText.trim();
   if (text.length < 6) return null;
-  if (/^(am i even doing good|am i doing good|i feel drained|roast me|help me sort)/i.test(text)) {
+  if (/^(am i even doing good|am i doing good|hype me up|give me a 10-?min side quest|i feel drained|roast me|help me sort)/i.test(text)) {
     return null;
   }
 
@@ -647,28 +811,28 @@ export function detectPersonaMood(
   const lower = userText.toLowerCase();
 
   if (
-    /\b(roast|procrastinat|lazy|scroll|staring at|blank|avoiding|distract|kick me|push me|meme|overthink)\b/.test(
+    /\b(side quest|10-?min|roast|procrastinat|lazy|scroll|staring at|blank|avoiding|distract|kick me|push me|meme|overthink)\b/.test(
       lower
     )
   ) {
-    return 3; // Witty / Sarcastic Confidant
+    return 3; // Witty / Playful Confidant
   }
   if (
     /\b(drained|exhausted|tired|burnout|burnt out|cry|heartbreak|overwhelmed|heavy|can't handle|cant handle|lonely|hurt|sad|sleepy|stressed|mudiyala|kashtam)\b/.test(
       lower
     )
   ) {
-    return 1; // Nurturing Mom Comfort
+    return 1; // Warm Nurturing Care
   }
   if (
-    /\b(am i even doing good|am i doing good|doing enough|stagnant|imposter|self-doubt|doubt myself|behind in life|failing|proud|win|made it|hyped|fired up|finally did)\b/.test(
+    /\b(hype me up|pep talk|cheer me|am i even doing good|am i doing good|doing enough|stagnant|imposter|self-doubt|doubt myself|behind in life|failing|proud|win|made it|hyped|fired up|finally did)\b/.test(
       lower
     )
   ) {
     return 2; // Best Friend Hype
   }
   if (/\b(sort out|plan|schedule|priorit|organize|organise|clarity|head today)\b/.test(lower)) {
-    return 0; // Calm Listening / Sharp Chief-of-Staff
+    return 0; // Sharp Chief-of-Staff
   }
   return currentMood;
 }
@@ -678,7 +842,7 @@ export function hasTamilScript(text: string): boolean {
 }
 
 function usesTanglish(text: string): boolean {
-  return /\b(da|machan|machi|anna|akka|amma|appa|romba|konjam|mudiyala|enna|epdi|seriya|kashtam|nalla|paravala|vaanga|ponga|vanakkam|anbe)\b/i.test(
+  return /\b(saptingala|saptiya|sapten|epdi|eppadi|irukinga|irukka|irukken|sollunga|sollu|pannunga|pannalam|pannu|vendaam|vendam|venum|innaiku|nalaiku|seri|sari|aama|illa|poren|varen|theriyala|puriyala|kashtam|kastam|semma|da|di|machan|machi|anna|akka|amma|appa|romba|konjam|mudiyala|enna|seriya|nalla|paravala|paravailla|vaanga|vanga|ponga|vanakkam|anbe|thanni|kudichitu|paathukalam)\b/i.test(
     text
   );
 }
@@ -703,77 +867,124 @@ export function buildAnbuPersonaReply(params: {
   const isTanglish = convMode === 'tanglish' || (convMode === 'auto' && usesTanglish(userText));
   const name = db.profile.name && db.profile.name !== 'Friend' ? db.profile.name : '';
 
-  const completedTasksCount = (db.rhythmTasks || []).filter((t) => t.completed).length;
+  const completedTasks = (db.rhythmTasks || []).filter((t) => t.completed);
+  const openTasks = (db.rhythmTasks || []).filter(
+    (t) => !t.completed && t.queueStatus !== 'pending_review'
+  );
   const receipts = db.resilienceReceipts || [];
   const topReceipt = receipts[0];
-  const journalCount = db.journalEntries.length;
-  const receiptsLine = topReceipt
-    ? `Look at your real receipts: "${topReceipt.title}" (${topReceipt.date}), plus ${completedTasksCount} completed rhythm step${completedTasksCount === 1 ? '' : 's'} and ${receipts.length} logged resilience win${receipts.length === 1 ? '' : 's'}.`
-    : journalCount > 0 || completedTasksCount > 0
-    ? `Your resilience ledger already holds ${journalCount} honest reflection${journalCount === 1 ? '' : 's'} and ${completedTasksCount} completed rhythm step${completedTasksCount === 1 ? '' : 's'}—real proof you keep showing up.`
-    : `Look at your real receipts: you've navigated 100% of the tough weeks you once thought would flatten you, you still care deeply about doing right by your life, and you're here checking in instead of going numb.`;
+  const topCompleted = completedTasks[0];
+  const receiptsLine = topReceipt || topCompleted
+    ? `Look at the actual receipts from your My Life & Story: ${
+        topCompleted ? `you already knocked out "${topCompleted.title}"` : ''
+      }${topCompleted && topReceipt ? ' and ' : ''}${
+        topReceipt ? `logged "${topReceipt.title}"` : ''
+      } — that's ${completedTasks.length} completed step${
+        completedTasks.length === 1 ? '' : 's'
+      } and ${receipts.length} saved win${receipts.length === 1 ? '' : 's'} right there.`
+    : `You've been showing up even on messy days, keeping your goals moving, and checking in instead of coasting on autopilot — that's real momentum.`;
+  const tanglishReceiptsLine = topReceipt || topCompleted
+    ? `Unga My Life & Story-la neraiya real proof irukku: ${
+        topCompleted ? `"${topCompleted.title}" mudichitinga` : ''
+      }${topCompleted && topReceipt ? ', adhodu ' : ''}${
+        topReceipt ? `"${topReceipt.title}" Win Wall-la save aagi irukku` : ''
+      } — moththam ${completedTasks.length} tasks done, ${receipts.length} wins irukku!`
+    : `Kashtamana days-layum neenga vidama try panringa — adhuve periya win dhaan!`;
+
+  if (/10-?min side quest|side quest/.test(lower)) {
+    const nextOpen = openTasks[0];
+    const nextGoal = (db.pillars || [])
+      .flatMap((p) => p.goals.filter((g) => !g.completed).map((g) => ({ pillar: p.name, title: g.title })))[0];
+    const target = nextOpen
+      ? `knock out the first messy 10 minutes of "${nextOpen.title}"`
+      : nextGoal
+      ? `do a quick 10-minute sprint toward "${nextGoal.title}" (${nextGoal.pillar})`
+      : 'put on your favorite track, drink a full glass of water, and clear just ONE tiny thing sitting on your desk or phone';
+    if (isTamil) {
+      return `சைடு குவெஸ்ட் ரெடி! அடுத்த 10 நிமிஷம் டைமர் வச்சு ${nextOpen ? `"${nextOpen.title}" வேலையை` : 'ஒரு சின்ன வேலையை'} ஜாலியா ஆரம்பிச்சுடுங்க—முடிச்ச உடனே வந்து சொல்லுங்க, செலிப்ரேட் பண்ணலாம்!`;
+    }
+    if (isTanglish) {
+      return `Side quest ready${name ? ` ${name}` : ''}! Oru 10-minute timer pottu, favorite song on pannitu, ${
+        nextOpen ? `"${nextOpen.title}" task-a` : 'oru chinna task-a'
+      } jolly-aa start pannunga — perfection vendaam, mudichadhum vandhu sollunga, celebrate pannalam!`;
+    }
+    return `Side quest unlocked${name ? `, ${name}` : ''}! Set a 10-minute timer, queue up one hype track, and ${target}. No perfection allowed—just beat the clock and come collect your high-five!`;
+  }
+
+  if (/hype me up|pep talk|cheer me/.test(lower)) {
+    if (isTamil) {
+      return `ஏய்${name ? ` ${name}` : ''}, சும்மா சொல்றேன்—நீங்க ஏற்கனவே நிறைய கஷ்டமான நாட்களைத் தாண்டி வந்திருக்கீங்க! இன்னைக்கும் நீங்க நினைச்சதை விட அசத்தலா பண்ணப் போறீங்க—தலையை நிமிர்த்தி ஆரம்பிங்க!`;
+    }
+    if (isTanglish) {
+      return `Hey${name ? ` ${name}` : ''}, unmaiya solren — neenga erkanave neraiya tough days-a thaandi vandhurukinga! ${tanglishReceiptsLine} Innaikum neenga ninaikuradha vida semma-yaa panna poringa, dhairyama start pannunga!`;
+    }
+    return `Okay${name ? ` ${name}` : ''}, main-character check-in: you are way stronger, sharper, and more capable than your brain is giving you credit for right now! ${receiptsLine} Grab a sip of water, shake off the hesitation, and go crush the next move—I’ve got your back!`;
+  }
 
   if (mood === 2 || /am i (even )?doing good|stagnant|doing enough/.test(lower)) {
     const base = isTamil
-      ? `உண்மையாகச் சொல்கிறேன்${name ? ` ${name}` : ''} — நீங்க நினைக்கிறதை விட ரொம்ப நல்லாவே போயிட்டு இருக்கீங்க. ${receiptsLine} சோர்வு இருக்கும்போது முன்னேற்றம் மங்கலாகத் தெரியும்; ஆனால் உங்கள் உழைப்பு வீண் போகல.`
+      ? `நிச்சயமா${name ? ` ${name}` : ''} — நீங்க நினைக்கிறதை விட ரொம்ப நல்லாவே பண்ணிட்டு இருக்கீங்க! ${receiptsLine} சின்ன சின்ன வெற்றிகளும் பெரிய முன்னேற்றம்தான்.`
       : isTanglish
-      ? `Unmaiya solren macha${name ? ` ${name}` : ''} — nee ninaikuratha vida romba nalla dhaan panra. ${receiptsLine} Exhausted-aa irukkumbothu progress slow-aa theriyum, but you're genuinely building something solid.`
-      : `Real talk${name ? `, ${name}` : ''}? Yes—you are doing far better than the loud inner critic gives you credit for. ${receiptsLine} Tired minds blur progress into "stagnant," but steady quiet effort still counts as momentum.`;
+      ? `Kandippa${name ? ` ${name}` : ''} — neenga ninaikuradha vida romba nallave panringa! ${tanglishReceiptsLine} Chinna chinna wins-um periya progress dhaan, doubt-e vendaam!`
+      : `Short answer${name ? `, ${name}` : ''}? Yes—you're doing way better than you think! ${receiptsLine} Steady everyday progress counts big time, even when it feels quiet.`;
     return capturedTask
-      ? `${base} Also, I quietly tucked "${capturedTask.title}" into your Rhythm & Tasks capture queue so it doesn't clutter your head.`
+      ? `${base} Also tucked "${capturedTask.title}" into your My Life inbox so you don't have to keep it in your head.`
       : base;
   }
 
   if (mood === 1) {
     const base = isTamil
-      ? `பரவாயில்லை கண்ணா. இன்னைக்கு எல்லாத்தையும் நீங்களே சுமக்க வேண்டாம். முதல்ல ஒரு டம்ளர் தண்ணீர் குடிச்சிட்டு, தோள்பட்டைகளைத் தளர்த்துங்க—மிச்சம் இருக்கிற அவசரமில்லாத வேலைகளை நாளைக்குப் பார்த்துக்கலாம்.`
+      ? `பரவாயில்லை${name ? ` ${name}` : ''}, கொஞ்சம் பிரேக் எடுங்க. முதல்ல ஒரு டம்ளர் தண்ணீர் குடிச்சிட்டு ரிலாக்ஸ் பண்ணுங்க—அவசரமில்லாத வேலைகளை நாளைக்குப் பார்த்துக்கலாம்.`
       : isTanglish
-      ? `Paravala kanna, innaiku ellathayum nee thaniya sumakka vendaam. First konjam thanni kudichitu, saptingala nu paaru—urgent illatha things ellam namma quietly tomorrow-ku thallidalam.`
-      : `Hey, exhale and set the heavy bag down for a minute. You don't have to earn rest by collapsing first—grab a glass of water, drop your shoulders, and let's gently push anything non-urgent off tonight's plate.`;
+      ? `Paravailla${name ? ` ${name}` : ''}, konjam break edunga. Modhalla saptingala? Oru glass thanni kudichitu relax pannunga — avasaram illadha work-a nalaiku paathukalam.`
+      : `Hey${name ? ` ${name}` : ''}, take a quick breather—you don't have to sprint through today on empty. Grab some water, drop the non-urgent stuff for tomorrow, and let's keep the rest super light.`;
     return capturedTask
-      ? `${base} I also queued "${capturedTask.title}" in Rhythm & Tasks for you so you don't have to hold it in memory while you rest.`
+      ? `${base} I also queued "${capturedTask.title}" in your My Life inbox so you can rest without forgetting it.`
       : base;
   }
 
   if (mood === 3) {
     const base = isTamil
-      ? `சரி சரி, அந்த ஒரு வேலையைப் பார்த்துக்கிட்டே இருந்தா அது தானா முடிஞ்சுடுமா என்ன? ரெண்டு நிமிஷம் டைமர் வச்சு முதல் அசிங்கமான டிராஃப்ட் மட்டும் ஆரம்பிங்க—பெர்ஃபெக்ஷன் அப்புறம் பார்த்துக்கலாம்!`
+      ? `சரி சரி, அந்த வேலையைப் பார்த்துக்கிட்டே இருந்தா அது தானா முடிஞ்சுடுமா? ஒரு 5 நிமிஷம் டைமர் வச்சு ஜாலியா முதல் ஸ்டெப் ஆரம்பிங்க—அப்புறம் பாருங்க!`
       : isTanglish
-      ? `Adengappa, antha same screen-a paathukitte iruntha task automatic-aa mudinjiduma? Perfectionism-a side-la vei macha—just 3 minutes timer podu, ugly first step mattum start pannu, I'm watching.`
-      : `Bold strategy—staring intensely at the task until it gets uncomfortable and finishes itself! Let's break the perfectionism loop: give me one gloriously messy 3-minute micro-step right now, and I'll hype you the second you hit send.`;
+      ? `Seri seri, andha task-a paathukitte irundha adhu thaana mudinjiduma? Oru 3-minute timer pottu modha chinna step-a start pannunga — apram paarunga speed-a!`
+      : `Bold strategy—staring at that task until it gets shy and finishes itself! Give me 3 gloriously messy minutes on it right now and I'll handle the victory lap.`;
     return capturedTask
-      ? `${base} And yes, I already tucked "${capturedTask.title}" into your Rhythm & Tasks queue so it can't hide from us anymore.`
+      ? `${base} And yep, I already tucked "${capturedTask.title}" into your My Life inbox so it can't hide!`
       : base;
-  }
-
-  if (/sort out my head/.test(lower)) {
-    return `Let's clear the mental tabs together—no rush, no worksheets. Dump the top two things making the most noise in your head right now, and we'll separate what actually needs action today from what can safely wait.`;
   }
 
   if (capturedPillar) {
     const pillarLabel =
       (db.pillars || []).find((p) => p.id === capturedPillar.pillar)?.name || capturedPillar.pillar;
-    return `Heard you loud and clear—I've added "${capturedPillar.focus}" under your ${pillarLabel} Life Pillar so we keep it gently in view without any guilt. What's one tiny way you'd like to protect that tonight?`;
+    return isTanglish
+      ? `Super! "${capturedPillar.focus}"-a unga ${pillarLabel} pillar-la save panniten. Idha start panna oru chinna 5-minute step enna podalam?`
+      : `Love that—I added "${capturedPillar.focus}" to your ${pillarLabel} pillar in My Life! What’s one quick 5-minute move to kick it off?`;
   }
 
   if (capturedWin) {
-    return `Pause for a second and actually let that sink in—that matters. I tucked this win into your Journal & Story Receipts of Resilience Vault so the next time self-doubt talks loud, we have real proof.`;
+    return isTanglish
+      ? `Semma win!! Idha unga Story Win Wall-la save panniten — next time doubt vandha idha kaatti hype pannuven!`
+      : `YES!! That’s huge—I just saved that win to your Story Receipts of Resilience so we can brag about it next time doubt tries to sneak in!`;
   }
 
   if (capturedTask) {
     if (isTamil) {
-      return `கேட்டுட்டேன்—"${capturedTask.title}" என்பதை உங்கள் Rhythm & Tasks வரிசையில் அமைதியாகச் சேர்த்துட்டேன். இப்போ உங்கள் மனசு கொஞ்சம் இலகுவாக இருக்கா?`;
+      return `டேன்! "${capturedTask.title}" என்பதை உங்கள் My Life inbox-ல சேர்த்துட்டேன். வேற என்ன பிளான் இன்னைக்கு?`;
     }
-    return `Got it—I've quietly captured "${capturedTask.title}" into your Rhythm & Tasks capture queue so your mind doesn't have to keep repeating it. Want to unpack anything else that's sitting on your shoulders?`;
+    if (isTanglish) {
+      return `Done! "${capturedTask.title}"-a unga My Life-la add panniten, neenga mind-la vechu tension aaga vendaam. Vera enna plan innaiku?`;
+    }
+    return `On it—I quietly dropped "${capturedTask.title}" into your My Life inbox so your brain stays clutter-free. What else is on your radar today?`;
   }
 
   if (isTamil) {
-    return `நீங்க பகிர்ந்ததை முழுசா கேட்கிறேன். அவசரப்பட்டு எந்தத் தீர்வும் சொல்லாமல், இப்போ உங்களுக்கு எது அதிக பாரமாக இருக்குன்னு கொஞ்சம் சொல்லுங்களேன்—நான் கூடவே இருக்கேன்.`;
+    return `சொல்லுங்க${name ? ` ${name}` : ''}! இன்னைக்கு என்ன நடக்குது—ஒரு சின்ன வெற்றியைப் பகிரலாமா, இல்ல அடுத்த பிளான் போடலாமா?`;
   }
   if (isTanglish) {
-    return `Nalla sollu, naan full-aa kekuren. Rush panni advice kudukka vendaam—ippo un manasula romba heavy-aa odittu irukkurathu enna nu share pannu, we'll untangle it slowly.`;
+    return `Sollunga${name ? ` ${name}` : ''}! Saptingala? Innaiku enna nadakkudhu — oru chinna win share pannalama, illa adutha plan podalama?`;
   }
-  return `I'm right here with you, no rush and no judgment. Tell me what part of today feels heaviest—or if you just want quiet company while we sort your thoughts into something lighter.`;
+  return `I'm all ears${name ? `, ${name}` : ''}! What's the vibe right now—want to brainstorm, celebrate a small win, or just chat it out?`;
 }
 
 export const INITIAL_RHYTHM_TASKS: RhythmTask[] = [
@@ -817,3 +1028,231 @@ export const INITIAL_RHYTHM_TASKS: RhythmTask[] = [
     createdAt: new Date(Date.now() - 1000 * 60 * 30).toISOString(),
   },
 ];
+
+export interface LifeSnapshotSummary {
+  generatedAt: string;
+  userName: string;
+  todayQuestStats: {
+    openCount: number;
+    completedCount: number;
+    openQuests: Array<{ id: string; title: string; pillar: string; timeWindow: RhythmFlow }>;
+    completedQuests: Array<{ id: string; title: string; pillar: string }>;
+  };
+  pillars: Array<{
+    id: string;
+    name: string;
+    pulse: PillarPulse;
+    activeGoals: Array<{ id: string; title: string }>;
+    completedGoalsCount: number;
+    openQuestsCount: number;
+    completedQuestsCount: number;
+  }>;
+  winWall: Array<{ id: string; title: string; context: string; pillar: string; date: string }>;
+  memories: Array<{ id: string; category: string; text: string; pinned?: boolean }>;
+  recentMood: string | null;
+  streakDays: number;
+}
+
+/**
+ * Computes a structured, real-time snapshot of the user's My Life & Story state
+ * used by Anbu's `get_life_snapshot()` tool and Proactive Pattern Intelligence.
+ */
+export function buildLifeSnapshot(db: SivamDatabase): LifeSnapshotSummary {
+  const pillars = (db.pillars && db.pillars.length > 0 ? db.pillars : DEFAULT_CORE_PILLARS).filter(
+    (p) => !p.archived
+  );
+  const allTasks = db.rhythmTasks || [];
+  const todayTasks = allTasks.filter((t) => (t.scheduledDay || 'today') === 'today');
+  const openToday = todayTasks.filter((t) => !t.completed);
+  const completedToday = todayTasks.filter((t) => t.completed);
+  const anchors = db.dailyAnchors || [];
+  const receipts = db.resilienceReceipts || [];
+  const journals = db.journalEntries || [];
+
+  // Calculate consecutive active days across receipts + daily anchors
+  const activeDateSet = new Set<string>();
+  receipts.forEach((r) => {
+    if (r.date) activeDateSet.add(r.date);
+  });
+  anchors.forEach((a) => {
+    a.completedDates.forEach((d) => activeDateSet.add(d));
+  });
+  if (completedToday.length > 0) {
+    activeDateSet.add(getTodayIsoDate(0));
+  }
+  let streakDays = 0;
+  for (let offset = 0; offset < 14; offset++) {
+    if (activeDateSet.has(getTodayIsoDate(-offset))) {
+      streakDays++;
+    } else if (offset > 0) {
+      break;
+    }
+  }
+
+  const pillarSummaries = pillars.map((p) => {
+    const pTasks = todayTasks.filter((t) => normalizePillarId(t.pillar) === p.id);
+    return {
+      id: p.id,
+      name: p.name,
+      pulse: computePillarPulse(p, allTasks, anchors, receipts, journals),
+      activeGoals: p.goals
+        .filter((g) => !g.completed)
+        .map((g) => ({ id: g.id, title: g.title })),
+      completedGoalsCount: p.goals.filter((g) => g.completed).length,
+      openQuestsCount: pTasks.filter((t) => !t.completed).length,
+      completedQuestsCount: pTasks.filter((t) => t.completed).length,
+    };
+  });
+
+  const latestMood = db.moodCheckIns[0]
+    ? `${db.moodCheckIns[0].emotion} (${db.moodCheckIns[0].intensity}/10)`
+    : journals[0]?.moodStamp || null;
+
+  return {
+    generatedAt: new Date().toISOString(),
+    userName: db.profile.name || 'Friend',
+    todayQuestStats: {
+      openCount: openToday.length,
+      completedCount: completedToday.length,
+      openQuests: openToday.slice(0, 12).map((t) => ({
+        id: t.id,
+        title: t.title,
+        pillar: t.pillar,
+        timeWindow: t.flow,
+      })),
+      completedQuests: completedToday.slice(0, 10).map((t) => ({
+        id: t.id,
+        title: t.title,
+        pillar: t.pillar,
+      })),
+    },
+    pillars: pillarSummaries,
+    winWall: receipts.slice(0, 10).map((r) => ({
+      id: r.id,
+      title: r.title,
+      context: r.context,
+      pillar: r.pillar,
+      date: r.date,
+    })),
+    memories: (db.settings.memoryEnabled ? db.memories || [] : []).slice(0, 14).map((m) => ({
+      id: m.id,
+      category: m.category,
+      text: m.text,
+      pinned: m.pinned,
+    })),
+    recentMood: latestMood,
+    streakDays,
+  };
+}
+
+/**
+ * Proactive Pattern & Overload Intelligence:
+ * Inspects the live snapshot and surfaces ONE friend-like, helpful proactive nudge.
+ */
+export function analyzeProactiveNudge(
+  db: SivamDatabase
+): import('../types').ProactiveNudge | null {
+  const snap = buildLifeSnapshot(db);
+  const name = snap.userName && snap.userName !== 'Friend' ? snap.userName : 'friend';
+  const hour = new Date().getHours();
+
+  // 1. Heavy task list / Overload detection
+  if (snap.todayQuestStats.openCount >= 5) {
+    const deferCandidates = snap.todayQuestStats.openQuests.slice(3).map((q) => q.id);
+    return {
+      id: `nudge-overload-${snap.todayQuestStats.openCount}-${getTodayIsoDate(0)}`,
+      kind: 'overload',
+      eyebrow: 'Overload check',
+      message: `Hey ${name}, you've got ${snap.todayQuestStats.openCount} quests stacked for today — want me to shift ${deferCandidates.length} lighter ones to tomorrow so today feels doable?`,
+      actionLabel: `Shift ${deferCandidates.length} to tomorrow`,
+      secondaryLabel: 'Pick top 10-min sprint',
+      actionType: 'lighten_list',
+      deferTaskIds: deferCandidates,
+    };
+  }
+
+  // 2. Career overload with neglected Health / Mind
+  const career = snap.pillars.find((p) => p.id === 'career');
+  const health = snap.pillars.find((p) => p.id === 'health');
+  const mind = snap.pillars.find((p) => p.id === 'mind');
+  const careerLoad = (career?.openQuestsCount || 0) + (career?.completedQuestsCount || 0);
+  const neglectedPillar =
+    health && health.pulse === 'Needs Care' && health.completedQuestsCount === 0
+      ? health
+      : mind && mind.pulse === 'Needs Care' && mind.completedQuestsCount === 0
+      ? mind
+      : null;
+
+  if (careerLoad >= 2 && neglectedPillar) {
+    return {
+      id: `nudge-balance-${neglectedPillar.id}-${getTodayIsoDate(0)}`,
+      kind: 'imbalance',
+      eyebrow: `${neglectedPillar.name} check-in`,
+      message: `You've been pushing hard on Career while ${neglectedPillar.name} has been quiet. Want a quick 10-min ${neglectedPillar.name.toLowerCase()} reset sprint right now?`,
+      actionLabel: `Start 10-min ${neglectedPillar.name} reset`,
+      actionType: 'start_breather_sprint',
+      pillarId: neglectedPillar.id,
+      promptText:
+        neglectedPillar.id === 'health'
+          ? 'Stretch, drink a full glass of water, and take a 10-minute screen-free walk'
+          : 'Put your phone face-down, breathe slowly, and clear one noisy thought for 10 minutes',
+    };
+  }
+
+  // 3. Evening highlight wrap-up if user completed quests today and hasn't woven today's story
+  const todayIso = getTodayIsoDate(0);
+  const hasStoryToday = (db.journalEntries || []).some(
+    (j) => j.entryType === 'auto_story' && j.createdAt.slice(0, 10) === todayIso
+  );
+  if (hour >= 19 && snap.todayQuestStats.completedCount >= 1 && !hasStoryToday) {
+    return {
+      id: `nudge-evening-${todayIso}`,
+      kind: 'evening_wrap',
+      eyebrow: 'Evening highlight',
+      message: `You knocked out ${snap.todayQuestStats.completedCount} quest${
+        snap.todayQuestStats.completedCount === 1 ? '' : 's'
+      } today — ready to weave today's highlight in Story and call it a win?`,
+      actionLabel: 'Open Story & Weave',
+      actionType: 'open_story',
+    };
+  }
+
+  // 4. Multi-day momentum streak celebration
+  if (snap.streakDays >= 2) {
+    return {
+      id: `nudge-streak-${snap.streakDays}-${todayIso}`,
+      kind: 'streak',
+      eyebrow: `${snap.streakDays}-day momentum`,
+      message: `Low-key flex, ${name}: you've logged wins ${snap.streakDays} days in a row! Ready to lock in one quick 10-min side quest to keep the streak glowing?`,
+      actionLabel: 'Give me a 10-min side quest',
+      actionType: 'send_prompt',
+      promptText: 'Give me a 10-min side quest',
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Picks a single concrete, fun micro-task for a 10-minute Focus Sprint
+ * grounded in the user's real open quests or active pillar goals.
+ */
+export function pickMicroSprintTask(db: SivamDatabase): { title: string; pillar: string } {
+  const openToday = (db.rhythmTasks || []).filter(
+    (t) => !t.completed && (t.scheduledDay || 'today') === 'today'
+  );
+  if (openToday.length > 0) {
+    return { title: openToday[0].title, pillar: normalizePillarId(openToday[0].pillar) };
+  }
+  const pillars = (db.pillars || DEFAULT_CORE_PILLARS).filter((p) => !p.archived);
+  for (const p of pillars) {
+    const openGoal = p.goals.find((g) => !g.completed);
+    if (openGoal) {
+      return { title: `10-min starter push: ${openGoal.title}`, pillar: p.id };
+    }
+  }
+  return {
+    title: 'Clear one tiny nagging task & drink a full glass of water',
+    pillar: 'mind',
+  };
+}

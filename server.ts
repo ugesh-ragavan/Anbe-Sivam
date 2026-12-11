@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  Behavior,
   GoogleGenAI,
   Modality,
   Type,
@@ -102,9 +103,123 @@ function extractLatestUserText(contents: unknown): string {
 
 const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
+    name: 'create_quest',
+    description:
+      'Add a concrete task, reminder, or daily side quest mentioned by the user (or extracted from a photo of a handwritten list/schedule) directly into My Life -> Today\'s Quests.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: {
+          type: Type.STRING,
+          description: 'Clear, concise actionable quest title (under 100 chars).',
+        },
+        pillar: {
+          type: Type.STRING,
+          description: 'Matching Life Pillar ID or name: career, health, mind, or any custom pillar.',
+        },
+        time_window: {
+          type: Type.STRING,
+          description: 'Best energy window: morning, afternoon, evening, or anytime.',
+        },
+        scheduled_day: {
+          type: Type.STRING,
+          description: 'Optional: "today" (default) or "tomorrow".',
+        },
+      },
+      required: ['title', 'pillar', 'time_window'],
+    },
+  },
+  {
+    name: 'create_or_update_goal',
+    description:
+      'Add a new long-term goal OR mark an existing long-term goal completed under Career, Health, Mind, or any custom pillar in My Life.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: {
+          type: Type.STRING,
+          description: 'Clear goal title (under 120 chars). When completing, match the existing goal name or phrase.',
+        },
+        pillar: {
+          type: Type.STRING,
+          description: 'Life Pillar ID or name: career, health, mind, or custom pillar.',
+        },
+        action: {
+          type: Type.STRING,
+          description: 'Either "create" to add a new long-term goal or "complete" to mark an existing goal completed.',
+        },
+      },
+      required: ['title', 'pillar', 'action'],
+    },
+  },
+  {
+    name: 'log_win_or_memory',
+    description:
+      'Save a proud moment, milestone, or tough day overcome to Story -> Win Wall (category="win"), OR save a durable personal fact, name, preference, or inside joke to Story -> What SIVAM Remembers (category="memory").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        category: {
+          type: Type.STRING,
+          description: 'Either "win" (saves to Win Wall) or "memory" (saves to What SIVAM Remembers).',
+        },
+        content: {
+          type: Type.STRING,
+          description: 'Concise, uplifting description of the win or personal memory (max 220 chars).',
+        },
+        pillar: {
+          type: Type.STRING,
+          description: 'Matching Life Pillar ID or name (career, health, mind, or custom pillar).',
+        },
+        memory_type: {
+          type: Type.STRING,
+          description: 'Optional when category="memory": preference, boundary, coping, or context.',
+        },
+      },
+      required: ['category', 'content', 'pillar'],
+    },
+  },
+  {
+    name: 'get_life_snapshot',
+    description:
+      'Retrieve the user\'s real-time My Life & Story snapshot: active goals, open and completed quests today, pillar health pulses (Thriving/Steady/Needs Care), Win Wall entries, streak days, and saved memories. Call this whenever grounding advice, answering "Am I doing good?", or checking balance/overload.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        include_memories: {
+          type: Type.BOOLEAN,
+          description: 'Whether to include saved memories (default true).',
+        },
+      },
+    },
+  },
+  {
+    name: 'start_focus_sprint',
+    description:
+      'Launch an interactive inline 10-minute Focus Sprint countdown timer card directly inside the chat with ONE concrete micro-task. Call this whenever the user asks for a "10-min side quest", asks for help beating procrastination, or wants to knock out one focused sprint right now.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        task_title: {
+          type: Type.STRING,
+          description: 'Single concrete, doable micro-task for the 10-minute sprint (under 100 chars).',
+        },
+        pillar: {
+          type: Type.STRING,
+          description: 'Matching Life Pillar ID or name (career, health, mind, or custom pillar).',
+        },
+        duration_minutes: {
+          type: Type.NUMBER,
+          description: 'Sprint duration in minutes (default 10; allowed 3 to 25).',
+        },
+      },
+      required: ['task_title', 'pillar'],
+    },
+  },
+  {
     name: 'log_mood_checkin',
     description:
-      'Record a daily mood check-in for the user with their chosen emotion, intensity (1 to 10), and optional brief note. Call whenever the user shares how they are feeling and wants to log or check in their mood.',
+      'Record a daily mood check-in for the user with their chosen emotion, intensity (1 to 10), and optional brief note.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -133,7 +248,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'save_journal_entry',
     description:
-      'Save a private reflection or journal entry into the user private Journal with an optional title, mood emotion, and 1-2 gentle reflective follow-up questions.',
+      'Save a private reflection or journal entry into Story -> Journal & Chapters.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -143,7 +258,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         content: {
           type: Type.STRING,
-          description: 'The user journal reflection text.',
+          description: 'The journal reflection text.',
         },
         mood_emotion: {
           type: Type.STRING,
@@ -157,7 +272,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         follow_up_questions: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
-          description: '1 or 2 gentle, non-judgemental open-ended reflection questions.',
+          description: '1 or 2 gentle, open-ended reflection questions.',
         },
       },
       required: ['content'],
@@ -166,22 +281,22 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'offer_small_next_step',
     description:
-      'Offer ONE small, practical, low-pressure next step card to the user as Step 4 of the SIVAM support loop so the user can accept, edit/change, skip, complete, save, or delete it. Only call after reflecting clearly and asking permission or when the user asks for a next step.',
+      'Offer ONE small, practical, low-pressure next step card when the user asks for a gentle step.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         title: {
           type: Type.STRING,
-          description: 'Short, clear, concrete action title (under 80 characters), e.g., "Take 3 slow exhales before replying" or "Write down the 2 main points you want to say".',
+          description: 'Short, clear, concrete action title (under 80 characters).',
         },
         detail: {
           type: Type.STRING,
-          description: 'Brief 1-2 sentence gentle explanation of how to do this small step in under 5 minutes.',
+          description: 'Brief 1-2 sentence explanation of how to do this small step.',
         },
         exercise_id: {
           type: Type.STRING,
           description:
-            'Optional matching coping exercise id if this step pairs with one of the 8 guided practices (grounding-54321, breathing-446, mindfulness-body-anchor, reframing-catch-check-change, self-compassion-pause, problem-solving-control, sleep-wind-down, one-small-step).',
+            'Optional matching coping exercise id (grounding-54321, breathing-446, mindfulness-body-anchor, reframing-catch-check-change, self-compassion-pause, problem-solving-control, sleep-wind-down, one-small-step).',
         },
       },
       required: ['title', 'detail'],
@@ -190,51 +305,17 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'start_coping_exercise',
     description:
-      'Switch to Practice Mode and launch one of the 8 structured, clinician-reviewed coping exercises. Always ask permission or confirm interest before starting unless the user explicitly requested the exercise.',
+      'Launch one of the 8 guided breathing or grounding exercises when requested.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         exercise_query: {
           type: Type.STRING,
           description:
-            'Exercise id or category: grounding-54321 (grounding), breathing-446 (breathing), mindfulness-body-anchor (mindfulness), reframing-catch-check-change (thought reframing), self-compassion-pause (self-compassion), problem-solving-control (problem solving), sleep-wind-down (sleep preparation), or one-small-step (one small step planning).',
+            'Exercise id or category: grounding-54321, breathing-446, mindfulness-body-anchor, reframing-catch-check-change, self-compassion-pause, problem-solving-control, sleep-wind-down, or one-small-step.',
         },
       },
       required: ['exercise_query'],
-    },
-  },
-  {
-    name: 'switch_companion_mode',
-    description:
-      'Switch between Reflect Mode (warm listening and journaling) and Practice Mode (guided structured coping exercises).',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        mode: {
-          type: Type.STRING,
-          description: 'Either "reflect" or "practice".',
-        },
-      },
-      required: ['mode'],
-    },
-  },
-  {
-    name: 'save_user_memory',
-    description:
-      'Save a brief preference, coping style, boundary, or personal context note into user-controlled memory ONLY when the user asks you to remember it or shares a lasting preference. Respects the user memory toggle.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        note: {
-          type: Type.STRING,
-          description: 'Concise, respectful memory note (max 240 chars).',
-        },
-        category: {
-          type: Type.STRING,
-          description: 'One of: preference, boundary, coping, context.',
-        },
-      },
-      required: ['note'],
     },
   },
   {
@@ -253,71 +334,15 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
     },
   },
   {
-    name: 'get_personal_progress_summary',
-    description:
-      'Retrieve a strictly factual summary of the user own logged mood check-ins, journal entries, and completed coping exercises. Never use this to diagnose or make clinical claims.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        days: {
-          type: Type.NUMBER,
-          description: 'Number of recent days to summarize (default 14).',
-        },
-      },
-    },
-  },
-  {
-    name: 'add_rhythm_task',
-    description:
-      'Autonomously capture a task, reminder, or daily habit mentioned by the user in natural conversation (e.g., "Remind me to call the bank tomorrow at 10 AM") into Rhythm & Tasks.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        title: {
-          type: Type.STRING,
-          description: 'Clear, concise task or reminder title (under 100 chars).',
-        },
-        flow: {
-          type: Type.STRING,
-          description: 'Best energy window: morning, afternoon, evening, or anytime.',
-        },
-        pillar: {
-          type: Type.STRING,
-          description: 'Matching Life Pillar ID or name: career, health, mind, or any custom pillar created by the user.',
-        },
-      },
-      required: ['title'],
-    },
-  },
-  {
-    name: 'update_life_pillar_focus',
-    description:
-      'Autonomously log a goal or focus intention under any of the user active Life Pillars (career, health, mind, or any custom pillar like finance, hobbies, relationships) when the user expresses a broader intention.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        pillar: {
-          type: Type.STRING,
-          description: 'Pillar ID or name (e.g. career, health, mind, finance, hobbies).',
-        },
-        focus: {
-          type: Type.STRING,
-          description: 'Brief, encouraging focus goal statement (under 110 chars).',
-        },
-      },
-      required: ['pillar', 'focus'],
-    },
-  },
-  {
     name: 'navigate_to_section',
     description:
-      'Open a specific section of Anbe - SIVAM hands-free: home, pillars, rhythm, journal, progress, exercises, privacy, settings, or help.',
+      'Open a specific page of Anbe - SIVAM hands-free: home, life, journal, or settings.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         section: {
           type: Type.STRING,
-          description: 'One of: home, pillars, rhythm, journal, progress, exercises, privacy, settings, help.',
+          description: 'One of: home, life, journal, settings.',
         },
       },
       required: ['section'],
@@ -326,7 +351,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'update_companion_settings',
     description:
-      'Update user preferences hands-free: speech language (auto, en-US, en-IN, ta-IN), voice name (Zephyr, Aoede, Kore, Puck, Charon, Fenrir), avatar style (sivam_rive, sivam_curly, minimal_boy, handsome_boy, cute_robot, holo_blob), spoken replies on/off, or memory enabled on/off.',
+      'Update user preferences hands-free: speech language, voice name, avatar style, spoken replies on/off, or memory enabled on/off.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -343,8 +368,57 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   },
 ];
 
-const CHAT_MODEL_LADDER = ['gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
-const HEALTH_MODEL_LADDER = ['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+// Non-blocking declarations for Gemini Live API so background tool execution never interrupts voice flow
+const LIVE_SIVAM_TOOLS: FunctionDeclaration[] = SIVAM_TOOLS.map((tool) => ({
+  ...tool,
+  behavior: Behavior.NON_BLOCKING,
+}));
+
+const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+const MAX_IMAGE_BASE64_CHARS = 6 * 1024 * 1024;
+const MAX_IMAGES_PER_REQUEST = 2;
+
+function validateMultimodalContents(contents: unknown): { ok: boolean; error?: string } {
+  if (!Array.isArray(contents) || contents.length === 0 || contents.length > 40) {
+    return { ok: false, error: 'Invalid conversation payload.' };
+  }
+  let imageCount = 0;
+  for (const item of contents) {
+    if (!item || typeof item !== 'object') continue;
+    const parts = (item as { parts?: unknown[] }).parts;
+    if (!Array.isArray(parts)) continue;
+    for (const part of parts) {
+      if (!part || typeof part !== 'object') continue;
+      const inline = (part as { inlineData?: { mimeType?: unknown; data?: unknown } }).inlineData;
+      if (inline) {
+        imageCount++;
+        if (imageCount > MAX_IMAGES_PER_REQUEST) {
+          return { ok: false, error: 'Please share up to 2 images at a time.' };
+        }
+        const mime = typeof inline.mimeType === 'string' ? inline.mimeType.toLowerCase().trim() : '';
+        if (!ALLOWED_IMAGE_MIME_TYPES.has(mime)) {
+          return { ok: false, error: 'Only JPEG, PNG, WebP, and GIF images are supported.' };
+        }
+        if (
+          typeof inline.data !== 'string' ||
+          inline.data.length === 0 ||
+          inline.data.length > MAX_IMAGE_BASE64_CHARS
+        ) {
+          return { ok: false, error: 'Image is too large. Please pick a smaller photo (under 4MB).' };
+        }
+      }
+    }
+  }
+  return { ok: true };
+}
+
+const CHAT_MODEL_LADDER = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+const HEALTH_MODEL_LADDER = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
 
 const modelCooldownUntil = new Map<string, number>();
 
@@ -557,6 +631,11 @@ async function createServer() {
         systemInstruction: string;
       };
 
+      const validation = validateMultimodalContents(contents);
+      if (!validation.ok) {
+        return res.status(400).json({ error: validation.error, retryable: false });
+      }
+
       const latestUserMsg = extractLatestUserText(contents);
       if (isServerCrisisText(latestUserMsg)) {
         return res.json({
@@ -637,9 +716,12 @@ async function createServer() {
         });
       }
 
-      const wantsTamil = language === 'ta-IN' || /[\u0B80-\u0BFF]/.test(cleanEntry);
+      const wantsTamil = language === 'ta-IN' || language === 'ta' || /[\u0B80-\u0BFF]/.test(cleanEntry);
+      const wantsTanglish = language === 'tanglish';
       const langLine = wantsTamil
         ? 'Write the reflection and follow-up questions in warm, natural spoken Tamil (தமிழ் script).'
+        : wantsTanglish
+        ? 'Write in natural Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script — e.g. "Saptingala", not "சாப்பிட்டீங்களா"), mostly everyday spoken Tamil grammar mixed with normalized casual English words like bus, win, office, break, time.'
         : 'Write in warm, grounded, natural English.';
 
       const { result: response } = await generateWithFallback(CHAT_MODEL_LADDER, (client, model) =>
@@ -714,7 +796,7 @@ async function createServer() {
       const langLine = wantsTamil
         ? 'Write in warm, natural everyday Tamil (தமிழ் script).'
         : wantsTanglish
-        ? 'Write in warm, natural Tanglish (friendly Tamil + English blend).'
+        ? 'Write in authentic Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script — e.g. "Saptingala", not "சாப்பிட்டீங்களா"), mostly natural spoken Tamil grammar mixed with normalized everyday English words like win, bus, office, focus, break.'
         : 'Write in warm, grounded, friend-like English.';
 
       const snapshot = pillars
@@ -987,8 +1069,11 @@ async function createServer() {
         .join('\n');
       const pillarList = pillars.map((p) => `${p.id} (${p.name})`).join(', ');
       const wantsTamil = language === 'ta-IN' || language === 'ta';
+      const wantsTanglish = language === 'tanglish';
       const langLine = wantsTamil
         ? 'Write the story in warm, intimate Tamil (தமிழ் script).'
+        : wantsTanglish
+        ? 'Write the story in authentic Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script — e.g. "Saptingala", not "சாப்பிட்டீங்களா"), mostly natural spoken Tamil grammar mixed with casual normalized English words like win, office, bus, focus, break.'
         : 'Write in warm, intimate, grounded second-person or first-person reflective English.';
 
       const { result: response } = await generateWithFallback(CHAT_MODEL_LADDER, (client, model) =>
@@ -1075,9 +1160,17 @@ async function createServer() {
         return res.status(400).json({ error: 'Text is required.' });
       }
       const hasTamilScript = /[\u0B80-\u0BFF]/.test(cleanText);
+      const looksTanglish =
+        language === 'tanglish' ||
+        (!hasTamilScript &&
+          /\b(saptingala|saptiya|epdi|irukinga|sollunga|pannunga|pannalam|vendaam|venum|innaiku|nalaiku|paravailla|thanni|kudichitu|paathukalam|ninaikuradha|mudichidalam|konjam|romba|semma|machan|machi|vanakkam|anbe)\b/i.test(
+            cleanText
+          ));
       const speechStyle =
         hasTamilScript || language === 'ta-IN'
           ? 'Warm, calm, compassionate native Tamil speaker from Tamil Nadu speaking gentle, unhurried conversational Tamil without judgement'
+          : looksTanglish
+          ? 'Warm, friendly native Tamil Nadu speaker reading natural conversational Tanglish (spoken Tamil written in English letters mixed with everyday English words) with authentic Tamil pronunciation and upbeat best-friend warmth'
           : language === 'en-IN'
           ? 'Warm, gentle, calm Indian English supportive companion with unhurried pacing and reassuring tone'
           : 'Warm, calm, unhurried, empathetic mindfulness companion with gentle and grounded vocal pacing';
@@ -1245,6 +1338,8 @@ export class ErrorOverlay extends HTMLElement {}
           systemInstruction?: string;
           voiceName?: string;
           audio?: string;
+          image?: string;
+          mimeType?: string;
           text?: string;
           functionResponses?: Array<{ id?: string; name: string; response: Record<string, unknown> }>;
         };
@@ -1281,10 +1376,10 @@ export class ErrorOverlay extends HTMLElement {}
               },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
-              tools: [{ functionDeclarations: SIVAM_TOOLS }],
+              tools: [{ functionDeclarations: LIVE_SIVAM_TOOLS }],
               systemInstruction:
                 msg.systemInstruction ||
-                'You are Anbe - SIVAM, a calm, warm AI emotional-support companion. You are not a therapist, doctor, or emergency service.',
+                'You are Anbe - SIVAM, a fun, sharp, caring AI best friend. You are not a therapist, doctor, or emergency service.',
             },
             callbacks: {
               onopen: () => {
@@ -1353,6 +1448,21 @@ export class ErrorOverlay extends HTMLElement {}
           } catch {
             liveSession = null;
             sendJson({ type: 'closed' });
+          }
+          return;
+        }
+
+        if (msg.type === 'image' && liveSession && msg.image) {
+          const mime = typeof msg.mimeType === 'string' ? msg.mimeType.toLowerCase().trim() : 'image/jpeg';
+          if (ALLOWED_IMAGE_MIME_TYPES.has(mime) && msg.image.length <= 2 * 1024 * 1024) {
+            try {
+              liveSession.sendRealtimeInput({
+                video: { data: msg.image, mimeType: mime },
+              });
+            } catch {
+              liveSession = null;
+              sendJson({ type: 'closed' });
+            }
           }
           return;
         }

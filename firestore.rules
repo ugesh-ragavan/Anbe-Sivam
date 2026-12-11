@@ -11,6 +11,9 @@ service cloud.firestore {
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
+    function isValidCodeId(codeId) {
+      return codeId is string && codeId.size() >= 4 && codeId.size() <= 32 && codeId.matches('^[A-Z0-9\\-]+$');
+    }
     function incoming() {
       return request.resource.data;
     }
@@ -30,11 +33,27 @@ service cloud.firestore {
           )
         );
     }
+    function isBootstrapAdmin() {
+      return isSignedIn()
+        && request.auth.token.get('email', '') == 'its.me.ugesh@gmail.com'
+        && request.auth.token.get('email_verified', false) == true;
+    }
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (
+          isVerifiedUser()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', 'member') == 'admin'
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('activated', false) == true
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('disabled', false) == false
+        );
+    }
     function isOwner(userId) {
       return isVerifiedUser() && request.auth.uid == userId;
     }
-    function userExists(userId) {
-      return exists(/databases/$(database)/documents/users/$(userId));
+    function isActiveUserDoc(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.get('disabled', false) == false;
     }
     function isOptionalStringOrNull(data, field, maxLen) {
       return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
@@ -48,8 +67,69 @@ service cloud.firestore {
         'anxious', 'overwhelmed', 'sad', 'frustrated', 'lonely', 'conflicted'
       ];
     }
+    function isBuiltInCodeActive(codeId) {
+      return !exists(/databases/$(database)/documents/activationCodes/$(codeId))
+        || (
+          get(/databases/$(database)/documents/activationCodes/$(codeId)).data.active == true
+          && get(/databases/$(database)/documents/activationCodes/$(codeId)).data.usedCount
+             < get(/databases/$(database)/documents/activationCodes/$(codeId)).data.maxUses
+        );
+    }
+    function hasAtomicCodeRedemption(codeId) {
+      return isValidCodeId(codeId)
+        && exists(/databases/$(database)/documents/activationCodes/$(codeId))
+        && get(/databases/$(database)/documents/activationCodes/$(codeId)).data.active == true
+        && get(/databases/$(database)/documents/activationCodes/$(codeId)).data.usedCount
+           < get(/databases/$(database)/documents/activationCodes/$(codeId)).data.maxUses
+        && getAfter(/databases/$(database)/documents/activationCodes/$(codeId)).data.lastUsedBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/activationCodes/$(codeId)).data.usedCount
+           == get(/databases/$(database)/documents/activationCodes/$(codeId)).data.usedCount + 1;
+    }
+    function isValidActivationGrant(data) {
+      return data.activated == true
+        && data.get('disabled', false) == false
+        && ('activationCodeUsed' in data)
+        && (
+          // Built-in 6-character Admin code: UG3010
+          (
+            data.activationCodeUsed == 'UG3010'
+            && isBuiltInCodeActive('UG3010')
+            && data.get('role', 'member') == 'admin'
+          ) ||
+          // Built-in 6-character Normal User code: ANBU00
+          (
+            data.activationCodeUsed == 'ANBU00'
+            && isBuiltInCodeActive('ANBU00')
+            && data.get('role', 'member') == 'member'
+          ) ||
+          // Admin-issued custom code in /activationCodes/{codeId}
+          (
+            hasAtomicCodeRedemption(data.activationCodeUsed)
+            && data.get('role', 'member') == get(/databases/$(database)/documents/activationCodes/$(data.activationCodeUsed)).data.get('grantsRole', 'member')
+          )
+        );
+    }
 
     // Entity Validation Blueprints (Pillar 2)
+    function isValidActivationCode(data, codeId) {
+      return data.keys().hasAll([
+          'code', 'label', 'createdBy', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'label', 'createdBy', 'active', 'maxUses', 'usedCount', 'lastUsedBy', 'grantsRole', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code == codeId && isValidCodeId(data.code)
+        && data.label is string && data.label.size() <= 80
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.active is bool
+        && data.maxUses is number && data.maxUses >= 1 && data.maxUses <= 1000
+        && data.usedCount is number && data.usedCount >= 0 && data.usedCount <= data.maxUses
+        && isOptionalStringOrNull(data, 'lastUsedBy', 128)
+        && (!('grantsRole' in data) || data.grantsRole in ['member', 'admin'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidUserWorkspace(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'name', 'email', 'adultConfirmed', 'countryCode',
@@ -61,9 +141,12 @@ service cloud.firestore {
           'ownerId', 'name', 'email', 'adultConfirmed', 'disclosureAcceptedAt',
           'countryCode', 'preferredLanguage', 'onboardingCompleted', 'voiceName',
           'speechLanguage', 'avatarStyle', 'speakResponses',
-          'memoryEnabled', 'askPermissionBeforeAdvice', 'createdAt', 'updatedAt'
+          'memoryEnabled', 'askPermissionBeforeAdvice',
+          'role', 'activated', 'disabled', 'activationCodeUsed',
+          'createdAt', 'updatedAt'
         ])
-        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.ownerId is string && data.ownerId == userId
+        && (data.ownerId == request.auth.uid || isAdmin())
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.email is string && data.email.size() <= 200
         && data.adultConfirmed is bool
@@ -77,6 +160,10 @@ service cloud.firestore {
         && data.speakResponses is bool
         && data.memoryEnabled is bool
         && data.askPermissionBeforeAdvice is bool
+        && (!('role' in data) || data.role in ['member', 'admin'])
+        && (!('activated' in data) || data.activated is bool)
+        && (!('disabled' in data) || data.disabled is bool)
+        && isOptionalStringOrNull(data, 'activationCodeUsed', 40)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -160,116 +247,203 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // 0. Admin-Issued Activation Codes (Lookup by exact ID only; Admin manages full list)
+    match /activationCodes/{codeId} {
+      allow get: if isVerifiedUser() && isValidCodeId(codeId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidCodeId(codeId)
+        && isValidActivationCode(incoming(), codeId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().usedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidCodeId(codeId)
+        && isValidActivationCode(incoming(), codeId)
+        && incoming().code == existing().code
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin toggles active state, label, grantsRole, or maxUses
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'label', 'maxUses', 'grantsRole', 'updatedAt'])
+          ) ||
+          // Tier 2: Unactivated, non-disabled user atomically redeems an active code alongside activating their own user doc
+          (
+            isVerifiedUser()
+            && existing().active == true
+            && existing().usedCount < existing().maxUses
+            && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'lastUsedBy', 'updatedAt'])
+            && incoming().usedCount == existing().usedCount + 1
+            && incoming().lastUsedBy == request.auth.uid
+            && (
+              !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+              || (
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('activated', false) == false
+                && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('disabled', false) == false
+              )
+            )
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.activated == true
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('disabled', false) == false
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.activationCodeUsed == codeId
+          )
+        );
+      allow delete: if isAdmin() && isValidCodeId(codeId);
+    }
+
     // 1. Private User Workspace Root Document
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
       allow create: if isOwner(userId)
         && isValidId(userId)
         && isValidUserWorkspace(incoming(), userId)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isOwner(userId)
-        && isValidId(userId)
+        && incoming().updatedAt == request.time
+        && incoming().get('disabled', false) == false
+        && (
+          isBootstrapAdmin()
+          || (
+            (!('role' in incoming()) || incoming().role == 'member')
+            && (!('activated' in incoming()) || incoming().activated == false)
+          )
+          || isValidActivationGrant(incoming())
+        );
+      allow update: if isValidId(userId)
         && isValidUserWorkspace(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action: Update Profile & Disclosure
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'email', 'adultConfirmed', 'disclosureAcceptedAt',
-            'countryCode', 'preferredLanguage', 'onboardingCompleted', 'updatedAt'
-          ]) ||
-          // Action: Update Companion Voice, Avatar & Memory Preferences
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'voiceName', 'speechLanguage', 'avatarStyle', 'speakResponses',
-            'memoryEnabled', 'askPermissionBeforeAdvice', 'countryCode', 'preferredLanguage', 'updatedAt'
-          ])
+          // Action 1: Owner updates Profile & Disclosure (only while not disabled)
+          (
+            isOwner(userId)
+            && existing().get('disabled', false) == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'email', 'adultConfirmed', 'disclosureAcceptedAt',
+              'countryCode', 'preferredLanguage', 'onboardingCompleted', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Owner updates Companion Voice, Avatar & Memory Preferences (only while not disabled)
+          (
+            isOwner(userId)
+            && existing().get('disabled', false) == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'voiceName', 'speechLanguage', 'avatarStyle', 'speakResponses',
+              'memoryEnabled', 'askPermissionBeforeAdvice', 'countryCode', 'preferredLanguage', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Bootstrap Admin self-bootstrap activation/role
+          (
+            isOwner(userId)
+            && isBootstrapAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'activated', 'disabled', 'updatedAt'])
+            && incoming().role == 'admin'
+            && incoming().activated == true
+            && incoming().get('disabled', false) == false
+          ) ||
+          // Action 4: Unactivated, non-disabled user redeems UG3010 (admin), ANBU00 (member), or an Admin-issued code
+          (
+            isOwner(userId)
+            && existing().get('disabled', false) == false
+            && existing().get('activated', false) == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activated', 'role', 'activationCodeUsed', 'disabled', 'updatedAt'])
+            && isValidActivationGrant(incoming())
+          ) ||
+          // Action 5: Admin enables/disables or updates access status of another user (cannot lock out bootstrap admin)
+          (
+            isAdmin()
+            && userId != request.auth.uid
+            && existing().email != 'its.me.ugesh@gmail.com'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['disabled', 'activated', 'role', 'updatedAt'])
+          )
         );
-      allow delete: if isOwner(userId) && isValidId(userId);
+      allow delete: if isOwner(userId) && isValidId(userId) && existing().get('disabled', false) == false;
 
       // 2. User-Controlled Memory Notes
       match /memories/{memoryId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(memoryId) && userExists(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(memoryId) && isActiveUserDoc(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(memoryId)
           && isValidMemoryItem(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && userExists(userId);
+          && isActiveUserDoc(userId);
         allow update: if isOwner(userId)
           && isValidId(userId) && isValidId(memoryId)
           && isValidMemoryItem(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && userExists(userId)
+          && isActiveUserDoc(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'category', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(memoryId) && userExists(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(memoryId) && isActiveUserDoc(userId);
       }
 
       // 3. Daily Mood Check-Ins
       match /moodCheckIns/{moodId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(moodId) && userExists(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(moodId) && isActiveUserDoc(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(moodId)
           && isValidMoodCheckIn(incoming(), userId)
           && incoming().createdAt == request.time
-          && userExists(userId);
+          && isActiveUserDoc(userId);
         allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(moodId) && userExists(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(moodId) && isActiveUserDoc(userId);
       }
 
       // 4. Private Journal Entries
       match /journalEntries/{entryId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && userExists(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && isActiveUserDoc(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(entryId)
           && isValidJournalEntry(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && userExists(userId);
+          && isActiveUserDoc(userId);
         allow update: if isOwner(userId)
           && isValidId(userId) && isValidId(entryId)
           && isValidJournalEntry(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && userExists(userId)
+          && isActiveUserDoc(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'content', 'moodEmotion', 'moodIntensity', 'followUpQuestions', 'updatedAt'
           ]);
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && userExists(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && isActiveUserDoc(userId);
       }
 
       // 5. Completed Coping Practice Sessions
       match /practiceSessions/{sessionId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId) && userExists(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId) && isActiveUserDoc(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(sessionId)
           && isValidPracticeSession(incoming(), userId)
           && incoming().createdAt == request.time
-          && userExists(userId);
+          && isActiveUserDoc(userId);
         allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(sessionId) && userExists(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(sessionId) && isActiveUserDoc(userId);
       }
 
       // 6. Private Companion Conversation Messages
       match /messages/{messageId} {
-        allow get: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && userExists(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && isActiveUserDoc(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(messageId)
           && isValidCompanionMessage(incoming(), userId)
           && incoming().createdAt == request.time
-          && userExists(userId);
+          && isActiveUserDoc(userId);
         allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && userExists(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && isActiveUserDoc(userId);
       }
     }
   }

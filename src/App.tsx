@@ -12,25 +12,29 @@ import {
 import {
   MessageCircleHeart,
   Compass,
-  ListChecks,
   BookOpen,
   Settings,
   ShieldAlert,
   Cloud,
   Bell,
+  LogOut,
   X,
 } from 'lucide-react';
 import { auth, ensureLocalAuthPersistence, googleProvider } from './firebase';
 import type {
+  ActivationCodeRecord,
+  AdminUserRecord,
   AgenticActionNotice,
   AssistantState,
   AvatarEmotion,
+  ChatImageAttachment,
   CompanionMode,
   CompanionSettings,
   CopingExercise,
   CountryCode,
   CrisisAssessment,
   DailyAnchor,
+  FocusSprintSession,
   JournalEntry,
   LifePillar,
   MemoryCategory,
@@ -40,6 +44,7 @@ import type {
   NextStepSuggestion,
   PillarFocusItem,
   PracticeSessionRecord,
+  ProactiveNudge,
   ReminderTone,
   ResilienceReceipt,
   RhythmFlow,
@@ -52,20 +57,29 @@ import type {
 } from './types';
 import {
   appendMessageCloud,
+  createActivationCodeCloud,
   createJournalEntryCloud,
   createMemoryCloud,
   createMoodCheckInCloud,
   createPracticeSessionCloud,
+  deleteActivationCodeCloud,
   deleteAllUserDataCloud,
   deleteJournalEntryCloud,
   deleteMemoryCloud,
   deleteMoodCheckInCloud,
+  isAdminEmail,
+  listActivationCodesCloud,
+  listAllUsersCloud,
   loadSivamWorkspaceCloud,
+  redeemActivationCodeCloud,
   safeId,
+  subscribeUserAccessCloud,
+  toggleActivationCodeCloud,
   updateJournalEntryCloud,
   updateMemoryCloud,
   updateProfileCloud,
   updateSettingsCloud,
+  updateUserAccessCloud,
 } from './services/sivamFirestore';
 import {
   clearLocalSivamEntries,
@@ -79,6 +93,7 @@ import {
   type SivamToolContext,
 } from './services/sivamBrain';
 import {
+  analyzeProactiveNudge,
   buildAnbuPersonaReply,
   buildReminderNudgeCopy,
   DEFAULT_CHECKIN_SCHEDULE,
@@ -87,6 +102,7 @@ import {
   detectPersonaMood,
   getTodayIsoDate,
   normalizePillarId,
+  pickMicroSprintTask,
   USER_FEELING_PRESETS,
 } from './services/anbuAgent';
 import {
@@ -95,13 +111,12 @@ import {
 } from './services/crisisController';
 import { HerbaVoiceEngine } from './services/voiceEngine';
 import { inferEmotion, SivamBrandMark } from './components/HerbaAvatar';
-import { OptionalSignInModal } from './components/SivamAuthGate';
+import { AccountDisabledGate, ActivationCodeGate, SivamLoginGate } from './components/SivamAuthGate';
 import { CrisisSafetyOverlay } from './components/CrisisSafetyOverlay';
 import { PracticeRunnerModal } from './components/PracticeRunnerModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { CompanionHomePage } from './pages/CompanionHomePage';
-import { LifePillarsPage } from './pages/LifePillarsPage';
-import { RhythmTasksPage } from './pages/RhythmTasksPage';
+import { MyLifePage } from './pages/MyLifePage';
 import { JournalPage } from './pages/JournalPage';
 import { ProgressPage } from './pages/ProgressPage';
 import { ExercisesPage } from './pages/ExercisesPage';
@@ -116,20 +131,22 @@ const NAV_ITEMS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'home', label: 'Anbu', shortLabel: 'Anbu', icon: MessageCircleHeart },
-  { id: 'pillars', label: 'Life Pillars', shortLabel: 'Pillars', icon: Compass },
-  { id: 'rhythm', label: 'Rhythm & Tasks', shortLabel: 'Rhythm', icon: ListChecks },
-  { id: 'journal', label: 'Journal & Story', shortLabel: 'Journal', icon: BookOpen },
+  { id: 'life', label: 'My Life', shortLabel: 'My Life', icon: Compass },
+  { id: 'journal', label: 'Story', shortLabel: 'Story', icon: BookOpen },
   { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Settings },
 ];
 
 function friendlyAuthError(err: unknown): string {
   const code = (err as { code?: string })?.code || '';
   if (code === 'auth/popup-closed-by-user') return 'Sign-in window was closed before completing.';
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is not enabled in Firebase Authentication yet. Use Continue with Google, or enable Email/Password in Firebase Console.';
+  }
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return 'Incorrect email or password. Please double-check and try again.';
   }
   if (code === 'auth/email-already-in-use') {
-    return 'An account with this email already exists. Try signing in instead.';
+    return 'An account with this email already exists. Try logging in instead.';
   }
   if (code === 'auth/weak-password') {
     return 'Please choose a password with at least 6 characters.';
@@ -140,18 +157,32 @@ function friendlyAuthError(err: unknown): string {
   return err instanceof Error ? err.message : 'Unable to sign in right now. Please try again.';
 }
 
+function getEffectiveTtsLanguage(settings: CompanionSettings): string {
+  if (settings.conversationMode === 'tanglish') return 'tanglish';
+  if (settings.conversationMode === 'ta') return 'ta-IN';
+  if (settings.conversationMode === 'en') return 'en-IN';
+  return settings.speechLanguage || 'auto';
+}
+
 function ensureWelcomeGreeting(workspace: SivamDatabase): SivamDatabase {
   if (workspace.messages.length > 0) return workspace;
+  const hr = new Date().getHours();
+  const text =
+    hr < 12
+      ? "Morning! Ready to kick off the day? Chat in English, தமிழ், or Tanglish, grab a 10-min side quest, or toss me a reminder like “Call the bank tomorrow” and I’ll quietly save it for you."
+      : hr < 17
+      ? "Hey! Midday vibe check — need a quick hype boost, a fun 10-min side quest, or a reminder tucked into My Life? Talk to me anytime."
+      : "Evening! You made it through another day — wanna celebrate a win, vent it out in English/தமிழ்/Tanglish, or set up something easy for tomorrow?";
   return {
     ...workspace,
     messages: [
       {
         id: 'welcome-greeting',
         role: 'assistant',
-        text: "Welcome home to Anbu. You don't have to filter or perform here—vent in English, தமிழ், or Tanglish, ask for a reality check, or drop a reminder like “Remind me to call the bank tomorrow” and I'll quietly handle it.",
+        text,
         timestamp: new Date().toISOString(),
         mode: 'reflect',
-        personaMood: 0,
+        personaMood: 2,
       },
     ],
   };
@@ -159,12 +190,17 @@ function ensureWelcomeGreeting(workspace: SivamDatabase): SivamDatabase {
 
 export function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [cloudLoaded, setCloudLoaded] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [activationCodes, setActivationCodes] = useState<ActivationCodeRecord[]>([]);
+  const [codesLoading, setCodesLoading] = useState(false);
+  const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const pendingActivationRef = useRef<{ code: string; name?: string } | null>(null);
 
-  // Instant local-first private workspace — zero forced account creation!
   const [db, setDb] = useState<SivamDatabase>(() =>
     ensureWelcomeGreeting(loadLocalSivamWorkspace())
   );
@@ -181,8 +217,13 @@ export function App() {
   const [lipSyncNonce, setLipSyncNonce] = useState<number>(0);
   const [voiceConnected, setVoiceConnected] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
+  const [userVoiceActive, setUserVoiceActive] = useState(false);
+  const [liveUserCaption, setLiveUserCaption] = useState('');
+  const [liveBackgroundActions, setLiveBackgroundActions] = useState<AgenticActionNotice[]>([]);
   const [chatBusy, setChatBusy] = useState(false);
   const [liveDraftText, setLiveDraftText] = useState('');
+  const [dismissedNudgeIds, setDismissedNudgeIds] = useState<string[]>([]);
+  const [activeFocusSprint, setActiveFocusSprint] = useState<FocusSprintSession | null>(null);
 
   const [crisisActive, setCrisisActive] = useState(false);
   const [crisisAssessment, setCrisisAssessment] = useState<CrisisAssessment | null>(null);
@@ -215,6 +256,24 @@ export function App() {
   const chatAbortRef = useRef<AbortController | null>(null);
   const voiceRef = useRef<HerbaVoiceEngine | null>(null);
   const fallbackAudioLevelRef = useRef<number>(0);
+  const celebrateTimerRef = useRef<number | null>(null);
+
+  const triggerCelebration = useCallback((caption = 'Hyping you up!') => {
+    if (celebrateTimerRef.current) {
+      window.clearTimeout(celebrateTimerRef.current);
+    }
+    setSelectedMoodMode(2);
+    setAvatarEmotion('excited');
+    setAssistantState('completed');
+    setStatusDetail(caption);
+    setLipSyncNonce((n) => n + 1);
+    celebrateTimerRef.current = window.setTimeout(() => {
+      setAssistantState((prev) => (prev === 'completed' ? 'idle' : prev));
+      setStatusDetail('');
+      setAvatarEmotion('happy');
+      celebrateTimerRef.current = null;
+    }, 3400);
+  }, []);
 
   // Always persist private local workspace automatically
   useEffect(() => {
@@ -559,6 +618,7 @@ export function App() {
         ),
       }));
       if (target) {
+        triggerCelebration('Win unlocked!');
         pushTranscriptMessage(
           {
             role: 'system',
@@ -568,7 +628,7 @@ export function App() {
         );
       }
     },
-    [pushTranscriptMessage]
+    [pushTranscriptMessage, triggerCelebration]
   );
 
   const handleToggleSaveStep = useCallback((id: string) => {
@@ -845,6 +905,11 @@ export function App() {
   );
 
   const handleTogglePillarGoal = useCallback((pillarId: string, goalId: string) => {
+    const targetPillar = (dbRef.current.pillars || DEFAULT_CORE_PILLARS).find(
+      (p) => p.id === pillarId
+    );
+    const targetGoal = targetPillar?.goals.find((g) => g.id === goalId);
+    const becomingComplete = Boolean(targetGoal && !targetGoal.completed);
     setDb((prev) => ({
       ...prev,
       pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) =>
@@ -856,7 +921,10 @@ export function App() {
           : p
       ),
     }));
-  }, []);
+    if (becomingComplete) {
+      triggerCelebration('Goal crushed!');
+    }
+  }, [triggerCelebration]);
 
   const handleTogglePillarGoalStep = useCallback(
     (pillarId: string, goalId: string, stepId: string) => {
@@ -893,9 +961,14 @@ export function App() {
     }));
   }, []);
 
-  // --- Receipts of Resilience CRUD ---
+  // --- Receipts of Resilience / Win Wall CRUD ---
   const handleAddReceipt = useCallback(
-    (input: { title: string; context: string; pillar: string; source?: ResilienceReceipt['source'] }) => {
+    (input: {
+      title: string;
+      context: string;
+      pillar: string;
+      source?: ResilienceReceipt['source'];
+    }): ResilienceReceipt => {
       const receipt: ResilienceReceipt = {
         id: safeId(`receipt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, 'receipt'),
         title: input.title.trim().slice(0, 120),
@@ -908,6 +981,7 @@ export function App() {
         ...prev,
         resilienceReceipts: [receipt, ...(prev.resilienceReceipts || [])].slice(0, 100),
       }));
+      return receipt;
     },
     []
   );
@@ -916,6 +990,148 @@ export function App() {
     setDb((prev) => ({
       ...prev,
       resilienceReceipts: (prev.resilienceReceipts || []).filter((r) => r.id !== id),
+    }));
+  }, []);
+
+  const handleCompletePillarGoalByTitle = useCallback(
+    (
+      pillarId: string,
+      titleQuery: string
+    ): { goalId: string; pillarId: string; title: string; createdNew: boolean } | null => {
+      const normPillar = normalizePillarId(pillarId);
+      const queryLower = titleQuery.trim().toLowerCase();
+      const pillars = dbRef.current.pillars || DEFAULT_CORE_PILLARS;
+
+      // Search target pillar first, then all active pillars for a fuzzy open-goal match
+      const orderedPillars = [
+        ...pillars.filter((p) => p.id === normPillar),
+        ...pillars.filter((p) => p.id !== normPillar && !p.archived),
+      ];
+
+      for (const p of orderedPillars) {
+        const match = p.goals.find(
+          (g) =>
+            !g.completed &&
+            (g.title.toLowerCase().includes(queryLower) ||
+              queryLower.includes(g.title.toLowerCase().slice(0, Math.min(20, g.title.length))))
+        );
+        if (match) {
+          setDb((prev) => ({
+            ...prev,
+            pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((pillar) =>
+              pillar.id === p.id
+                ? {
+                    ...pillar,
+                    goals: pillar.goals.map((g) =>
+                      g.id === match.id ? { ...g, completed: true } : g
+                    ),
+                  }
+                : pillar
+            ),
+          }));
+          triggerCelebration('Goal crushed!');
+          return { goalId: match.id, pillarId: p.id, title: match.title, createdNew: false };
+        }
+      }
+
+      // If no matching open goal existed, log it as a freshly completed goal under the pillar
+      const newGoalId = safeId(`goal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, 'goal');
+      const cleanTitle = titleQuery.trim().slice(0, 130);
+      setDb((prev) => ({
+        ...prev,
+        pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((pillar) =>
+          pillar.id === normPillar
+            ? {
+                ...pillar,
+                goals: [
+                  {
+                    id: newGoalId,
+                    title: cleanTitle,
+                    completed: true,
+                    source: 'agentic' as const,
+                    createdAt: new Date().toISOString(),
+                  },
+                  ...pillar.goals,
+                ].slice(0, 8),
+              }
+            : pillar
+        ),
+      }));
+      triggerCelebration('Goal crushed!');
+      return { goalId: newGoalId, pillarId: normPillar, title: cleanTitle, createdNew: true };
+    },
+    [triggerCelebration]
+  );
+
+  const handleCreateFocusSprint = useCallback(
+    (input: { taskTitle: string; pillar: string; durationSeconds: number }): FocusSprintSession => {
+      const sprint: FocusSprintSession = {
+        id: safeId(`sprint-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, 'sprint'),
+        taskTitle: input.taskTitle.trim().slice(0, 110),
+        pillar: normalizePillarId(input.pillar),
+        durationSeconds: Math.max(180, Math.min(1500, input.durationSeconds || 600)),
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        winLogged: false,
+      };
+      setActiveFocusSprint(sprint);
+      return sprint;
+    },
+    []
+  );
+
+  const handleCompleteFocusSprint = useCallback(
+    (sprintId: string, taskTitle: string, pillar: string) => {
+      const now = new Date().toISOString();
+      handleAddReceipt({
+        title: `10-Min Sprint: ${taskTitle}`,
+        context: 'Crushed an inline Focus Sprint with Anbu!',
+        pillar,
+        source: 'task',
+      });
+      setActiveFocusSprint((prev) =>
+        prev && prev.id === sprintId
+          ? { ...prev, status: 'completed', completedAt: now, winLogged: true }
+          : prev
+      );
+      setDb((prev) => ({
+        ...prev,
+        messages: prev.messages.map((m) =>
+          m.focusSprint?.id === sprintId
+            ? {
+                ...m,
+                focusSprint: {
+                  ...m.focusSprint,
+                  status: 'completed',
+                  completedAt: now,
+                  winLogged: true,
+                },
+              }
+            : m
+        ),
+      }));
+      triggerCelebration('Sprint crushed!');
+      const currentDb = dbRef.current;
+      if (currentDb.settings.speakResponses && voiceRef.current && !voiceRef.current.isVoiceRunning()) {
+        void voiceRef.current.speakText(
+          `Boom! You crushed that sprint on ${taskTitle}! I just logged that win onto your Win Wall!`,
+          currentDb.settings.voiceName || 'Zephyr',
+          getEffectiveTtsLanguage(currentDb.settings)
+        );
+      }
+    },
+    [handleAddReceipt, triggerCelebration]
+  );
+
+  const handleCancelFocusSprint = useCallback((sprintId: string) => {
+    setActiveFocusSprint((prev) => (prev && prev.id === sprintId ? null : prev));
+    setDb((prev) => ({
+      ...prev,
+      messages: prev.messages.map((m) =>
+        m.focusSprint?.id === sprintId
+          ? { ...m, focusSprint: { ...m.focusSprint, status: 'cancelled' } }
+          : m
+      ),
     }));
   }, []);
 
@@ -1058,7 +1274,10 @@ export function App() {
 
   // Build Tool Context for both live voice & text chat
   const buildToolContext = useCallback(
-    (onCapturedAction?: (action: AgenticActionNotice) => void): SivamToolContext => {
+    (
+      onCapturedAction?: (action: AgenticActionNotice) => void,
+      onCapturedSprint?: (sprint: FocusSprintSession) => void
+    ): SivamToolContext => {
       return {
         getDb: () => dbRef.current,
         onLogMood: async (entry) => {
@@ -1067,7 +1286,7 @@ export function App() {
             kind: 'mood',
             taskId: saved.id,
             taskTitle: `${saved.emotion} (${saved.intensity}/10)`,
-            targetPage: 'progress',
+            targetPage: 'journal',
             undone: false,
           });
           return saved;
@@ -1087,12 +1306,12 @@ export function App() {
         onAddRhythmTask: (title, flow, pillar, source, extras) => {
           const created = handleAddRhythmTask(title, flow, pillar, source, extras);
           onCapturedAction?.({
-            kind: 'task',
+            kind: 'quest',
             taskId: created.id,
             taskTitle: created.title,
             flow: created.flow,
             pillar: created.pillar,
-            targetPage: 'rhythm',
+            targetPage: 'life',
             undone: false,
           });
           return created;
@@ -1100,21 +1319,65 @@ export function App() {
         onAddPillarFocus: (pillar, focus, source) => {
           const created = handleAddPillarFocus(pillar, focus, source);
           onCapturedAction?.({
-            kind: 'pillar',
+            kind: 'goal_created',
             taskId: created.id,
             taskTitle: created.focus,
             pillar: created.pillar,
-            targetPage: 'pillars',
+            targetPage: 'life',
             undone: false,
           });
           return created;
+        },
+        onCompletePillarGoalByTitle: (pillar, titleQuery) => {
+          const updated = handleCompletePillarGoalByTitle(pillar, titleQuery);
+          if (updated) {
+            onCapturedAction?.({
+              kind: 'goal_completed',
+              taskId: updated.goalId,
+              taskTitle: updated.title,
+              pillar: updated.pillarId,
+              targetPage: 'life',
+              undone: false,
+            });
+          }
+          return updated;
+        },
+        onLogWinReceipt: (input) => {
+          const created = handleAddReceipt({ ...input, source: 'chat' });
+          triggerCelebration('Win saved!');
+          onCapturedAction?.({
+            kind: 'win',
+            taskId: created.id,
+            taskTitle: created.title,
+            pillar: created.pillar,
+            targetPage: 'journal',
+            undone: false,
+          });
+          return created;
+        },
+        onStartFocusSprint: (input) => {
+          const session = handleCreateFocusSprint(input);
+          onCapturedSprint?.(session);
+          return session;
         },
         onStartExercise: (exercise) => {
           setMode('practice');
           setActiveExercise(exercise);
         },
         onSwitchMode: (nextMode) => setMode(nextMode),
-        onSaveMemory: handleAddMemory,
+        onSaveMemory: async (text, category) => {
+          const res = await handleAddMemory(text, category);
+          if (res.ok && res.item) {
+            onCapturedAction?.({
+              kind: 'memory',
+              taskId: res.item.id,
+              taskTitle: res.item.text,
+              targetPage: 'journal',
+              undone: false,
+            });
+          }
+          return res;
+        },
         onForgetMemory: handleForgetMemoryByKeyword,
         onNavigate: (page) => setActivePage(page),
         onUpdateSettings: (patch) => {
@@ -1128,9 +1391,13 @@ export function App() {
       handleOfferNextStep,
       handleAddRhythmTask,
       handleAddPillarFocus,
+      handleCompletePillarGoalByTitle,
+      handleAddReceipt,
+      handleCreateFocusSprint,
       handleAddMemory,
       handleForgetMemoryByKeyword,
       handleUpdateSettings,
+      triggerCelebration,
     ]
   );
 
@@ -1166,7 +1433,10 @@ export function App() {
         resilienceReceipts: nextReceipts,
       };
     });
-  }, []);
+    if (becomingComplete) {
+      triggerCelebration('Hyping you up!');
+    }
+  }, [triggerCelebration]);
 
   const handleDeleteRhythmTask = useCallback((id: string) => {
     setDb((prev) => ({
@@ -1176,44 +1446,88 @@ export function App() {
   }, []);
 
   const handleUndoAgenticTask = useCallback((itemId: string, messageId: string) => {
-    const hadMood = dbRef.current.moodCheckIns.some((m) => m.id === itemId);
+    const current = dbRef.current;
+    const hadMood = current.moodCheckIns.some((m) => m.id === itemId);
+    const hadMemory = current.memories.some((m) => m.id === itemId);
+
+    // Check if this action was a `goal_completed` toggle so Undo restores it to incomplete instead of deleting
+    const targetMessage = current.messages.find((m) => m.id === messageId);
+    const matchingAction =
+      targetMessage?.agenticActions?.find((a) => a.taskId === itemId) ||
+      (targetMessage?.agenticAction?.taskId === itemId ? targetMessage.agenticAction : undefined);
+    const wasGoalComplete = matchingAction?.kind === 'goal_completed';
+
     setDb((prev) => ({
       ...prev,
       rhythmTasks: (prev.rhythmTasks || []).filter((t) => t.id !== itemId),
       pillarFocuses: (prev.pillarFocuses || []).filter((f) => f.id !== itemId),
       pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => ({
         ...p,
-        goals: p.goals.filter((g) => g.id !== itemId),
+        goals: wasGoalComplete
+          ? p.goals.map((g) => (g.id === itemId ? { ...g, completed: false } : g))
+          : p.goals.filter((g) => g.id !== itemId),
       })),
+      resilienceReceipts: (prev.resilienceReceipts || []).filter((r) => r.id !== itemId),
+      memories: prev.memories.filter((m) => m.id !== itemId),
       journalEntries: prev.journalEntries.filter((j) => j.id !== itemId),
       moodCheckIns: prev.moodCheckIns.filter((m) => m.id !== itemId),
-      messages: prev.messages.map((m) =>
-        m.id === messageId && m.agenticAction
-          ? { ...m, agenticAction: { ...m.agenticAction, undone: true } }
-          : m
-      ),
+      messages: prev.messages.map((m) => {
+        if (m.id !== messageId) return m;
+        return {
+          ...m,
+          agenticAction:
+            m.agenticAction && m.agenticAction.taskId === itemId
+              ? { ...m.agenticAction, undone: true }
+              : m.agenticAction,
+          agenticActions: m.agenticActions?.map((a) =>
+            a.taskId === itemId ? { ...a, undone: true } : a
+          ),
+        };
+      }),
     }));
-    if (hadMood) {
-      const uid = authUserRef.current?.uid;
-      if (uid) {
-        void deleteMoodCheckInCloud(uid, itemId);
-      }
+
+    setLiveBackgroundActions((prev) =>
+      prev.map((a) => (a.taskId === itemId ? { ...a, undone: true } : a))
+    );
+
+    const uid = authUserRef.current?.uid;
+    if (uid) {
+      if (hadMood) void deleteMoodCheckInCloud(uid, itemId);
+      if (hadMemory) void deleteMemoryCloud(uid, itemId);
     }
   }, []);
 
-  // Text & Fallback Voice Chat Handler with Automatic Persona Adaptation, Autonomous Action Extraction & 3s Lip-Sync
+  // Text, Multimodal ("Show Anbu"), & Fallback Voice Chat Handler with Structured Agentic Tools & Focus Sprint Mode
   const handleSendMessage = useCallback(
-    async (rawText: string, forcedMood?: SivamMoodMode) => {
+    async (
+      rawText: string,
+      forcedMood?: SivamMoodMode,
+      imageAttachment?: ChatImageAttachment | null
+    ) => {
       const cleaned = rawText.trim();
-      if (!cleaned) return;
+      if (!cleaned && !imageAttachment) return;
+      const effectiveText =
+        cleaned || 'Take a look at this photo I shared with you and help me out!';
       voiceRef.current?.unlockAudio();
 
-      // 1. Separate deterministic Crisis Safety Controller runs FIRST (Tele-MANAS 14416 / global helplines)
-      const safety = evaluateCrisisSafety(cleaned);
-      pushTranscriptMessage({ role: 'user', text: cleaned }, true);
+      // Forward image into an active Live Voice session if connected
+      if (imageAttachment && voiceRef.current?.isLiveActive()) {
+        voiceRef.current.sendLiveImage(imageAttachment.base64Data, imageAttachment.mimeType);
+      }
+
+      // 1. Deterministic Crisis Safety Controller runs FIRST
+      const safety = evaluateCrisisSafety(effectiveText);
+      pushTranscriptMessage(
+        {
+          role: 'user',
+          text: cleaned || 'Shared a photo with Anbu',
+          imagePreviewUrl: imageAttachment?.previewDataUrl,
+        },
+        true
+      );
 
       if (safety.triggered) {
-        triggerCrisisIntervention(cleaned, safety.matchedReason);
+        triggerCrisisIntervention(effectiveText, safety.matchedReason);
         return;
       }
 
@@ -1223,72 +1537,11 @@ export function App() {
       const nextMood: SivamMoodMode =
         forcedMood !== undefined
           ? forcedMood
-          : detectPersonaMood(cleaned, selectedMoodRef.current);
+          : detectPersonaMood(effectiveText, selectedMoodRef.current);
       setSelectedMoodMode(nextMood);
 
-      // 3. Autonomous Conversational Action Detection (Task / Life Pillar / Resilience Win across Core + Custom Pillars)
-      const extracted = detectAutonomousActions(cleaned, currentDb.pillars);
-      let agenticAction: AgenticActionNotice | undefined;
-
-      if (extracted.task) {
-        const addedTask = handleAddRhythmTask(
-          extracted.task.title,
-          extracted.task.flow,
-          extracted.task.pillar,
-          'agentic',
-          {
-            queueStatus: 'pending_review',
-            scheduledDay: extracted.task.scheduledDay || 'today',
-            scheduledTime: extracted.task.scheduledTime,
-          }
-        );
-        agenticAction = {
-          kind: 'task',
-          taskId: addedTask.id,
-          taskTitle: addedTask.title,
-          flow: addedTask.flow,
-          pillar: addedTask.pillar,
-          targetPage: 'rhythm',
-          undone: false,
-        };
-      } else if (extracted.pillarFocus) {
-        const addedPillar = handleAddPillarFocus(
-          extracted.pillarFocus.pillar,
-          extracted.pillarFocus.focus,
-          'agentic'
-        );
-        agenticAction = {
-          kind: 'pillar',
-          taskId: addedPillar.id,
-          taskTitle: addedPillar.focus,
-          pillar: addedPillar.pillar,
-          targetPage: 'pillars',
-          undone: false,
-        };
-      } else if (extracted.resilienceWin) {
-        handleAddReceipt({
-          title: extracted.resilienceWin.title,
-          context: extracted.resilienceWin.content,
-          pillar: extracted.resilienceWin.pillar,
-          source: 'chat',
-        });
-        const savedWin = await handleCreateJournal({
-          title: extracted.resilienceWin.title,
-          content: extracted.resilienceWin.content,
-          moodEmotion: 'hopeful',
-          moodIntensity: 7,
-          linkedPillars: [extracted.resilienceWin.pillar],
-          followUpQuestions: ['What strength helped you pull this off?'],
-          entryType: 'receipt',
-        });
-        agenticAction = {
-          kind: 'journal',
-          taskId: savedWin.id,
-          taskTitle: savedWin.title,
-          targetPage: 'journal',
-          undone: false,
-        };
-      }
+      const capturedActions: AgenticActionNotice[] = [];
+      let capturedSprint: FocusSprintSession | null = null;
 
       chatAbortRef.current?.abort();
       const abort = new AbortController();
@@ -1296,23 +1549,55 @@ export function App() {
 
       setChatBusy(true);
       setAssistantState('thinking');
-      setStatusDetail('Listening closely');
+      setStatusDetail(
+        imageAttachment
+          ? 'Looking at your photo...'
+          : nextMood === 2
+          ? 'Hyping you up...'
+          : 'Thinking...'
+      );
       setAvatarEmotion('thinking');
 
+      const wantsSprint =
+        /\b(10-?min\s*side\s*quest|side\s*quest|focus\s*sprint|beat\s*procrastinat|stop\s*procrastinat|procrastinat)/i.test(
+          effectiveText
+        );
+
       const deliverReply = async (replyText: string, toolsUsed?: string[]) => {
+        // Guarantee an interactive 10-min Focus Sprint card when user requested a side quest / sprint
+        if (wantsSprint && !capturedSprint) {
+          const micro = pickMicroSprintTask(dbRef.current);
+          capturedSprint = handleCreateFocusSprint({
+            taskTitle: micro.title,
+            pillar: micro.pillar,
+            durationSeconds: 600,
+          });
+        }
+
         pushTranscriptMessage(
           {
             role: 'assistant',
             text: replyText,
             personaMood: nextMood,
-            agenticAction,
+            agenticAction: capturedActions[0],
+            agenticActions: capturedActions.length > 0 ? capturedActions : undefined,
+            focusSprint: capturedSprint || undefined,
             toolsUsed: toolsUsed && toolsUsed.length > 0 ? toolsUsed : undefined,
           },
           true
         );
 
-        setAvatarEmotion(inferEmotion(replyText));
-        // Trigger 3-second lip-sync animation immediately
+        const hasWinAction = capturedActions.some(
+          (a) => a.kind === 'win' || a.kind === 'goal_completed'
+        );
+        const isCelebratory =
+          hasWinAction ||
+          nextMood === 2 ||
+          /\b(hype me up|did it|finished|completed|nailed|win|proud)\b/i.test(effectiveText);
+        setAvatarEmotion(isCelebratory ? 'excited' : inferEmotion(replyText));
+        if (isCelebratory) {
+          setStatusDetail('Hyping you up!');
+        }
         setLipSyncNonce((n) => n + 1);
 
         if (currentDb.settings.speakResponses && voiceRef.current) {
@@ -1321,7 +1606,7 @@ export function App() {
             await voiceRef.current.speakText(
               replyText,
               currentDb.settings.voiceName || 'Zephyr',
-              currentDb.settings.speechLanguage || 'auto',
+              getEffectiveTtsLanguage(currentDb.settings),
               {
                 rate: currentDb.settings.voiceRate ?? 1.0,
                 pitch: currentDb.settings.voicePitch ?? 1.0,
@@ -1331,10 +1616,14 @@ export function App() {
             // graceful silent fallback when browser audio isn't unlocked
           }
         }
-        setAssistantState((prev) =>
-          prev === 'crisis' ? 'crisis' : voiceRef.current?.isVoiceRunning() ? 'listening' : 'idle'
-        );
-        setStatusDetail('');
+        if (isCelebratory) {
+          triggerCelebration('Hyping you up!');
+        } else {
+          setAssistantState((prev) =>
+            prev === 'crisis' ? 'crisis' : voiceRef.current?.isVoiceRunning() ? 'listening' : 'idle'
+          );
+          setStatusDetail('');
+        }
       };
 
       try {
@@ -1348,21 +1637,25 @@ export function App() {
         });
 
         const result = await askSivamBrain({
-          userText: cleaned,
+          userText: effectiveText,
+          image: imageAttachment || null,
           history: chatHistoryRef.current,
           systemInstruction,
-          toolCtx: buildToolContext((captured) => {
-            if (!agenticAction) {
-              agenticAction = captured;
+          toolCtx: buildToolContext(
+            (captured) => {
+              capturedActions.push(captured);
+            },
+            (sprint) => {
+              capturedSprint = sprint;
             }
-          }),
+          ),
           signal: abort.signal,
         });
 
         if (abort.signal.aborted) return;
 
         if (result.crisisTriggered) {
-          triggerCrisisIntervention(cleaned, 'Immediate distress detected by safety check');
+          triggerCrisisIntervention(effectiveText, 'Immediate distress detected by safety check');
           return;
         }
 
@@ -1370,14 +1663,70 @@ export function App() {
         await deliverReply(result.replyText, result.toolsUsed);
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
-        const fallbackReply = buildAnbuPersonaReply({
-          userText: cleaned,
-          mood: nextMood,
-          db: currentDb,
-          capturedTask: extracted.task,
-          capturedPillar: extracted.pillarFocus,
-          capturedWin: extracted.resilienceWin,
-        });
+        // Offline / API fallback: use local pattern extractor so tasks/goals/wins still save seamlessly
+        const extracted = detectAutonomousActions(effectiveText, currentDb.pillars);
+        if (extracted.task && capturedActions.length === 0) {
+          const addedTask = handleAddRhythmTask(
+            extracted.task.title,
+            extracted.task.flow,
+            extracted.task.pillar,
+            'agentic',
+            {
+              queueStatus: 'approved',
+              scheduledDay: extracted.task.scheduledDay || 'today',
+              scheduledTime: extracted.task.scheduledTime,
+            }
+          );
+          capturedActions.push({
+            kind: 'quest',
+            taskId: addedTask.id,
+            taskTitle: addedTask.title,
+            flow: addedTask.flow,
+            pillar: addedTask.pillar,
+            targetPage: 'life',
+            undone: false,
+          });
+        } else if (extracted.pillarFocus && capturedActions.length === 0) {
+          const addedPillar = handleAddPillarFocus(
+            extracted.pillarFocus.pillar,
+            extracted.pillarFocus.focus,
+            'agentic'
+          );
+          capturedActions.push({
+            kind: 'goal_created',
+            taskId: addedPillar.id,
+            taskTitle: addedPillar.focus,
+            pillar: addedPillar.pillar,
+            targetPage: 'life',
+            undone: false,
+          });
+        } else if (extracted.resilienceWin && capturedActions.length === 0) {
+          const savedReceipt = handleAddReceipt({
+            title: extracted.resilienceWin.title,
+            context: extracted.resilienceWin.content,
+            pillar: extracted.resilienceWin.pillar,
+            source: 'chat',
+          });
+          capturedActions.push({
+            kind: 'win',
+            taskId: savedReceipt.id,
+            taskTitle: savedReceipt.title,
+            pillar: savedReceipt.pillar,
+            targetPage: 'journal',
+            undone: false,
+          });
+        }
+
+        const fallbackReply = imageAttachment
+          ? `Got your photo! I hit a quick connection hiccup analyzing it right now — tell me in a quick sentence what's in it and I'll sort the tasks or wins straight into My Life and Story.`
+          : buildAnbuPersonaReply({
+              userText: effectiveText,
+              mood: nextMood,
+              db: currentDb,
+              capturedTask: extracted.task,
+              capturedPillar: extracted.pillarFocus,
+              capturedWin: extracted.resilienceWin,
+            });
         await deliverReply(fallbackReply);
       } finally {
         setChatBusy(false);
@@ -1390,7 +1739,8 @@ export function App() {
       handleAddRhythmTask,
       handleAddPillarFocus,
       handleAddReceipt,
-      handleCreateJournal,
+      handleCreateFocusSprint,
+      triggerCelebration,
     ]
   );
 
@@ -1401,7 +1751,7 @@ export function App() {
   const buildToolContextRef = useRef(buildToolContext);
   buildToolContextRef.current = buildToolContext;
 
-  // Initialize preserved INBA Voice Engine once
+  // Initialize Real-Time Voice Engine once (with async background tools & VAD callbacks)
   useEffect(() => {
     const engine = new HerbaVoiceEngine({
       onStateChange: (state, detail) => {
@@ -1409,13 +1759,18 @@ export function App() {
         setStatusDetail(detail || '');
         if (state === 'idle' || state === 'error') {
           setVoiceConnected(engine.isVoiceRunning());
+          setUserVoiceActive(false);
         } else if (state === 'listening' || state === 'speaking' || state === 'muted') {
           setVoiceConnected(true);
         }
       },
+      onUserSpeechActivity: (isSpeaking) => {
+        setUserVoiceActive(isSpeaking);
+      },
       onUserTranscript: (text) => {
         const cleaned = text.trim();
         if (!cleaned) return;
+        setLiveUserCaption(cleaned);
         const safety = evaluateCrisisSafety(cleaned);
         setSelectedMoodMode(detectPersonaMood(cleaned, selectedMoodRef.current));
         pushTranscriptMessage({ role: 'user', text: cleaned }, true);
@@ -1435,11 +1790,37 @@ export function App() {
         pushTranscriptMessage({ role: 'assistant', text: cleaned }, true);
       },
       onLiveToolCall: async (calls) => {
-        const ctx = buildToolContextRef.current();
+        const captured: AgenticActionNotice[] = [];
+        let liveSprint: FocusSprintSession | null = null;
+        const ctx = buildToolContextRef.current(
+          (action) => captured.push(action),
+          (sprint) => {
+            liveSprint = sprint;
+          }
+        );
         const responses: Array<{ id?: string; name: string; response: Record<string, unknown> }> = [];
         for (const call of calls) {
           const out = await executeSivamTool(call.name, call.args || {}, ctx);
           responses.push({ id: call.id, name: call.name, response: out });
+        }
+        if (captured.length > 0 || liveSprint) {
+          if (captured.length > 0) {
+            setLiveBackgroundActions((prev) => [...captured, ...prev].slice(0, 4));
+          }
+          pushTranscriptMessage(
+            {
+              role: 'assistant',
+              text:
+                liveSprint && captured.length === 0
+                  ? `Started a 10-minute focus sprint for “${(liveSprint as FocusSprintSession).taskTitle}”.`
+                  : 'Handled that quietly in the background for you.',
+              agenticAction: captured[0],
+              agenticActions: captured.length > 0 ? captured : undefined,
+              focusSprint: liveSprint || undefined,
+              toolsUsed: calls.map((c) => c.name),
+            },
+            true
+          );
         }
         return responses;
       },
@@ -1464,13 +1845,79 @@ export function App() {
     };
   }, [pushTranscriptMessage]);
 
-  // Optional Firebase Cloud Sync subscription (never blocks instant local entry!)
+  const isCurrentUserAdmin = useCallback(() => {
+    const user = authUserRef.current;
+    if (!user) return false;
+    if (isAdminEmail(user.email)) return true;
+    const p = dbRef.current.profile;
+    return p.role === 'admin' && Boolean(p.activated) && !p.disabled;
+  }, []);
+
+  // Firebase Authentication & Activation Gate Subscription
+  const handleRefreshActivationCodes = useCallback(async () => {
+    if (!isCurrentUserAdmin()) return;
+    setCodesLoading(true);
+    try {
+      const list = await listActivationCodesCloud();
+      setActivationCodes(list);
+    } catch (err) {
+      console.error('[SIVAM] failed to list activation codes', err);
+    } finally {
+      setCodesLoading(false);
+    }
+  }, [isCurrentUserAdmin]);
+
+  const handleRefreshUsers = useCallback(async () => {
+    if (!isCurrentUserAdmin()) return;
+    setUsersLoading(true);
+    try {
+      const list = await listAllUsersCloud();
+      setAdminUsers(list);
+    } catch (err) {
+      console.error('[SIVAM] failed to list users', err);
+    } finally {
+      setUsersLoading(false);
+    }
+  }, [isCurrentUserAdmin]);
+
+  const handleUpdateUserAccess = useCallback(
+    async (
+      targetUid: string,
+      patch: { disabled?: boolean; activated?: boolean; role?: 'member' | 'admin' }
+    ) => {
+      if (!isCurrentUserAdmin()) {
+        throw new Error('Only administrators can update user access.');
+      }
+      await updateUserAccessCloud(targetUid, patch);
+      setAdminUsers((prev) =>
+        prev.map((u) =>
+          u.uid === targetUid
+            ? {
+                ...u,
+                disabled: patch.disabled !== undefined ? patch.disabled : u.disabled,
+                activated: patch.activated !== undefined ? patch.activated : u.activated,
+                role: patch.role !== undefined ? patch.role : u.role,
+              }
+            : u
+        )
+      );
+    },
+    [isCurrentUserAdmin]
+  );
+
   useEffect(() => {
     void ensureLocalAuthPersistence();
     const unsub = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
-      if (!user) return;
-      setSignInModalOpen(false);
+      if (!user) {
+        setCloudLoaded(false);
+        setActivationCodes([]);
+        setAdminUsers([]);
+        setAuthReady(true);
+        return;
+      }
+
+      setCloudLoaded(false);
       try {
         const cloud = await loadSivamWorkspaceCloud({
           uid: user.uid,
@@ -1478,22 +1925,46 @@ export function App() {
           displayName: user.displayName || '',
         });
         const local = dbRef.current;
+        const primaryAdmin = isAdminEmail(user.email);
         const mergedProfile: UserProfile = {
           ...cloud.profile,
-          adultConfirmed: cloud.profile.adultConfirmed || local.profile.adultConfirmed,
-          onboardingCompleted: cloud.profile.onboardingCompleted || local.profile.onboardingCompleted,
+          name: cloud.profile.name || user.displayName || local.profile.name || 'Friend',
+          adultConfirmed: cloud.profile.adultConfirmed || local.profile.adultConfirmed || true,
+          onboardingCompleted: cloud.profile.onboardingCompleted || local.profile.onboardingCompleted || true,
           disclosureAcceptedAt:
-            cloud.profile.disclosureAcceptedAt || local.profile.disclosureAcceptedAt,
+            cloud.profile.disclosureAcceptedAt || local.profile.disclosureAcceptedAt || new Date().toISOString(),
           countryCode: cloud.profile.countryCode || local.profile.countryCode,
+          role: primaryAdmin ? 'admin' : cloud.profile.role || 'member',
+          activated: primaryAdmin || Boolean(cloud.profile.activated),
+          disabled: primaryAdmin ? false : Boolean(cloud.profile.disabled),
+          activationCodeUsed: cloud.profile.activationCodeUsed || null,
         };
-        if (mergedProfile.adultConfirmed && !cloud.profile.adultConfirmed) {
-          void updateProfileCloud(user.uid, {
-            adultConfirmed: true,
-            onboardingCompleted: true,
-            disclosureAcceptedAt: mergedProfile.disclosureAcceptedAt || new Date().toISOString(),
-            countryCode: mergedProfile.countryCode,
+
+        // If user just signed up with an Activation Code, redeem it right now
+        const pending = pendingActivationRef.current;
+        pendingActivationRef.current = null;
+        if (!mergedProfile.activated && !mergedProfile.disabled && pending?.code) {
+          const redeemRes = await redeemActivationCodeCloud({
+            uid: user.uid,
+            email: user.email || '',
+            displayName: pending.name || mergedProfile.name,
+            rawCode: pending.code,
           });
+          if (redeemRes.ok) {
+            mergedProfile.activated = true;
+            mergedProfile.disabled = false;
+            mergedProfile.role = redeemRes.role || mergedProfile.role || 'member';
+            mergedProfile.activationCodeUsed = redeemRes.code || pending.code;
+            if (pending.name) {
+              mergedProfile.name = pending.name;
+              void updateProfileCloud(user.uid, { name: pending.name }).catch(() => undefined);
+            }
+            setAuthError(null);
+          } else {
+            setAuthError(redeemRes.error || 'Invalid activation code. Please enter a valid 6-digit code below.');
+          }
         }
+
         const merged: SivamDatabase = ensureWelcomeGreeting({
           ...cloud,
           profile: mergedProfile,
@@ -1501,22 +1972,77 @@ export function App() {
         });
         setDb(merged);
         voiceRef.current?.setSpeakerMuted(!merged.settings.speakResponses);
+
+        const effectiveAdmin =
+          primaryAdmin || (mergedProfile.role === 'admin' && Boolean(mergedProfile.activated) && !mergedProfile.disabled);
+        if (effectiveAdmin) {
+          void Promise.all([
+            listActivationCodesCloud().then((codes) => setActivationCodes(codes)),
+            listAllUsersCloud().then((users) => setAdminUsers(users)),
+          ]).catch((err) => console.error('[SIVAM] initial admin data load failed', err));
+        }
       } catch (err) {
-        console.error('[SIVAM] optional cloud sync load failed', err);
+        console.error('[SIVAM] cloud workspace load failed', err);
+      } finally {
+        setCloudLoaded(true);
+        setAuthReady(true);
       }
     });
     return () => unsub();
   }, []);
 
-  // Optional Auth Actions
-  const handleGoogleSignIn = async () => {
+  // Real-time access listener on current user's doc so Admin Enable/Disable takes effect immediately
+  const authUid = authUser?.uid || null;
+  useEffect(() => {
+    if (!authUid) return;
+    const unsub = subscribeUserAccessCloud(authUid, (access) => {
+      if (access.disabled) {
+        voiceRef.current?.stopAll();
+        setVoiceConnected(false);
+      }
+      setDb((prev) => {
+        if (
+          prev.profile.activated === access.activated &&
+          prev.profile.disabled === access.disabled &&
+          prev.profile.role === access.role
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          profile: {
+            ...prev.profile,
+            activated: access.activated,
+            disabled: access.disabled,
+            role: access.role,
+          },
+        };
+      });
+    });
+    return () => unsub();
+  }, [authUid]);
+
+  // Refresh admin users & activation codes whenever an admin opens Settings
+  useEffect(() => {
+    if (activePage === 'settings' && authUser && isCurrentUserAdmin()) {
+      void handleRefreshActivationCodes();
+      void handleRefreshUsers();
+    }
+  }, [activePage, authUser, db.profile.role, db.profile.activated, isCurrentUserAdmin, handleRefreshActivationCodes, handleRefreshUsers]);
+
+  // Auth Actions
+  const handleGoogleSignIn = async (activationCode?: string) => {
     setAuthError(null);
     setAuthNotice(null);
     setAuthBusy(true);
+    if (activationCode && activationCode.trim()) {
+      pendingActivationRef.current = { code: activationCode.trim().toUpperCase() };
+    }
     try {
       await ensureLocalAuthPersistence();
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      pendingActivationRef.current = null;
       setAuthError(friendlyAuthError(err));
     } finally {
       setAuthBusy(false);
@@ -1537,21 +2063,67 @@ export function App() {
     }
   };
 
-  const handleEmailSignUp = async (name: string, email: string, password: string) => {
+  const handleEmailSignUp = async (
+    name: string,
+    email: string,
+    password: string,
+    activationCode: string
+  ) => {
     setAuthError(null);
     setAuthNotice(null);
+    const cleanedCode = activationCode.trim().toUpperCase();
+    if (!cleanedCode || cleanedCode.length < 4) {
+      setAuthError('A valid 6-digit Activation Code is required to sign up.');
+      return;
+    }
     setAuthBusy(true);
+    pendingActivationRef.current = { code: cleanedCode, name: name.trim() || undefined };
     try {
       await ensureLocalAuthPersistence();
       const cred = await createUserWithEmailAndPassword(auth, email, password);
-      if (name) {
-        await updateProfile(cred.user, { displayName: name });
+      if (name.trim()) {
+        await updateProfile(cred.user, { displayName: name.trim() });
       }
     } catch (err) {
+      pendingActivationRef.current = null;
       setAuthError(friendlyAuthError(err));
     } finally {
       setAuthBusy(false);
     }
+  };
+
+  const handleRedeemActivationCode = async (
+    rawCode: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const user = authUserRef.current;
+    if (!user) return { ok: false, error: 'Please sign in first.' };
+    const res = await redeemActivationCodeCloud({
+      uid: user.uid,
+      email: user.email || '',
+      displayName: user.displayName || dbRef.current.profile.name || 'Friend',
+      rawCode,
+    });
+    if (res.ok) {
+      setAuthError(null);
+      const grantedRole = res.role || 'member';
+      setDb((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          activated: true,
+          disabled: false,
+          role: grantedRole,
+          activationCodeUsed: res.code || rawCode.trim().toUpperCase(),
+        },
+      }));
+      if (grantedRole === 'admin') {
+        void Promise.all([
+          listActivationCodesCloud().then((codes) => setActivationCodes(codes)),
+          listAllUsersCloud().then((users) => setAdminUsers(users)),
+        ]).catch(() => undefined);
+      }
+    }
+    return res;
   };
 
   const handlePasswordReset = async (email: string) => {
@@ -1569,8 +2141,63 @@ export function App() {
   };
 
   const handleSignOut = async () => {
+    voiceRef.current?.stopAll();
+    setVoiceConnected(false);
+    setMicMuted(false);
+    setUserVoiceActive(false);
+    setLiveDraftText('');
+    setLiveUserCaption('');
+    setLiveBackgroundActions([]);
+    setAssistantState('idle');
+    setStatusDetail('');
+    chatHistoryRef.current = [];
+    setActivationCodes([]);
+    setAdminUsers([]);
+    setAuthError(null);
+    setAuthNotice(null);
+    setActivePage('home');
     await signOut(auth);
   };
+
+  // Admin Activation Code CRUD
+  const handleCreateActivationCode = useCallback(
+    async (input: {
+      customCode?: string;
+      label: string;
+      maxUses: number;
+      grantsRole?: 'member' | 'admin';
+    }) => {
+      const user = authUserRef.current;
+      if (!user || !isCurrentUserAdmin()) {
+        throw new Error('Only administrators can create activation codes.');
+      }
+      const created = await createActivationCodeCloud({
+        adminUid: user.uid,
+        customCode: input.customCode,
+        label: input.label,
+        maxUses: input.maxUses,
+        grantsRole: input.grantsRole || 'member',
+      });
+      setActivationCodes((prev) => [
+        created,
+        ...prev.filter((c) => c.code !== created.code),
+      ]);
+      return created;
+    },
+    [isCurrentUserAdmin]
+  );
+
+  const handleToggleActivationCode = useCallback(async (code: string, active: boolean) => {
+    await toggleActivationCodeCloud(code, active);
+    setActivationCodes((prev) =>
+      prev.map((c) => (c.code === code ? { ...c, active } : c))
+    );
+  }, []);
+
+  const handleDeleteActivationCode = useCallback(async (code: string) => {
+    await deleteActivationCodeCloud(code);
+    setActivationCodes((prev) => prev.filter((c) => c.code !== code));
+  }, []);
 
   // Voice Controls
   const handleStartVoice = async () => {
@@ -1589,6 +2216,7 @@ export function App() {
       systemInstruction,
       voiceName: currentDb.settings.voiceName || 'Zephyr',
       speechLanguage: currentDb.settings.micLanguage || currentDb.settings.speechLanguage || 'en-IN',
+      micInputMode: currentDb.settings.micInputMode || 'auto',
     });
     setVoiceConnected(result !== 'failed');
   };
@@ -1597,10 +2225,41 @@ export function App() {
     voiceRef.current?.stopAll();
     setVoiceConnected(false);
     setMicMuted(false);
+    setUserVoiceActive(false);
+    setLiveUserCaption('');
     setLiveDraftText('');
+    setLiveBackgroundActions([]);
     setAssistantState('idle');
     setStatusDetail('');
   };
+
+  const handleChangeVoice = useCallback(
+    (voiceName: string) => {
+      void handleUpdateSettings({ voiceName });
+      if (voiceRef.current?.isVoiceRunning()) {
+        const currentDb = dbRef.current;
+        voiceRef.current.stopAll();
+        setLiveDraftText('');
+        const systemInstruction = buildSivamSystemPrompt({
+          db: currentDb,
+          mode: modeRef.current,
+          activeExercise: activeExerciseRef.current,
+          recentTranscript: currentDb.messages,
+        });
+        void voiceRef.current
+          .startVoice({
+            preferLive: true,
+            systemInstruction,
+            voiceName,
+            speechLanguage:
+              currentDb.settings.micLanguage || currentDb.settings.speechLanguage || 'en-IN',
+            micInputMode: currentDb.settings.micInputMode || 'auto',
+          })
+          .then((res) => setVoiceConnected(res !== 'failed'));
+      }
+    },
+    [handleUpdateSettings]
+  );
 
   const handleChangeMode = useCallback((nextMode: CompanionMode) => {
     setMode(nextMode);
@@ -1621,6 +2280,7 @@ export function App() {
           systemInstruction,
           voiceName: currentDb.settings.voiceName || 'Zephyr',
           speechLanguage: currentDb.settings.speechLanguage || 'auto',
+          micInputMode: currentDb.settings.micInputMode || 'auto',
         })
         .then((res) => setVoiceConnected(res !== 'failed'));
     }
@@ -1651,8 +2311,131 @@ export function App() {
     return counts;
   }, [db.practiceSessions]);
 
+  // Proactive Pattern & Overload Intelligence: surfaces ONE smart, dismissible nudge from live snapshot
+  const proactiveNudge = useMemo(() => {
+    const candidate = analyzeProactiveNudge(db);
+    if (!candidate || dismissedNudgeIds.includes(candidate.id)) return null;
+    return candidate;
+  }, [
+    db.rhythmTasks,
+    db.pillars,
+    db.resilienceReceipts,
+    db.dailyAnchors,
+    db.journalEntries,
+    db.profile.name,
+    dismissedNudgeIds,
+  ]);
+
+  const handleApplyProactiveNudge = useCallback(
+    (nudge: ProactiveNudge) => {
+      setDismissedNudgeIds((prev) => [...prev, nudge.id]);
+      if (nudge.actionType === 'lighten_list' && nudge.deferTaskIds?.length) {
+        const deferSet = new Set(nudge.deferTaskIds);
+        setDb((prev) => ({
+          ...prev,
+          rhythmTasks: (prev.rhythmTasks || []).map((t) =>
+            deferSet.has(t.id) ? { ...t, scheduledDay: 'tomorrow' } : t
+          ),
+        }));
+        pushTranscriptMessage(
+          {
+            role: 'assistant',
+            text: `Done! Shifted ${nudge.deferTaskIds.length} lighter quests to tomorrow so today stays calm and totally winnable.`,
+            personaMood: 1,
+          },
+          true
+        );
+        return;
+      }
+      if (nudge.actionType === 'start_breather_sprint') {
+        const sprint = handleCreateFocusSprint({
+          taskTitle: nudge.promptText || 'Take a refreshing 10-minute reset',
+          pillar: nudge.pillarId || 'health',
+          durationSeconds: 600,
+        });
+        pushTranscriptMessage(
+          {
+            role: 'assistant',
+            text: `Love that! Timer's live — take 10 minutes just for your ${
+              nudge.pillarId || 'wellbeing'
+            } and I'll log the win as soon as you wrap up.`,
+            personaMood: 1,
+            focusSprint: sprint,
+          },
+          true
+        );
+        return;
+      }
+      if (nudge.actionType === 'open_story') {
+        setActivePage('journal');
+        return;
+      }
+      if (nudge.promptText) {
+        void handleSendMessage(nudge.promptText);
+      }
+    },
+    [pushTranscriptMessage, handleCreateFocusSprint, handleSendMessage]
+  );
+
   const audioLevelRef = voiceRef.current?.audioLevelRef || fallbackAudioLevelRef;
   const openRhythmCount = (db.rhythmTasks || []).filter((t) => !t.completed).length;
+  const isPrimaryAdmin = Boolean(authUser && isAdminEmail(authUser.email));
+  const isUserDisabled = Boolean(authUser && !isPrimaryAdmin && db.profile.disabled);
+  const isUserAdmin = Boolean(
+    authUser &&
+      (isPrimaryAdmin || (db.profile.role === 'admin' && Boolean(db.profile.activated) && !isUserDisabled))
+  );
+  const isUserActivated = Boolean(isUserAdmin || db.profile.activated);
+
+  // 1. Calm branded loading screen while checking auth & workspace activation
+  if (!authReady || (authUser && !cloudLoaded)) {
+    return (
+      <div className="min-h-screen sivam-shell-bg flex flex-col items-center justify-center p-6 text-[#F8F4EC]">
+        <SivamBrandMark size={48} />
+        <p className="mt-4 text-sm font-extrabold tracking-[0.22em]">S I V A M</p>
+        <p className="mt-1.5 text-xs text-[#C8DCD9]">Preparing your space...</p>
+      </div>
+    );
+  }
+
+  // 2. Full-screen Login / Sign Up Gate (with 6-digit Activation Code on Sign Up)
+  if (!authUser) {
+    return (
+      <SivamLoginGate
+        onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
+        authError={authError}
+        authNotice={authNotice}
+        busy={authBusy}
+      />
+    );
+  }
+
+  // 3. Full-screen Access Disabled Gate when an Admin has disabled this user
+  if (isUserDisabled) {
+    return (
+      <AccountDisabledGate
+        userEmail={authUser.email || db.profile.email || ''}
+        userName={db.profile.name || authUser.displayName || 'Friend'}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // 4. Full-screen Activation Code Gate for signed-in accounts not yet activated
+  if (!isUserActivated) {
+    return (
+      <ActivationCodeGate
+        userEmail={authUser.email || db.profile.email || ''}
+        userName={db.profile.name || authUser.displayName || 'Friend'}
+        onRedeemCode={handleRedeemActivationCode}
+        onSignOut={handleSignOut}
+        initialError={authError}
+      />
+    );
+  }
 
   return (
     <div className="h-screen w-screen sivam-shell-bg flex flex-col md:flex-row md:p-3 md:gap-3 overflow-hidden">
@@ -1668,15 +2451,15 @@ export function App() {
                   SIVAM
                 </p>
                 <p className="text-[11px] text-sanctuary-mist/80 truncate">
-                  Anbe Companion
+                  Anbe · Best Friend AI
                 </p>
               </div>
             </div>
             {openRhythmCount > 0 && (
               <button
                 type="button"
-                onClick={() => setActivePage('rhythm')}
-                title={`${openRhythmCount} open items in Rhythm & Tasks`}
+                onClick={() => setActivePage('life')}
+                title={`${openRhythmCount} open quests in My Life`}
                 className="h-6 min-w-6 px-1.5 rounded-full bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 text-[11px] font-mono tabular-nums text-sanctuary-dew flex items-center justify-center transition cursor-pointer shrink-0"
               >
                 {openRhythmCount}
@@ -1684,11 +2467,13 @@ export function App() {
             )}
           </div>
 
-          {/* Primary 5-Page Navigation Links */}
+          {/* Primary 4-Page Navigation Links */}
           <nav className="space-y-1.5" aria-label="Primary navigation">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
-              const active = activePage === item.id;
+              const active =
+                activePage === item.id ||
+                (item.id === 'life' && (activePage === 'pillars' || activePage === 'rhythm'));
               return (
                 <button
                   key={item.id}
@@ -1710,60 +2495,40 @@ export function App() {
           </nav>
         </div>
 
-        {/* Bottom Profile & Safety Cards (matching HerbaRAJ sidebar bottom stack) */}
-        <div className="space-y-2.5 pt-3">
-          {authUser ? (
-            <button
-              type="button"
-              onClick={() => setActivePage('settings')}
-              className="w-full rounded-2xl bg-black/15 hover:bg-black/22 border border-sanctuary-mist/15 px-3.5 py-3 text-left transition cursor-pointer"
-            >
+        {/* Clean Bottom Account & Log Out Card */}
+        <div className="pt-3 space-y-2">
+          <button
+            type="button"
+            onClick={() => setActivePage('settings')}
+            className="w-full rounded-2xl bg-black/15 hover:bg-black/22 border border-sanctuary-mist/15 px-3.5 py-3 text-left transition cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-1.5">
               <p className="text-xs font-bold text-sanctuary-light truncate">
                 {db.profile.name || authUser.displayName || 'Friend'}
               </p>
-              <p className="text-[11px] text-sanctuary-mist/75 truncate mt-0.5">
-                Anbe — SIVAM Sanctuary
-              </p>
-              <p className="text-[10px] text-sanctuary-dew/85 mt-1.5 inline-flex items-center gap-1">
-                <Cloud className="w-3 h-3 shrink-0" />
-                <span>Cloud sync active</span>
-              </p>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setSignInModalOpen(true)}
-              className="w-full rounded-2xl bg-black/15 hover:bg-black/22 border border-sanctuary-mist/15 px-3.5 py-3 text-left transition cursor-pointer"
-            >
-              <p className="text-xs font-bold text-sanctuary-light truncate">
-                {db.profile.name || 'Friend'}
-              </p>
-              <p className="text-[11px] text-sanctuary-mist/75 truncate mt-0.5">
-                Anbe — SIVAM Sanctuary
-              </p>
-              <p className="text-[10px] text-sanctuary-dew/85 mt-1.5 inline-flex items-center gap-1">
-                <Cloud className="w-3 h-3 shrink-0" />
-                <span>Private on device · Sign in</span>
-              </p>
-            </button>
-          )}
-
-          <div className="rounded-2xl bg-black/15 border border-sanctuary-mist/15 p-3 space-y-2">
-            <p className="text-[10px] leading-relaxed text-sanctuary-mist/80">
-              AI emotional-support companion — not a therapist, doctor, or emergency service.
+              {isUserAdmin && (
+                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-sanctuary-mist/20 text-sanctuary-dew shrink-0">
+                  Admin
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-sanctuary-mist/75 truncate mt-0.5">
+              {authUser.email || 'Anbe — SIVAM'}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setCrisisAssessment(null);
-                setCrisisActive(true);
-              }}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-sanctuary-amber/20 hover:bg-sanctuary-amber/30 border border-sanctuary-amber/45 text-sanctuary-light px-3 py-2 text-xs font-semibold transition cursor-pointer"
-            >
-              <ShieldAlert className="w-3.5 h-3.5 text-sanctuary-sand" />
-              <span>Urgent Crisis Help</span>
-            </button>
-          </div>
+            <p className="text-[10px] text-sanctuary-dew/85 mt-1.5 inline-flex items-center gap-1">
+              <Cloud className="w-3 h-3 shrink-0" />
+              <span>Cloud sync active</span>
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/14 border border-sanctuary-mist/15 px-3 py-2 text-xs font-semibold text-sanctuary-mist hover:text-sanctuary-light transition cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Log Out</span>
+          </button>
         </div>
       </aside>
 
@@ -1777,15 +2542,6 @@ export function App() {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {!authUser && (
-            <button
-              type="button"
-              onClick={() => setSignInModalOpen(true)}
-              className="rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-light transition cursor-pointer whitespace-nowrap"
-            >
-              Sign in
-            </button>
-          )}
           <button
             type="button"
             onClick={() => {
@@ -1796,6 +2552,14 @@ export function App() {
           >
             <ShieldAlert className="w-3 h-3" />
             <span>Help</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-light transition cursor-pointer whitespace-nowrap"
+          >
+            <LogOut className="w-3 h-3" />
+            <span>Log Out</span>
           </button>
         </div>
       </header>
@@ -1826,13 +2590,25 @@ export function App() {
             audioLevelRef={audioLevelRef}
             voiceConnected={voiceConnected}
             micMuted={micMuted}
+            userVoiceActive={userVoiceActive}
+            liveUserCaption={liveUserCaption}
+            liveBackgroundActions={liveBackgroundActions}
             isBusy={chatBusy}
             liveDraftText={liveDraftText}
+            proactiveNudge={proactiveNudge}
+            onApplyProactiveNudge={handleApplyProactiveNudge}
+            onDismissProactiveNudge={(id) =>
+              setDismissedNudgeIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+            }
+            activeFocusSprint={activeFocusSprint}
+            onCompleteFocusSprint={handleCompleteFocusSprint}
+            onCancelFocusSprint={handleCancelFocusSprint}
             transcript={db.messages}
             onStartVoice={handleStartVoice}
             onStopVoice={handleStopVoice}
             onToggleMicMute={handleToggleMicMute}
             onToggleSpeakResponses={handleToggleSpeakResponses}
+            onChangeVoice={handleChangeVoice}
             onInterrupt={handleInterrupt}
             onSendMessage={handleSendMessage}
             onUndoAgenticTask={handleUndoAgenticTask}
@@ -1873,11 +2649,10 @@ export function App() {
           />
         )}
 
-        {activePage === 'pillars' && (
+        {(activePage === 'life' || activePage === 'pillars' || activePage === 'rhythm') && (
           <div className="h-full overflow-y-auto bg-[#F4F2EC] px-4 sm:px-6 lg:px-8 py-6">
-            <div className="max-w-5xl mx-auto">
-              <LifePillarsPage
-                userName={db.profile.name || 'Friend'}
+            <div className="max-w-6xl mx-auto">
+              <MyLifePage
                 language={db.settings.conversationMode || db.settings.speechLanguage || 'auto'}
                 pillars={db.pillars || DEFAULT_CORE_PILLARS}
                 tasks={db.rhythmTasks || []}
@@ -1886,35 +2661,12 @@ export function App() {
                 journals={db.journalEntries}
                 moodCheckIns={db.moodCheckIns}
                 onAddPillar={handleAddPillar}
-                onUpdatePillar={handleUpdatePillar}
                 onToggleArchivePillar={handleToggleArchivePillar}
                 onAddPillarGoal={(pillarId, title, steps) => {
                   handleAddPillarGoal(pillarId, title, steps, 'manual');
                 }}
                 onTogglePillarGoal={handleTogglePillarGoal}
-                onTogglePillarGoalStep={handleTogglePillarGoalStep}
                 onDeletePillarGoal={handleDeletePillarGoal}
-                onSendStepToRhythm={(title, flow, pillarId) => {
-                  handleAddRhythmTask(title, flow, pillarId, 'manual', {
-                    queueStatus: 'approved',
-                    scheduledDay: 'today',
-                  });
-                }}
-                onNavigate={setActivePage}
-              />
-            </div>
-          </div>
-        )}
-
-        {activePage === 'rhythm' && (
-          <div className="h-full overflow-y-auto bg-[#F4F2EC] px-4 sm:px-6 lg:px-8 py-6">
-            <div className="max-w-5xl mx-auto">
-              <RhythmTasksPage
-                pillars={db.pillars || DEFAULT_CORE_PILLARS}
-                tasks={db.rhythmTasks || []}
-                anchors={db.dailyAnchors || []}
-                moodCheckIns={db.moodCheckIns}
-                micLanguage={db.settings.micLanguage || 'en-IN'}
                 onAddTask={(title, flow, pillar, source, extras) => {
                   handleAddRhythmTask(title, flow, pillar, source, extras);
                 }}
@@ -1922,13 +2674,9 @@ export function App() {
                 onUpdateTask={handleUpdateRhythmTask}
                 onDeleteTask={handleDeleteRhythmTask}
                 onApproveQueuedTask={handleApproveQueuedTask}
-                onSnoozeTask={handleSnoozeRhythmTask}
                 onAddAnchor={handleAddDailyAnchor}
                 onToggleAnchorDate={handleToggleAnchorDate}
                 onDeleteAnchor={handleDeleteDailyAnchor}
-                onTriggerNudgeBanner={(message, tone) => {
-                  setNudgeToast({ text: message, tone });
-                }}
               />
             </div>
           </div>
@@ -1996,26 +2744,44 @@ export function App() {
             <SivamSettingsPage
               db={db}
               isSignedIn={Boolean(authUser)}
+              isAdmin={isUserAdmin}
+              currentUid={authUser.uid}
+              userEmail={authUser.email || db.profile.email}
+              adminUsers={adminUsers}
+              usersLoading={usersLoading}
+              onRefreshUsers={handleRefreshUsers}
+              onUpdateUserAccess={handleUpdateUserAccess}
+              activationCodes={activationCodes}
+              codesLoading={codesLoading}
+              onRefreshActivationCodes={handleRefreshActivationCodes}
+              onCreateActivationCode={handleCreateActivationCode}
+              onToggleActivationCode={handleToggleActivationCode}
+              onDeleteActivationCode={handleDeleteActivationCode}
               onUpdateProfile={handleUpdateProfile}
               onUpdateSettings={handleUpdateSettings}
-              onOpenOptionalSignIn={() => setSignInModalOpen(true)}
-              onSignOut={handleSignOut}
+              onChangeVoice={handleChangeVoice}
+              onOpenOptionalSignIn={() => undefined}
+              onSignOut={() => void handleSignOut()}
               onExportJson={handleExportAllData}
               onExportMarkdown={handleExportMarkdown}
               onClearChatHistory={handleClearChatHistory}
               onWipeMemories={handleForgetAllMemories}
               onResetAllData={handleDeleteAllData}
-              onSpeakPreview={(text) => {
+              onSpeakPreview={(text, overrideVoiceName) => {
                 voiceRef.current?.unlockAudio();
                 void voiceRef.current?.speakText(
                   text,
-                  db.settings.voiceName || 'Zephyr',
-                  db.settings.speechLanguage || 'auto',
+                  overrideVoiceName || db.settings.voiceName || 'Zephyr',
+                  getEffectiveTtsLanguage(db.settings),
                   {
                     rate: db.settings.voiceRate ?? 1.0,
                     pitch: db.settings.voicePitch ?? 1.0,
                   }
                 );
+              }}
+              onOpenCrisisSupport={() => {
+                setCrisisAssessment(null);
+                setCrisisActive(true);
               }}
               onNavigate={setActivePage}
             />
@@ -2036,45 +2802,33 @@ export function App() {
         )}
       </main>
 
-      {/* MOBILE 5-TAB BOTTOM NAVIGATION BAR */}
+      {/* MOBILE 4-TAB BOTTOM NAVIGATION BAR */}
       <nav
-        className="md:hidden h-14 shrink-0 sivam-nav-rail border-t border-white/10 px-1 grid grid-cols-5 items-center"
+        className="md:hidden h-16 shrink-0 sivam-nav-rail border-t border-white/10 px-2 grid grid-cols-4 items-center"
         aria-label="Mobile navigation"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = activePage === item.id;
+          const active =
+            activePage === item.id ||
+            (item.id === 'life' && (activePage === 'pillars' || activePage === 'rhythm'));
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setActivePage(item.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-xl transition cursor-pointer ${
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
                 active
                   ? 'bg-sanctuary-sand text-sanctuary-deep font-semibold'
                   : 'text-sanctuary-dew/80 hover:text-sanctuary-light'
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span className="text-[10px] leading-none whitespace-nowrap">{item.shortLabel}</span>
+              <span className="text-[11px] leading-none whitespace-nowrap">{item.shortLabel}</span>
             </button>
           );
         })}
       </nav>
-
-      {/* OPTIONAL CLOUD SYNC MODAL */}
-      {signInModalOpen && (
-        <OptionalSignInModal
-          onClose={() => setSignInModalOpen(false)}
-          onGoogleSignIn={handleGoogleSignIn}
-          onEmailSignIn={handleEmailSignIn}
-          onEmailSignUp={handleEmailSignUp}
-          onPasswordReset={handlePasswordReset}
-          authError={authError}
-          authNotice={authNotice}
-          busy={authBusy}
-        />
-      )}
 
       {/* INTERACTIVE GUIDED PRACTICE RUNNER */}
       {activeExercise && (

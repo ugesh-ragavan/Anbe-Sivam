@@ -59,6 +59,20 @@
         "askPermissionBeforeAdvice": {
           "type": "boolean"
         },
+        "role": {
+          "type": "string",
+          "enum": ["member", "admin"]
+        },
+        "activated": {
+          "type": "boolean"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "activationCodeUsed": {
+          "type": "string",
+          "maxLength": 40
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -304,12 +318,73 @@
         }
       },
       "required": ["ownerId", "role", "text", "createdAt"]
+    },
+    "ActivationCode": {
+      "title": "ActivationCode",
+      "description": "Admin-issued invite/activation code required for new member signup and account activation.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "maxUses": {
+          "type": "number"
+        },
+        "usedCount": {
+          "type": "number"
+        },
+        "lastUsedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "grantsRole": {
+          "type": "string",
+          "enum": ["member", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "label",
+        "createdBy",
+        "active",
+        "maxUses",
+        "usedCount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserWorkspace" },
-      "description": "Private user workspace settings, adults-only disclosure confirmation, and voice/memory preferences."
+      "description": "Private user workspace settings, adults-only disclosure confirmation, activation status, and voice/memory preferences."
+    },
+    "/activationCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/ActivationCode" },
+      "description": "Admin-managed invite activation codes redeemed atomically during member signup/activation."
     },
     "/users/{userId}/memories/{memoryId}": {
       "schema": { "$ref": "#/entities/UserMemoryItem" },

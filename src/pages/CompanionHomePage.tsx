@@ -19,14 +19,21 @@ import {
   X,
   ChevronLeft,
   ChevronRight,
+  ImagePlus,
+  Radio,
+  Zap,
 } from 'lucide-react';
 import type {
+  AgenticActionNotice,
   AssistantState,
   AvatarEmotion,
+  ChatImageAttachment,
   CompanionMode,
   CopingExercise,
+  FocusSprintSession,
   MoodCheckIn,
   NavPage,
+  ProactiveNudge,
   SivamDatabase,
   SivamMoodMode,
   TranscriptEntry,
@@ -36,7 +43,13 @@ import { findExerciseByIdOrQuery } from '../data/exercises';
 import { HerbaAvatar } from '../components/HerbaAvatar';
 import { resolveAvatarAnimationState } from '../components/SivamRiveAvatar';
 import { NextStepCard } from '../components/NextStepCard';
-import { ANBU_QUICK_PULSES, hasTamilScript } from '../services/anbuAgent';
+import { FocusSprintCard } from '../components/FocusSprintCard';
+import {
+  ANBU_QUICK_PULSES,
+  DEFAULT_CORE_PILLARS,
+  hasTamilScript,
+  SIVAM_VOICE_OPTIONS,
+} from '../services/anbuAgent';
 
 interface BrowserSpeechRecognition {
   lang: string;
@@ -65,15 +78,29 @@ export interface CompanionHomePageProps {
   audioLevelRef: React.MutableRefObject<number>;
   voiceConnected: boolean;
   micMuted: boolean;
+  userVoiceActive?: boolean;
+  liveUserCaption?: string;
+  liveBackgroundActions?: AgenticActionNotice[];
   isBusy: boolean;
   liveDraftText?: string;
+  proactiveNudge?: ProactiveNudge | null;
+  onApplyProactiveNudge?: (nudge: ProactiveNudge) => void;
+  onDismissProactiveNudge?: (id: string) => void;
+  activeFocusSprint?: FocusSprintSession | null;
+  onCompleteFocusSprint?: (sprintId: string, taskTitle: string, pillar: string) => void;
+  onCancelFocusSprint?: (sprintId: string) => void;
   transcript: TranscriptEntry[];
   onStartVoice: () => void;
   onStopVoice: () => void;
   onToggleMicMute: () => void;
   onToggleSpeakResponses: () => void;
+  onChangeVoice?: (voiceName: string) => void;
   onInterrupt: () => void;
-  onSendMessage: (text: string, forcedMood?: SivamMoodMode) => void;
+  onSendMessage: (
+    text: string,
+    forcedMood?: SivamMoodMode,
+    imageAttachment?: ChatImageAttachment | null
+  ) => void;
   onUndoAgenticTask: (taskId: string, messageId: string) => void;
   onLogMood: (entry: Omit<MoodCheckIn, 'id' | 'createdAt'>) => Promise<void>;
   onSaveMessageToJournal?: (text: string) => Promise<void>;
@@ -91,11 +118,79 @@ export interface CompanionHomePageProps {
   onOpenCrisisHelp: () => void;
 }
 
-function getTimeOfDayGreeting(): string {
+function getBestFriendGreeting(displayName: string): { headline: string; subtitle: string } {
   const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
+  if (hour < 12) {
+    return {
+      headline: `Morning, ${displayName}!`,
+      subtitle: 'Fresh slate, good energy — what’s one fun win we’re chasing first?',
+    };
+  }
+  if (hour < 17) {
+    return {
+      headline: `Hey ${displayName}, midday check!`,
+      subtitle: 'How’s the momentum going? Tell me what’s up or grab a quick 10-min side quest.',
+    };
+  }
+  return {
+    headline: `Evening, ${displayName}!`,
+    subtitle: 'You made it through the day — wanna celebrate a win or just chat it out?',
+  };
+}
+
+/** Resize & sanitize uploaded user image on an offscreen canvas so uploads stay fast & safe */
+async function prepareImageAttachment(file: File): Promise<ChatImageAttachment> {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please choose a photo (JPEG, PNG, or WebP).');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Photo is over 10MB — please pick a smaller image.');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Could not read the selected photo.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Unsupported image format.'));
+    el.src = rawDataUrl;
+  });
+
+  const maxDim = 1280;
+  let width = img.naturalWidth || img.width;
+  let height = img.naturalHeight || img.height;
+  if (width > maxDim || height > maxDim) {
+    const scale = maxDim / Math.max(width, height);
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Image processing unavailable in this browser.');
+  }
+  ctx.drawImage(img, 0, 0, width, height);
+
+  const mimeType: ChatImageAttachment['mimeType'] = 'image/jpeg';
+  const compressedDataUrl = canvas.toDataURL(mimeType, 0.82);
+  const commaIdx = compressedDataUrl.indexOf(',');
+  const base64Data = commaIdx >= 0 ? compressedDataUrl.slice(commaIdx + 1) : '';
+
+  return {
+    id: `img-${Date.now()}`,
+    mimeType,
+    base64Data,
+    previewDataUrl: compressedDataUrl,
+    fileName: file.name,
+  };
 }
 
 export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
@@ -104,18 +199,27 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   statusDetail,
   avatarEmotion,
   selectedMoodMode,
-  onChangeMoodMode,
   lipSyncNonce,
   audioLevelRef,
   voiceConnected,
   micMuted,
+  userVoiceActive = false,
+  liveUserCaption = '',
+  liveBackgroundActions = [],
   isBusy,
   liveDraftText = '',
+  proactiveNudge = null,
+  onApplyProactiveNudge,
+  onDismissProactiveNudge,
+  activeFocusSprint = null,
+  onCompleteFocusSprint,
+  onCancelFocusSprint,
   transcript,
   onStartVoice,
   onStopVoice,
   onToggleMicMute,
   onToggleSpeakResponses,
+  onChangeVoice,
   onInterrupt,
   onSendMessage,
   onUndoAgenticTask,
@@ -132,6 +236,8 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   onOpenCrisisHelp,
 }) => {
   const [inputText, setInputText] = useState('');
+  const [attachedImage, setAttachedImage] = useState<ChatImageAttachment | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [dictating, setDictating] = useState(false);
   const [dictateLang, setDictateLang] = useState<'en-IN' | 'ta-IN'>(
     db.settings.speechLanguage === 'ta-IN' ? 'ta-IN' : 'en-IN'
@@ -143,7 +249,16 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const quickPulseRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+
+  const activePillars = db.pillars && db.pillars.length > 0 ? db.pillars : DEFAULT_CORE_PILLARS;
+  const resolvePillarLabel = (pillarId?: string): string => {
+    if (!pillarId) return 'My Life';
+    const match = activePillars.find((p) => p.id === pillarId.toLowerCase());
+    if (match) return match.name;
+    return pillarId.charAt(0).toUpperCase() + pillarId.slice(1);
+  };
 
   const activeAnimationState = resolveAvatarAnimationState({
     assistantState,
@@ -167,6 +282,19 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [transcript.length, isBusy, liveDraftText, db.nextSteps.length, chatDrawerOpen]);
+
+  const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImageError(null);
+    try {
+      const prepared = await prepareImageAttachment(file);
+      setAttachedImage(prepared);
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'Could not attach image.');
+    }
+  };
 
   const toggleWebSpeechDictation = () => {
     if (dictating && recognitionRef.current) {
@@ -222,7 +350,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = inputText.trim();
-    if (!cleaned || isBusy) return;
+    if ((!cleaned && !attachedImage) || isBusy) return;
     if (dictating && recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -231,10 +359,13 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
       }
       setDictating(false);
     }
+    const imageToSend = attachedImage;
     setInputText('');
+    setAttachedImage(null);
+    setImageError(null);
     setAvatarPaused(false);
     setDismissedPreviewId(null);
-    onSendMessage(cleaned);
+    onSendMessage(cleaned, undefined, imageToSend);
   };
 
   const scrollQuickPulses = (dir: -1 | 1) => {
@@ -250,41 +381,88 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
     (s) => s.status === 'offered' || s.status === 'accepted'
   );
 
-  // Only show floating reply whisper on hero stage after user has interacted in this session
+  // Show floating reply whisper on hero stage after user has interacted or while an active sprint runs
   const hasUserSpoken = transcript.some((m) => m.role === 'user');
   const latestAssistantMsg = [...transcript].reverse().find((m) => m.role === 'assistant') || null;
   const showFloatingWhisper =
     !chatDrawerOpen &&
-    (Boolean(liveDraftText) ||
-      isBusy ||
+    !voiceConnected &&
+    (isBusy ||
+      Boolean(activeFocusSprint && activeFocusSprint.status !== 'cancelled') ||
       (hasUserSpoken &&
         latestAssistantMsg &&
         dismissedPreviewId !== latestAssistantMsg.id));
 
-  const greeting = getTimeOfDayGreeting();
   const displayName = (db.profile.name || 'Friend').trim();
+  const greeting = getBestFriendGreeting(displayName);
   const voiceDisplayLang = dictateLang === 'ta-IN' ? 'தமிழ்' : 'English';
 
-  const renderAgenticBadge = (entry: TranscriptEntry, darkSurface: boolean) => {
-    if (!entry.agenticAction) return null;
-    const act = entry.agenticAction;
-    const summaryText =
-      act.kind === 'pillar'
-        ? `Saved to ${act.pillar || 'Life'} Pillar: “${act.taskTitle}”`
-        : act.kind === 'journal'
-        ? `Saved to Journal & Story: “${act.taskTitle}”`
-        : act.kind === 'mood'
-        ? `Logged mood insight: ${act.taskTitle}`
-        : `Added to Rhythm & Tasks: “${act.taskTitle}”`;
+  const formatActionSummary = (act: AgenticActionNotice): { text: string; destination: NavPage } => {
+    const pillarLabel = resolvePillarLabel(act.pillar);
+    switch (act.kind) {
+      case 'quest':
+      case 'task':
+        return {
+          text: `Added quest (${pillarLabel}): “${act.taskTitle}”`,
+          destination: 'life',
+        };
+      case 'goal_created':
+      case 'pillar':
+        return {
+          text: `Added goal (${pillarLabel}): “${act.taskTitle}”`,
+          destination: 'life',
+        };
+      case 'goal_completed':
+        return {
+          text: `Goal completed (${pillarLabel}): “${act.taskTitle}”`,
+          destination: 'life',
+        };
+      case 'win':
+        return {
+          text: `Saved to Win Wall: “${act.taskTitle}”`,
+          destination: 'journal',
+        };
+      case 'memory':
+        return {
+          text: `Remembered: “${act.taskTitle}”`,
+          destination: 'journal',
+        };
+      case 'journal':
+        return {
+          text: `Saved to Story: “${act.taskTitle}”`,
+          destination: 'journal',
+        };
+      case 'mood':
+        return {
+          text: `Logged check-in: ${act.taskTitle}`,
+          destination: 'journal',
+        };
+      default:
+        return {
+          text: `Updated My Life: “${act.taskTitle}”`,
+          destination: 'life',
+        };
+    }
+  };
 
+  const renderSingleActionPill = (
+    act: AgenticActionNotice,
+    messageId: string,
+    darkSurface: boolean,
+    idx: number
+  ) => {
+    const { text, destination } = formatActionSummary(act);
     return (
       <div
-        className={`mt-2.5 pt-2 border-t flex flex-wrap items-center justify-between gap-2 text-xs ${
-          darkSurface ? 'border-sanctuary-mist/20' : 'border-sanctuary-border/80'
+        key={`${act.taskId}-${idx}`}
+        className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs border ${
+          darkSurface
+            ? 'bg-white/6 border-sanctuary-mist/20'
+            : 'bg-[#F8F4EC] border-[#234653]/12'
         }`}
       >
         <span
-          className={`inline-flex items-center gap-1.5 ${
+          className={`inline-flex items-center gap-1.5 min-w-0 ${
             act.undone
               ? darkSurface
                 ? 'line-through text-sanctuary-mist/60'
@@ -299,13 +477,13 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               darkSurface ? 'text-sanctuary-dew' : 'text-sanctuary-pine'
             }`}
           />
-          <span>{summaryText}</span>
+          <span className="truncate">{text}</span>
         </span>
         {!act.undone ? (
           <span className="inline-flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => onNavigate(act.targetPage || 'rhythm')}
+              onClick={() => onNavigate(destination)}
               className={`inline-flex items-center gap-0.5 font-semibold hover:underline cursor-pointer ${
                 darkSurface ? 'text-sanctuary-light' : 'text-sanctuary-pine'
               }`}
@@ -315,7 +493,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onUndoAgenticTask(act.taskId, entry.id)}
+              onClick={() => onUndoAgenticTask(act.taskId, messageId)}
               className={`inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer ${
                 darkSurface ? 'text-[#F3B7A2]' : 'text-sanctuary-amber'
               }`}
@@ -333,34 +511,62 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
     );
   };
 
+  const renderAgenticBadges = (entry: TranscriptEntry, darkSurface: boolean) => {
+    const actions =
+      entry.agenticActions && entry.agenticActions.length > 0
+        ? entry.agenticActions
+        : entry.agenticAction
+        ? [entry.agenticAction]
+        : [];
+    if (actions.length === 0) return null;
+
+    return (
+      <div
+        className={`mt-2.5 pt-2 border-t space-y-1.5 ${
+          darkSurface ? 'border-sanctuary-mist/20' : 'border-sanctuary-border/80'
+        }`}
+      >
+        {actions.map((act, idx) => renderSingleActionPill(act, entry.id, darkSurface, idx))}
+      </div>
+    );
+  };
+
   return (
     <div className="h-full min-h-0 flex flex-col gap-2.5 sm:gap-3 p-2.5 md:p-0 overflow-hidden">
-      {/* ── 1. FULL-HEIGHT HERBARAJ-INSPIRED HERO SANCTUARY STAGE ── */}
+      {/* ── 1. FULL-HEIGHT HERO SANCTUARY STAGE ── */}
       <section className="flex-1 min-h-0 sivam-hero-shell rounded-3xl border border-sanctuary-mist/20 relative overflow-hidden flex flex-col">
-        {/* Top Greeting & Minimal Status/Control Row */}
+        {/* Top Greeting & Minimal Control Row */}
         <header className="px-5 sm:px-7 pt-5 sm:pt-6 pb-1 flex flex-wrap items-start justify-between gap-3 z-10 shrink-0">
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-sanctuary-light leading-tight">
-              {greeting}, {displayName}.
+              {greeting.headline}
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-sanctuary-mist/90">
-              Here with you — pause, unpack your thoughts, or speak anytime.
+              {greeting.subtitle}
             </p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Subtle Voice / Language Metadata (mirrors HerbaRAJ top-right indicator) */}
-            <div className="hidden sm:flex items-center gap-2 rounded-xl bg-black/20 border border-sanctuary-mist/15 px-3 py-1.5 text-xs text-sanctuary-dew/95">
-              <span
-                className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                  voiceConnected || dictating ? 'bg-emerald-300 animate-pulse' : 'bg-sanctuary-dew/80'
-                }`}
-                aria-hidden="true"
-              />
-              <span>
-                Voice: <strong className="font-semibold text-sanctuary-light">{db.settings.voiceName || 'Zephyr'}</strong>
-                {' · '}
-                <span className={dictateLang === 'ta-IN' ? 'font-tamil' : ''}>{voiceDisplayLang}</span>
+            <div className="hidden sm:flex items-center gap-1.5 rounded-xl bg-black/20 border border-sanctuary-mist/20 px-2.5 py-1 text-xs text-sanctuary-mist/90">
+              <label htmlFor="anbu-quick-voice-select" className="text-[11px] text-sanctuary-mist/75">
+                Voice:
+              </label>
+              <select
+                id="anbu-quick-voice-select"
+                aria-label="Change Anbu voice"
+                value={db.settings.voiceName || 'Zephyr'}
+                onChange={(e) => onChangeVoice?.(e.target.value)}
+                className="bg-transparent font-semibold text-sanctuary-light text-xs focus:outline-none cursor-pointer pr-1"
+              >
+                {SIVAM_VOICE_OPTIONS.map((v) => (
+                  <option key={v.id} value={v.id} className="bg-[#1C3B47] text-[#F8F4EC]">
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <span className="text-sanctuary-mist/45">·</span>
+              <span className={`text-[11px] ${dictateLang === 'ta-IN' ? 'font-tamil' : ''}`}>
+                {voiceDisplayLang}
               </span>
             </div>
 
@@ -398,6 +604,44 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </div>
         </header>
 
+        {/* Proactive Pattern & Overload Intelligence Banner (1 smart, friend-like nudge) */}
+        {proactiveNudge && !voiceConnected && !chatDrawerOpen && (
+          <div className="px-5 sm:px-7 pt-2 z-10 shrink-0">
+            <div className="max-w-2xl rounded-2xl bg-[#132C35]/85 backdrop-blur-md border border-sanctuary-dew/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-lg">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <span className="mt-0.5 h-6 w-6 rounded-lg bg-sanctuary-dew/15 text-sanctuary-dew flex items-center justify-center shrink-0">
+                  <Zap className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-dew">
+                    {proactiveNudge.eyebrow}
+                  </p>
+                  <p className="text-xs text-sanctuary-light/95 leading-snug mt-0.5">
+                    {proactiveNudge.message}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onApplyProactiveNudge?.(proactiveNudge)}
+                  className="rounded-xl bg-sanctuary-dew text-sanctuary-deep px-3 py-1.5 text-xs font-bold hover:opacity-95 transition cursor-pointer whitespace-nowrap"
+                >
+                  {proactiveNudge.actionLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDismissProactiveNudge?.(proactiveNudge.id)}
+                  aria-label="Dismiss proactive nudge"
+                  className="p-1.5 rounded-lg text-sanctuary-mist/70 hover:text-sanctuary-light hover:bg-white/10 transition cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Dominant Centered Floating 2D / Rive Avatar Canvas */}
         <div className="flex-1 min-h-0 flex items-center justify-center px-4 pb-4">
           <HerbaAvatar
@@ -418,14 +662,81 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           />
         </div>
 
-        {/* Subtle Floating Reply Whisper & Inline Confirmation Badge (when chat drawer is closed) */}
+        {/* Real-Time Hands-Free Conversational Voice HUD (VAD + Live Captions + Background Tool Pills) */}
+        {voiceConnected && !chatDrawerOpen && (
+          <div className="absolute bottom-4 left-4 right-20 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
+            <div className="pointer-events-auto max-w-xl w-full rounded-2xl bg-[#132A33]/94 backdrop-blur-md border border-emerald-300/35 px-4 py-3 text-sanctuary-light shadow-2xl space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-xs font-semibold">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      micMuted
+                        ? 'bg-sanctuary-amber'
+                        : assistantState === 'speaking'
+                        ? 'bg-sanctuary-dew animate-pulse'
+                        : userVoiceActive
+                        ? 'bg-emerald-400 animate-ping'
+                        : 'bg-emerald-400'
+                    }`}
+                  />
+                  <Radio className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>
+                    {micMuted
+                      ? 'Mic muted · Tap mic to speak'
+                      : assistantState === 'speaking'
+                      ? 'Anbu speaking live...'
+                      : userVoiceActive
+                      ? 'Hearing you...'
+                      : 'Hands-free Live · English, தமிழ் & Tanglish'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setChatDrawerOpen(true)}
+                  className="text-[11px] font-semibold text-sanctuary-dew hover:underline cursor-pointer"
+                >
+                  Full chat
+                </button>
+              </div>
+
+              {liveUserCaption && (
+                <p className="text-xs text-sanctuary-mist/90 line-clamp-2">
+                  <span className="font-semibold text-sanctuary-dew">You: </span>
+                  <span className={hasTamilScript(liveUserCaption) ? 'font-tamil' : ''}>
+                    {liveUserCaption}
+                  </span>
+                </p>
+              )}
+
+              {liveDraftText && (
+                <p
+                  className={`text-sm leading-relaxed text-sanctuary-light line-clamp-3 ${
+                    hasTamilScript(liveDraftText) ? 'font-tamil' : ''
+                  }`}
+                >
+                  {liveDraftText}
+                </p>
+              )}
+
+              {liveBackgroundActions.length > 0 && (
+                <div className="pt-1.5 border-t border-sanctuary-mist/20 space-y-1.5">
+                  {liveBackgroundActions.slice(0, 2).map((act, idx) =>
+                    renderSingleActionPill(act, 'live-bg', true, idx)
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Subtle Floating Reply Whisper, Active Focus Sprint & Action Pills (when chat drawer & live voice are closed) */}
         {showFloatingWhisper && (
           <div className="absolute bottom-4 left-4 right-20 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
             <div className="pointer-events-auto max-w-xl w-full rounded-2xl bg-[#163039]/92 backdrop-blur-md border border-sanctuary-mist/25 px-4 py-3 text-sanctuary-light shadow-xl">
-              {liveDraftText ? (
-                <p className="text-sm leading-relaxed whitespace-pre-wrap">{liveDraftText}</p>
-              ) : isBusy ? (
-                <p className="text-xs text-sanctuary-mist">Thinking with you...</p>
+              {isBusy ? (
+                <p className="text-xs text-sanctuary-mist">
+                  {statusDetail || 'Thinking with you...'}
+                </p>
               ) : latestAssistantMsg ? (
                 <>
                   <div className="flex items-start justify-between gap-3">
@@ -445,9 +756,23 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  {renderAgenticBadge(latestAssistantMsg, true)}
+
+                  {activeFocusSprint &&
+                    activeFocusSprint.status !== 'cancelled' &&
+                    onCompleteFocusSprint && (
+                      <FocusSprintCard
+                        sprint={activeFocusSprint}
+                        pillarLabel={resolvePillarLabel(activeFocusSprint.pillar)}
+                        darkSurface
+                        onComplete={onCompleteFocusSprint}
+                        onCancel={onCancelFocusSprint}
+                      />
+                    )}
+
+                  {renderAgenticBadges(latestAssistantMsg, true)}
+
                   <div className="mt-2 flex items-center justify-between text-[11px] text-sanctuary-mist/80">
-                    <span>SIVAM · AI Companion</span>
+                    <span>Anbu · AI Best Friend</span>
                     <button
                       type="button"
                       onClick={() => setChatDrawerOpen(true)}
@@ -457,12 +782,22 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                     </button>
                   </div>
                 </>
+              ) : activeFocusSprint &&
+                activeFocusSprint.status !== 'cancelled' &&
+                onCompleteFocusSprint ? (
+                <FocusSprintCard
+                  sprint={activeFocusSprint}
+                  pillarLabel={resolvePillarLabel(activeFocusSprint.pillar)}
+                  darkSurface
+                  onComplete={onCompleteFocusSprint}
+                  onCancel={onCancelFocusSprint}
+                />
               ) : null}
             </div>
           </div>
         )}
 
-        {/* Bottom-Right Floating Circular Chat Stream Toggle (Signature HerbaRAJ Detail) */}
+        {/* Bottom-Right Floating Circular Chat Stream Toggle */}
         <button
           type="button"
           onClick={() => setChatDrawerOpen((open) => !open)}
@@ -485,14 +820,14 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           <div
             role="dialog"
             aria-label="Conversation stream"
-            className="absolute inset-y-3 right-3 z-30 w-[calc(100%-1.5rem)] sm:w-[410px] md:w-[440px] rounded-2xl bg-sanctuary-paper/97 backdrop-blur-md text-sanctuary-ink border border-sanctuary-border shadow-2xl flex flex-col overflow-hidden"
+            className="absolute inset-y-3 right-3 z-30 w-[calc(100%-1.5rem)] sm:w-[420px] md:w-[450px] rounded-2xl bg-sanctuary-paper/97 backdrop-blur-md text-sanctuary-ink border border-sanctuary-border shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Drawer Header */}
             <div className="px-4 py-3 bg-white/85 border-b border-sanctuary-border flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
-                <p className="text-sm font-bold text-sanctuary-ink">Conversation</p>
+                <p className="text-sm font-bold text-sanctuary-ink">Chat with Anbu</p>
                 <p className="text-[11px] text-sanctuary-muted truncate">
-                  AI Companion · Not a therapist or emergency service
+                  Agentic AI best friend · English, தமிழ் &amp; Tanglish
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -525,7 +860,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                     className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
+                      className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
                         entry.crisisFlag
                           ? 'bg-red-50 border border-red-200 text-red-950'
                           : isUser
@@ -535,11 +870,29 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                           : 'bg-white border border-sanctuary-border text-sanctuary-ink'
                       }`}
                     >
+                      {entry.imagePreviewUrl && (
+                        <img
+                          src={entry.imagePreviewUrl}
+                          alt="Shared with Anbu"
+                          className="mb-2 max-h-44 w-auto rounded-xl object-cover border border-white/15"
+                        />
+                      )}
+
                       <p className={`whitespace-pre-wrap ${hasTamilScript(entry.text) ? 'font-tamil' : ''}`}>
                         {entry.text}
                       </p>
 
-                      {renderAgenticBadge(entry, false)}
+                      {entry.focusSprint && onCompleteFocusSprint && (
+                        <FocusSprintCard
+                          sprint={entry.focusSprint}
+                          pillarLabel={resolvePillarLabel(entry.focusSprint.pillar)}
+                          darkSurface={false}
+                          onComplete={onCompleteFocusSprint}
+                          onCancel={onCancelFocusSprint}
+                        />
+                      )}
+
+                      {renderAgenticBadges(entry, false)}
 
                       <div
                         className={`mt-1.5 flex items-center justify-between gap-3 text-[10px] tabular-nums ${
@@ -547,7 +900,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                         }`}
                       >
                         <span>
-                          {isUser ? displayName : isSystem ? 'Notice' : 'SIVAM · AI'} ·{' '}
+                          {isUser ? displayName : isSystem ? 'Notice' : 'Anbu · AI'} ·{' '}
                           {new Date(entry.timestamp).toLocaleTimeString([], {
                             hour: 'numeric',
                             minute: '2-digit',
@@ -586,7 +939,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 <div className="flex justify-start">
                   <div className="max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed bg-white/90 border border-sanctuary-border text-sanctuary-ink">
                     <p className="whitespace-pre-wrap">{liveDraftText}</p>
-                    <p className="mt-1 text-[10px] text-sanctuary-pine">SIVAM · speaking live</p>
+                    <p className="mt-1 text-[10px] text-sanctuary-pine">Anbu · speaking live</p>
                   </div>
                 </div>
               )}
@@ -594,7 +947,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               {isBusy && !liveDraftText && (
                 <div className="flex justify-start">
                   <div className="rounded-2xl bg-white border border-sanctuary-border px-3.5 py-2 text-xs text-sanctuary-muted">
-                    Thinking with you...
+                    {statusDetail || 'Thinking with you...'}
                   </div>
                 </div>
               )}
@@ -617,17 +970,67 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               <div ref={chatEndRef} />
             </div>
 
-            {/* Quiet AI Disclosure Footer Inside Drawer */}
+            {/* Quiet Agentic Auto-Capture Hint */}
             <div className="px-4 py-2 bg-sanctuary-dew/45 border-t border-sanctuary-border flex items-center gap-1.5 text-[10px] text-sanctuary-muted shrink-0">
               <Info className="w-3 h-3 text-sanctuary-pine shrink-0" />
-              <span>AI emotional-support &amp; guided self-help · Auto-captured actions can always be undone.</span>
+              <span>Quests, goals, wins &amp; memories sync automatically across My Life &amp; Story — always undoable.</span>
             </div>
           </div>
         )}
       </section>
 
-      {/* ── 2. HERBARAJ-INSPIRED 2-ROW BOTTOM COMMAND DOCK ── */}
+      {/* ── 2. 2-ROW BOTTOM COMMAND DOCK (Quick Pulses + Show Anbu + Voice) ── */}
       <section className="shrink-0 sivam-command-bar rounded-2xl border border-sanctuary-mist/20 px-3 sm:px-4 py-3 space-y-2.5">
+        {/* Attached Photo Preview Strip ("Show Anbu") */}
+        {(attachedImage || imageError) && (
+          <div className="flex items-center justify-between gap-2.5 rounded-xl bg-[#132931]/90 border border-sanctuary-dew/30 px-3 py-2">
+            {attachedImage ? (
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={attachedImage.previewDataUrl}
+                  alt="Attached preview"
+                  className="h-11 w-11 rounded-lg object-cover border border-sanctuary-mist/25 shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-sanctuary-light truncate">
+                    Show Anbu · {attachedImage.fileName || 'Photo ready'}
+                  </p>
+                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setInputText('Extract any tasks or reminders from this photo into My Life')}
+                      className="text-[11px] font-medium text-sanctuary-dew hover:underline cursor-pointer"
+                    >
+                      Extract tasks
+                    </button>
+                    <span className="text-sanctuary-mist/40">·</span>
+                    <button
+                      type="button"
+                      onClick={() => setInputText('Check this out and log it as a win if it looks good!')}
+                      className="text-[11px] font-medium text-sanctuary-dew hover:underline cursor-pointer"
+                    >
+                      Share progress
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-[#F3B7A2]">{imageError}</p>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setAttachedImage(null);
+                setImageError(null);
+              }}
+              aria-label="Remove attached photo"
+              className="p-1 rounded-lg text-sanctuary-mist/75 hover:text-sanctuary-light hover:bg-white/10 transition cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
         {/* Row 1: 3 Quick-Pulse Prompt Chips with Subtle Scroll Chevrons */}
         <div className="flex items-center gap-2">
           <button
@@ -651,10 +1054,9 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 onClick={() => {
                   setAvatarPaused(false);
                   setDismissedPreviewId(null);
-                  onChangeMoodMode(pulse.targetMood);
-                  onSendMessage(pulse.label, pulse.targetMood);
+                  onSendMessage(pulse.label);
                 }}
-                className="shrink-0 whitespace-nowrap rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3.5 py-1.5 text-xs font-medium text-sanctuary-light transition cursor-pointer disabled:opacity-50"
+                className="shrink-0 whitespace-nowrap rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3.5 py-2 text-xs font-medium text-sanctuary-light transition cursor-pointer disabled:opacity-50"
               >
                 {pulse.label}
               </button>
@@ -671,16 +1073,41 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </button>
         </div>
 
-        {/* Row 2: Unified Message & Voice Input Bar */}
+        {/* Row 2: Unified Message, Photo ("Show Anbu") & Voice Input Bar */}
         <form onSubmit={handleSubmit} className="flex items-center gap-2">
+          {/* Hidden Image Input for "Show Anbu" */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            onChange={handleImageFileChange}
+            className="hidden"
+          />
+
           {/* Language Toggle (EN / தமிழ்) */}
           <button
             type="button"
             onClick={() => setDictateLang((l) => (l === 'en-IN' ? 'ta-IN' : 'en-IN'))}
             title="Switch dictation language between English and Tamil"
-            className="rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3 py-2.5 text-xs font-semibold text-sanctuary-dew transition cursor-pointer shrink-0 whitespace-nowrap"
+            className="rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-2.5 sm:px-3 py-2.5 text-xs font-semibold text-sanctuary-dew transition cursor-pointer shrink-0 whitespace-nowrap"
           >
             {dictateLang === 'ta-IN' ? 'தமிழ்' : 'EN'}
+          </button>
+
+          {/* Show Anbu (Photo / Camera Attachment Button) */}
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isBusy}
+            aria-label="Show Anbu a photo"
+            title="Show Anbu a photo (notes, schedule, workout, meal, or project)"
+            className={`inline-flex items-center justify-center rounded-xl p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
+              attachedImage
+                ? 'bg-sanctuary-dew/20 border-sanctuary-dew text-sanctuary-dew'
+                : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
+            }`}
+          >
+            <ImagePlus className="w-4 h-4" />
           </button>
 
           {/* Speech-to-Text Dictation Button */}
@@ -707,13 +1134,15 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             placeholder={
               dictating
                 ? `Listening (${voiceDisplayLang})... speak now`
-                : 'Ask SIVAM by text or voice...'
+                : attachedImage
+                ? 'Add a note about this photo (or hit Send)...'
+                : 'Ask Anbu by text, voice, or photo...'
             }
             disabled={isBusy}
-            className="flex-1 min-w-0 rounded-xl bg-[#132931]/90 border border-sanctuary-mist/20 px-4 py-2.5 text-sm text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
+            className="flex-1 min-w-0 rounded-xl bg-[#132931]/90 border border-sanctuary-mist/20 px-3.5 sm:px-4 py-2.5 text-sm text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
           />
 
-          {/* Sound Output Toggle (matches HerbaRAJ speaker icon next to Send) */}
+          {/* Sound Output Toggle */}
           <button
             type="button"
             onClick={onToggleSpeakResponses}
@@ -735,7 +1164,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           {/* Send Button */}
           <button
             type="submit"
-            disabled={!inputText.trim() || isBusy}
+            disabled={(!inputText.trim() && !attachedImage) || isBusy}
             aria-label="Send message"
             className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/14 hover:bg-white/22 border border-sanctuary-mist/25 text-sanctuary-light px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition disabled:opacity-40 cursor-pointer shrink-0"
           >
@@ -743,7 +1172,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             <span className="hidden sm:inline">Send</span>
           </button>
 
-          {/* Primary Start Voice / End Voice Button (matches HerbaRAJ bottom-right CTA) */}
+          {/* Primary Start Voice / End Voice Button */}
           {!voiceConnected ? (
             <button
               type="button"

@@ -1,4 +1,4 @@
-import type { HerbaState } from '../types';
+import type { HerbaState, MicInputMode } from '../types';
 
 export interface VoiceCallbacks {
   onStateChange: (state: HerbaState, detail?: string) => void;
@@ -11,6 +11,7 @@ export interface VoiceCallbacks {
   onError: (message: string) => void;
   onSessionNotice?: (message: string) => void;
   onCrisisDetected?: (transcript: string) => void;
+  onUserSpeechActivity?: (isSpeaking: boolean) => void;
 }
 
 export interface VoiceStartOptions {
@@ -18,7 +19,15 @@ export interface VoiceStartOptions {
   systemInstruction: string;
   voiceName: string;
   speechLanguage?: string;
+  micInputMode?: MicInputMode;
   isCustomerIntroMode?: boolean;
+}
+
+function isSmartTvOrAndroidTvBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /(Android.*TV|GoogleTV|BRAVIA|AFT[A-Z0-9]|Tizen|Web0S|SmartTV|CrKey|MiTV)/i.test(
+    navigator.userAgent || ''
+  );
 }
 
 function downsampleFloat32(input: Float32Array, inputRate: number, targetRate = 16000): Float32Array {
@@ -137,7 +146,10 @@ export class HerbaVoiceEngine {
   private hasAutoReconnected = false;
   private startSeq = 0;
   private lastStartOptions: VoiceStartOptions | null = null;
+  private useTvSafeMic = false;
   private outputTranscriptBuffer = '';
+  private userVoiceActive = false;
+  private userSilenceFrames = 0;
   private speakToken = 0;
   private synthKeepAliveTimer: number | null = null;
   private callbacks: VoiceCallbacks;
@@ -187,6 +199,19 @@ export class HerbaVoiceEngine {
     if (this.liveModeActive && this.isLiveConnected) return 'live';
     if (this.recognition !== null) return 'webspeech';
     return 'off';
+  }
+
+  /** Forward a photo frame directly into an active Gemini Live voice session */
+  public sendLiveImage(base64Data: string, mimeType = 'image/jpeg'): boolean {
+    if (!this.liveModeActive || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      this.ws.send(JSON.stringify({ type: 'image', image: base64Data, mimeType }));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public isSpeaking(): boolean {
@@ -442,14 +467,30 @@ export class HerbaVoiceEngine {
     this.callbacks.onStateChange('working', 'Connecting');
     this.unlockAudio();
 
+    // TV-Safe Mic Mode disables WebRTC voice-communication processing so Android & Smart TV
+    // browsers keep normal media audio routing instead of switching into phone-call/SCO mode.
+    const tvSafe =
+      options.micInputMode === 'tv_safe' ||
+      (options.micInputMode !== 'auto' ? false : isSmartTvOrAndroidTvBrowser());
+    this.useTvSafeMic = tvSafe;
+
+    const audioConstraints: MediaTrackConstraints = tvSafe
+      ? {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 1,
+        }
+      : {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        };
+
     // Request microphone access FIRST inside the user click gesture so browser permission prompts fire reliably
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1,
-      },
+      audio: audioConstraints,
     });
 
     if (this.startSeq !== mySeq) {
@@ -472,17 +513,26 @@ export class HerbaVoiceEngine {
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
 
     let inputCtx: AudioContext;
-    try {
-      inputCtx = new AudioCtxCtor({ sampleRate: 16000 });
-    } catch {
+    if (tvSafe) {
+      // Use native hardware sample rate in TV-Safe mode to avoid Android/Smart TV resampler conflicts
       inputCtx = new AudioCtxCtor();
+    } else {
+      try {
+        inputCtx = new AudioCtxCtor({ sampleRate: 16000 });
+      } catch {
+        inputCtx = new AudioCtxCtor();
+      }
     }
 
     let outputCtx: AudioContext;
-    try {
-      outputCtx = new AudioCtxCtor({ sampleRate: 24000 });
-    } catch {
+    if (tvSafe) {
       outputCtx = new AudioCtxCtor();
+    } else {
+      try {
+        outputCtx = new AudioCtxCtor({ sampleRate: 24000 });
+      } catch {
+        outputCtx = new AudioCtxCtor();
+      }
     }
 
     await Promise.allSettled([inputCtx.resume(), outputCtx.resume()]);
@@ -671,24 +721,24 @@ export class HerbaVoiceEngine {
 
         if (msg.type === 'tool_call' && msg.functionCalls?.length) {
           this.ignoreLiveAudioUntilNextTurn = false;
-          this.callbacks.onStateChange('working', 'Running action');
-          let responses: Array<{ id?: string; name: string; response: Record<string, unknown> }>;
-          try {
-            responses = await this.callbacks.onLiveToolCall(msg.functionCalls);
-          } catch (err) {
-            const errText = err instanceof Error ? err.message : 'Action failed';
-            responses = msg.functionCalls.map((fc) => ({
-              id: fc.id,
-              name: fc.name,
-              response: { ok: false, error: errText },
-            }));
-          }
-          if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'tool_response', functionResponses: responses }));
-          }
-          if (this.activeSources.length === 0 && this.liveModeActive) {
-            this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
-          }
+          const calls = msg.functionCalls;
+          // Execute background tools asynchronously so Anbu's live voice flow never stalls
+          void (async () => {
+            let responses: Array<{ id?: string; name: string; response: Record<string, unknown> }>;
+            try {
+              responses = await this.callbacks.onLiveToolCall(calls);
+            } catch (err) {
+              const errText = err instanceof Error ? err.message : 'Action failed';
+              responses = calls.map((fc) => ({
+                id: fc.id,
+                name: fc.name,
+                response: { ok: false, error: errText },
+              }));
+            }
+            if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'tool_response', functionResponses: responses }));
+            }
+          })();
           return;
         }
 
@@ -729,9 +779,30 @@ export class HerbaVoiceEngine {
       }
       const rms = Math.sqrt(sumSq / float32.length);
 
-      // Mild echo suppression while Herba is speaking, low enough (0.028) that natural speech easily barges in
-      if (this.activeSources.length > 0 && !this.isSpeakerMuted && rms < 0.028) {
+      // Echo gate while Anbu is speaking (slightly firmer in TV-Safe mode since hardware AEC is off)
+      const echoGate = this.useTvSafeMic ? 0.055 : 0.028;
+      if (this.activeSources.length > 0 && !this.isSpeakerMuted && rms < echoGate) {
+        if (this.userVoiceActive) {
+          this.userVoiceActive = false;
+          this.callbacks.onUserSpeechActivity?.(false);
+        }
         return;
+      }
+
+      // Automatic lightweight client-side Voice Activity Detection (VAD) for live UI feedback
+      const vadThreshold = this.useTvSafeMic ? 0.032 : 0.018;
+      if (rms >= vadThreshold) {
+        this.userSilenceFrames = 0;
+        if (!this.userVoiceActive) {
+          this.userVoiceActive = true;
+          this.callbacks.onUserSpeechActivity?.(true);
+        }
+      } else if (this.userVoiceActive) {
+        this.userSilenceFrames++;
+        if (this.userSilenceFrames >= 6) {
+          this.userVoiceActive = false;
+          this.callbacks.onUserSpeechActivity?.(false);
+        }
       }
 
       const base64 = float32ToPcm16Base64(float32, this.inputCtx?.sampleRate || 16000);
