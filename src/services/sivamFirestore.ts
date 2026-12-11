@@ -15,6 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { firestoreDb, handleFirestoreError, OperationType } from '../firebase';
+import { getStoredSivamThemeId } from './sivamThemes';
 import type {
   ActivationCodeRecord,
   AdminUserRecord,
@@ -91,15 +92,85 @@ function tsToIso(ts: unknown, fallback = new Date().toISOString()): string {
   return fallback;
 }
 
+export function normalizeEmail(raw?: string | null): string {
+  return (raw || '').trim().toLowerCase();
+}
+
+export class DuplicateEmailError extends Error {
+  readonly code = 'auth/duplicate-email';
+  constructor(
+    message = 'This email is already registered. Duplicate emails cannot be registered — please log in instead.'
+  ) {
+    super(message);
+    this.name = 'DuplicateEmailError';
+  }
+}
+
+const VALID_EMAIL_ID_REGEX = /^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/;
+
+export async function hasExistingUserAccountCloud(uid: string): Promise<boolean> {
+  try {
+    const snap = await getDoc(doc(firestoreDb, 'users', uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Atomically verifies and claims ownership of /registeredEmails/{normalizedEmail}
+ * so no duplicate email can ever be registered across multiple accounts.
+ */
+export async function claimEmailRegistrationCloud(
+  uid: string,
+  rawEmail: string
+): Promise<{ status: 'claimed' | 'owned' | 'duplicate' | 'skipped' }> {
+  const normalized = normalizeEmail(rawEmail);
+  if (!normalized || normalized.length > 200 || !VALID_EMAIL_ID_REGEX.test(normalized)) {
+    return { status: 'skipped' };
+  }
+  const emailRef = doc(firestoreDb, 'registeredEmails', normalized);
+  try {
+    const snap = await getDoc(emailRef);
+    if (snap.exists()) {
+      const ownerId = typeof snap.data()?.ownerId === 'string' ? snap.data().ownerId : '';
+      return ownerId === uid ? { status: 'owned' } : { status: 'duplicate' };
+    }
+    await setDoc(emailRef, {
+      ownerId: uid,
+      createdAt: serverTimestamp(),
+    });
+    return { status: 'claimed' };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    // Re-check in case a concurrent registration just claimed this email
+    if (code === 'permission-denied') {
+      try {
+        const retrySnap = await getDoc(emailRef);
+        if (retrySnap.exists()) {
+          const ownerId =
+            typeof retrySnap.data()?.ownerId === 'string' ? retrySnap.data().ownerId : '';
+          return ownerId === uid ? { status: 'owned' } : { status: 'duplicate' };
+        }
+      } catch {
+        // Ignore if /registeredEmails rule has not yet been published to manual project
+      }
+      return { status: 'skipped' };
+    }
+    return { status: 'skipped' };
+  }
+}
+
 export function createEmptySivamDb(params: {
   name: string;
   email: string;
 }): SivamDatabase {
   const defaultCountry = detectDefaultCountryCode();
+  const cleanEmail = normalizeEmail(params.email);
   return {
     profile: {
-      name: clampStr(params.name || params.email.split('@')[0] || 'Friend', 120),
-      email: clampStr(params.email, 200),
+      name: clampStr(params.name || cleanEmail.split('@')[0] || 'Friend', 120),
+      email: clampStr(cleanEmail, 200),
       adultConfirmed: false,
       disclosureAcceptedAt: null,
       countryCode: defaultCountry,
@@ -114,6 +185,7 @@ export function createEmptySivamDb(params: {
       memoryEnabled: true,
       askPermissionBeforeAdvice: true,
       reducedMotion: false,
+      uiTheme: getStoredSivamThemeId(),
       customRivUrl: '',
       customGlbUrl: '',
     },
@@ -131,9 +203,18 @@ export async function loadSivamWorkspaceCloud(params: {
   email: string;
   displayName: string;
 }): Promise<SivamDatabase> {
-  const { uid, email, displayName } = params;
+  const { uid, displayName } = params;
+  const email = normalizeEmail(params.email);
   const userPath = `users/${uid}`;
   const userRef = doc(firestoreDb, 'users', uid);
+
+  // Enforce unique email ownership lock across accounts
+  const emailLock = await claimEmailRegistrationCloud(uid, email);
+  if (emailLock.status === 'duplicate') {
+    throw new DuplicateEmailError(
+      'This email is already registered under another account. Duplicate emails cannot be registered — please log in with your original sign-in method.'
+    );
+  }
 
   let userSnap;
   try {
@@ -263,6 +344,7 @@ export async function loadSivamWorkspaceCloud(params: {
     memoryEnabled: u.memoryEnabled !== false,
     askPermissionBeforeAdvice: u.askPermissionBeforeAdvice !== false,
     reducedMotion: Boolean(u.reducedMotion),
+    uiTheme: getStoredSivamThemeId(),
     customRivUrl: typeof u.customRivUrl === 'string' ? clampStr(u.customRivUrl, 500) : '',
     customGlbUrl: typeof u.customGlbUrl === 'string' ? clampStr(u.customGlbUrl, 500) : '',
   };

@@ -614,7 +614,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
     <div className="space-y-6 pb-12 max-w-4xl mx-auto">
       {/* ── HEADER & TWO CLEAN SUB-TABS ── */}
       <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#234653] tracking-tight">
+        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-sanctuary-deep tracking-tight">
           Story
         </h1>
 
@@ -630,8 +630,8 @@ export const JournalPage: React.FC<JournalPageProps> = ({
             onClick={() => setActiveTab('journal')}
             className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
               activeTab === 'journal'
-                ? 'bg-[#234653] text-[#F8F4EC] shadow-xs'
-                : 'text-[#4D6872] hover:text-[#234653]'
+                ? 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                : 'text-[#4D6872] hover:text-sanctuary-deep'
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
@@ -645,8 +645,8 @@ export const JournalPage: React.FC<JournalPageProps> = ({
             onClick={() => setActiveTab('wins')}
             className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
               activeTab === 'wins'
-                ? 'bg-[#234653] text-[#F8F4EC] shadow-xs'
-                : 'text-[#4D6872] hover:text-[#234653]'
+                ? 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                : 'text-[#4D6872] hover:text-sanctuary-deep'
             }`}
           >
             <Trophy className="w-3.5 h-3.5" />
@@ -659,16 +659,16 @@ export const JournalPage: React.FC<JournalPageProps> = ({
       {syncNotice && (
         <div
           role="status"
-          className="rounded-2xl bg-[#EFF6F5] border border-[#B9D0CE] px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-semibold text-[#234653]"
+          className="rounded-2xl bg-sanctuary-tint border border-sanctuary-mist px-4 py-2.5 flex items-center justify-between gap-3 text-xs font-semibold text-sanctuary-deep"
         >
           <span className="inline-flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-[#477C83] shrink-0" />
+            <Sparkles className="w-3.5 h-3.5 text-sanctuary-pine shrink-0" />
             <span>{syncNotice}</span>
           </span>
           <button
             type="button"
             onClick={() => setActiveTab('wins')}
-            className="text-[#477C83] hover:underline cursor-pointer shrink-0"
+            className="text-sanctuary-pine hover:underline cursor-pointer shrink-0"
           >
             View Vault
           </button>
@@ -683,39 +683,39 @@ export const JournalPage: React.FC<JournalPageProps> = ({
           {/* 1. Rich Quick Note Composer */}
           <form
             onSubmit={handleSaveQuickNote}
-            className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-3.5"
+            className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-3.5"
           >
             {/* Composer Header: Title + Spark a Prompt + Private indicator */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-3">
-                <h2 className="text-sm font-bold text-[#234653]">Quick Note</h2>
+                <h2 className="text-sm font-bold text-sanctuary-deep">Quick Note</h2>
                 <button
                   type="button"
                   onClick={handleSparkPrompt}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#F8F4EC] hover:bg-[#EFF6F5] border border-[#DCE6E5] px-3 py-1 text-xs font-semibold text-[#477C83] hover:text-[#234653] transition cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-sanctuary-paper hover:bg-sanctuary-tint border border-sanctuary-border px-3 py-1 text-xs font-semibold text-sanctuary-pine hover:text-sanctuary-deep transition cursor-pointer whitespace-nowrap"
                 >
-                  <Lightbulb className="w-3.5 h-3.5 text-[#C9826B]" />
+                  <Lightbulb className="w-3.5 h-3.5 text-sanctuary-amber" />
                   <span>Spark a Prompt</span>
                 </button>
               </div>
 
-              <span className="inline-flex items-center gap-1 text-xs text-[#6B8086]">
-                <Lock className="w-3.5 h-3.5 text-[#477C83]" />
+              <span className="inline-flex items-center gap-1 text-xs text-sanctuary-subtle">
+                <Lock className="w-3.5 h-3.5 text-sanctuary-pine" />
                 <span>Private by default</span>
               </span>
             </div>
 
             {/* Active Sparked Prompt Kicker */}
             {activePrompt && (
-              <div className="rounded-2xl bg-[#F8F4EC] border border-[#E5DDD0] px-3.5 py-2 flex items-center justify-between gap-2">
-                <p className="text-xs sm:text-sm font-medium text-[#234653]">
+              <div className="rounded-2xl bg-sanctuary-paper border border-[#E5DDD0] px-3.5 py-2 flex items-center justify-between gap-2">
+                <p className="text-xs sm:text-sm font-medium text-sanctuary-deep">
                   {activePrompt}
                 </p>
                 <button
                   type="button"
                   onClick={() => setPromptIndex(null)}
                   aria-label="Clear prompt"
-                  className="p-1 text-[#8FA5AB] hover:text-[#234653] cursor-pointer shrink-0"
+                  className="p-1 text-sanctuary-subtle hover:text-sanctuary-deep cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -735,7 +735,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     : activePrompt ||
                       'Write anything on your mind — stays private unless you ask Anbu to chime in...'
                 }
-                className="w-full rounded-2xl border border-[#DCE6E5] bg-[#F8F4EC]/70 px-4 py-3 pr-24 text-sm sm:text-[15px] text-[#234653] placeholder:text-[#7D979E] leading-relaxed focus:outline-none focus:border-[#477C83] focus:bg-white transition resize-y"
+                className="w-full rounded-2xl border border-sanctuary-border bg-sanctuary-paper/70 px-4 py-3 pr-24 text-sm sm:text-[15px] text-sanctuary-deep placeholder:text-[#7D979E] leading-relaxed focus:outline-none focus:border-sanctuary-pine focus:bg-white transition resize-y"
               />
 
               {/* Compact Mic + Language Toggle inside composer */}
@@ -744,7 +744,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   type="button"
                   onClick={() => setDictateLang((l) => (l === 'en-IN' ? 'ta-IN' : 'en-IN'))}
                   title="Switch dictation language between English/Tanglish and Tamil"
-                  className="rounded-lg bg-white/90 hover:bg-[#EFF6F5] border border-[#D4E2E1] px-2 py-1 text-[11px] font-semibold text-[#477C83] transition cursor-pointer"
+                  className="rounded-lg bg-white/90 hover:bg-sanctuary-tint border border-sanctuary-border px-2 py-1 text-[11px] font-semibold text-sanctuary-pine transition cursor-pointer"
                 >
                   {dictateLang === 'ta-IN' ? 'தமிழ்' : 'EN'}
                 </button>
@@ -759,8 +759,8 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   }
                   className={`inline-flex items-center justify-center w-8 h-8 rounded-xl border transition cursor-pointer ${
                     dictating
-                      ? 'bg-[#C9826B] text-white border-[#C9826B]'
-                      : 'bg-white/90 hover:bg-[#EFF6F5] text-[#234653] border-[#D4E2E1]'
+                      ? 'bg-sanctuary-amber text-white border-sanctuary-amber'
+                      : 'bg-white/90 hover:bg-sanctuary-tint text-sanctuary-deep border-sanctuary-border'
                   }`}
                 >
                   {dictating ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
@@ -781,8 +781,8 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     onClick={() => setSelectedStamp(active ? null : stamp.id)}
                     className={`rounded-full px-3 py-1 text-xs font-medium border transition cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#234653] text-[#F8F4EC] border-[#234653]'
-                        : 'bg-[#F8F4EC]/75 text-[#4D6872] border-[#E2DDD2] hover:border-[#477C83] hover:text-[#234653]'
+                        ? 'bg-sanctuary-deep text-sanctuary-light border-sanctuary-deep'
+                        : 'bg-sanctuary-paper/75 text-[#4D6872] border-[#E2DDD2] hover:border-sanctuary-pine hover:text-sanctuary-deep'
                     }`}
                   >
                     {stamp.id}
@@ -791,13 +791,13 @@ export const JournalPage: React.FC<JournalPageProps> = ({
               })}
             </div>
 
-            {noteNotice && <p className="text-xs font-medium text-[#477C83]">{noteNotice}</p>}
+            {noteNotice && <p className="text-xs font-medium text-sanctuary-pine">{noteNotice}</p>}
 
             {noteReflection && (
-              <div className="rounded-2xl bg-[#EFF6F5] border border-[#C9DBD9] px-4 py-3 space-y-1">
-                <p className="text-sm text-[#234653] leading-relaxed">{noteReflection}</p>
+              <div className="rounded-2xl bg-sanctuary-tint border border-sanctuary-border px-4 py-3 space-y-1">
+                <p className="text-sm text-sanctuary-deep leading-relaxed">{noteReflection}</p>
                 {noteFollowUps.length > 0 && (
-                  <p className="text-xs text-[#477C83] italic">{noteFollowUps[0]}</p>
+                  <p className="text-xs text-sanctuary-pine italic">{noteFollowUps[0]}</p>
                 )}
               </div>
             )}
@@ -807,12 +807,12 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 type="button"
                 disabled={askingReflect || noteContent.trim().length < 8}
                 onClick={handleAskAnbuChimeIn}
-                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl border border-[#C9DBD9] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-4 py-2 text-xs font-semibold text-[#234653] transition cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-4 py-2 text-xs font-semibold text-sanctuary-deep transition cursor-pointer disabled:opacity-45 whitespace-nowrap"
               >
                 {askingReflect ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#477C83]" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sanctuary-pine" />
                 ) : (
-                  <Sparkles className="w-3.5 h-3.5 text-[#477C83]" />
+                  <Sparkles className="w-3.5 h-3.5 text-sanctuary-pine" />
                 )}
                 <span>{askingReflect ? 'Thinking...' : 'Ask Anbu to chime in'}</span>
               </button>
@@ -820,7 +820,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
               <button
                 type="submit"
                 disabled={savingNote || noteContent.trim().length < 2}
-                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-4 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-4 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-45 whitespace-nowrap"
               >
                 <Check className="w-3.5 h-3.5" />
                 <span>{savingNote ? 'Saving...' : 'Save Privately'}</span>
@@ -831,7 +831,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
           {/* 2. Editorial Timeline Header + Weekly Highlight + Weave Today's Story */}
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-serif text-2xl font-semibold text-[#234653]">
+              <h2 className="font-serif text-2xl font-semibold text-sanctuary-deep">
                 Chapters &amp; Notes
               </h2>
 
@@ -840,12 +840,12 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   type="button"
                   onClick={handleGenerateWeeklyHighlight}
                   disabled={loadingWeekly}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl bg-white hover:bg-[#F8F4EC] border border-[#C9DBD9] disabled:opacity-55 text-[#234653] px-3.5 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl bg-white hover:bg-sanctuary-paper border border-sanctuary-border disabled:opacity-55 text-sanctuary-deep px-3.5 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
                 >
                   {loadingWeekly ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C9826B]" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-sanctuary-amber" />
                   ) : (
-                    <CalendarRange className="w-3.5 h-3.5 text-[#C9826B]" />
+                    <CalendarRange className="w-3.5 h-3.5 text-sanctuary-amber" />
                   )}
                   <span>{loadingWeekly ? 'Building recap...' : 'Weekly Highlight'}</span>
                 </button>
@@ -854,12 +854,12 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   type="button"
                   onClick={handleWeaveTodayStory}
                   disabled={weavingStory}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl bg-[#477C83] hover:bg-[#3A686E] disabled:opacity-55 text-white px-4 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl bg-sanctuary-pine hover:bg-sanctuary-accent-hover disabled:opacity-55 text-white px-4 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
                 >
                   {weavingStory ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Sparkles className="w-3.5 h-3.5 text-[#E9DCC8]" />
+                    <Sparkles className="w-3.5 h-3.5 text-sanctuary-dew" />
                   )}
                   <span>{weavingStory ? 'Weaving today’s story...' : 'Weave Today’s Story'}</span>
                 </button>
@@ -868,10 +868,10 @@ export const JournalPage: React.FC<JournalPageProps> = ({
 
             {/* Generated Weekly Highlight Card */}
             {weeklyRecap && (
-              <article className="rounded-3xl bg-[#234653] text-[#F8F4EC] p-5 sm:p-6 space-y-4">
+              <article className="rounded-3xl bg-sanctuary-deep text-sanctuary-light p-5 sm:p-6 space-y-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#B9D0CE]">
+                    <p className="text-xs font-semibold text-sanctuary-mist">
                       Weekly Highlight · Dominant vibe: {weeklyRecap.dominantMood}
                     </p>
                     <h3 className="font-serif text-xl sm:text-2xl font-semibold mt-1">
@@ -882,7 +882,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     type="button"
                     onClick={() => setWeeklyRecap(null)}
                     aria-label="Close weekly highlight"
-                    className="p-1.5 text-[#B9D0CE] hover:text-white cursor-pointer shrink-0"
+                    className="p-1.5 text-sanctuary-mist hover:text-white cursor-pointer shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -892,14 +892,14 @@ export const JournalPage: React.FC<JournalPageProps> = ({
 
                 {weeklyRecap.topWins.length > 0 && (
                   <div className="space-y-1.5 pt-1">
-                    <p className="text-xs font-semibold text-[#E9DCC8]">Top Wins This Week</p>
+                    <p className="text-xs font-semibold text-sanctuary-dew">Top Wins This Week</p>
                     <ul className="space-y-1">
                       {weeklyRecap.topWins.map((w, idx) => (
                         <li
                           key={idx}
-                          className="text-xs sm:text-sm text-[#F8F4EC] flex items-start gap-2"
+                          className="text-xs sm:text-sm text-sanctuary-light flex items-start gap-2"
                         >
-                          <Trophy className="w-3.5 h-3.5 text-[#E9DCC8] shrink-0 mt-0.5" />
+                          <Trophy className="w-3.5 h-3.5 text-sanctuary-dew shrink-0 mt-0.5" />
                           <span>{w}</span>
                         </li>
                       ))}
@@ -913,7 +913,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     type="button"
                     onClick={handleSaveWeeklyRecap}
                     disabled={savingWeekly}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#F8F4EC] hover:bg-white text-[#234653] px-3.5 py-2 text-xs font-semibold transition cursor-pointer shrink-0 self-start sm:self-auto whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-sanctuary-paper hover:bg-white text-sanctuary-deep px-3.5 py-2 text-xs font-semibold transition cursor-pointer shrink-0 self-start sm:self-auto whitespace-nowrap"
                   >
                     <Pin className="w-3.5 h-3.5" />
                     <span>{savingWeekly ? 'Saving...' : 'Save to Timeline'}</span>
@@ -933,14 +933,14 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search notes, chapters, or pillars..."
                     aria-label="Search journal entries"
-                    className="w-full rounded-2xl border border-[#D4E2E1] bg-white pl-9 pr-8 py-2 text-xs sm:text-sm text-[#234653] placeholder:text-[#8FA5AB] focus:outline-none focus:border-[#477C83]"
+                    className="w-full rounded-2xl border border-sanctuary-border bg-white pl-9 pr-8 py-2 text-xs sm:text-sm text-sanctuary-deep placeholder:text-sanctuary-subtle focus:outline-none focus:border-sanctuary-pine"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Clear search"
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-[#8FA5AB] hover:text-[#234653] cursor-pointer"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-sanctuary-subtle hover:text-sanctuary-deep cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -963,8 +963,8 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                         onClick={() => setTimelineFilter(tab.id)}
                         className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap border ${
                           active
-                            ? 'bg-[#234653] text-[#F8F4EC] border-[#234653]'
-                            : 'bg-white text-[#58747D] border-[#D4E2E1] hover:text-[#234653]'
+                            ? 'bg-sanctuary-deep text-sanctuary-light border-sanctuary-deep'
+                            : 'bg-white text-sanctuary-muted border-sanctuary-border hover:text-sanctuary-deep'
                         }`}
                       >
                         {tab.label}
@@ -976,7 +976,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     aria-label="Filter by mood"
                     value={moodFilter}
                     onChange={(e) => setMoodFilter(e.target.value as StoryMoodStamp | 'all')}
-                    className="rounded-xl border border-[#D4E2E1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#234653] cursor-pointer"
+                    className="rounded-xl border border-sanctuary-border bg-white px-2.5 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer"
                   >
                     <option value="all">Mood: All</option>
                     {MOOD_STAMPS.map((m) => (
@@ -991,13 +991,13 @@ export const JournalPage: React.FC<JournalPageProps> = ({
 
             {/* Editorial Timeline */}
             {timelineEntries.length === 0 ? (
-              <p className="text-sm text-[#6B8086] py-3">
+              <p className="text-sm text-sanctuary-subtle py-3">
                 {totalTimelineCount > 0
                   ? 'No entries match your current filter — clear the search or switch back to All.'
                   : 'Tap “Weave Today’s Story” to turn today’s chats and quests into a 3-sentence chapter, or save a quick note above.'}
               </p>
             ) : (
-              <div className="relative pl-5 sm:pl-6 space-y-4 before:content-[''] before:absolute before:left-[7px] before:top-3 before:bottom-3 before:w-px before:bg-[#D4E2E1]">
+              <div className="relative pl-5 sm:pl-6 space-y-4 before:content-[''] before:absolute before:left-[7px] before:top-3 before:bottom-3 before:w-px before:bg-sanctuary-border">
                 {timelineEntries.map((entry) => {
                   const isChapter =
                     entry.entryType === 'auto_story' || entry.entryType === 'weekly_highlight';
@@ -1013,10 +1013,10 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                       key={entry.id}
                       className={`relative rounded-3xl border p-5 sm:p-6 space-y-2.5 ${
                         isWeekly
-                          ? 'bg-[#EFF6F5] border-[#B9D0CE]'
+                          ? 'bg-sanctuary-tint border-sanctuary-mist'
                           : isChapter
-                          ? 'bg-white border-[#D4E2E1]'
-                          : 'bg-[#F8F4EC]/90 border-[#DFD8CA]'
+                          ? 'bg-white border-sanctuary-border'
+                          : 'bg-sanctuary-paper/90 border-[#DFD8CA]'
                       }`}
                     >
                       {/* Timeline node dot */}
@@ -1024,19 +1024,19 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                         aria-hidden="true"
                         className={`absolute -left-[21px] sm:-left-[25px] top-6 w-2.5 h-2.5 rounded-full ring-4 ring-[#F4F2EC] ${
                           isWeekly
-                            ? 'bg-[#234653]'
+                            ? 'bg-sanctuary-deep'
                             : isChapter
-                            ? 'bg-[#477C83]'
-                            : 'bg-[#C9826B]'
+                            ? 'bg-sanctuary-pine'
+                            : 'bg-sanctuary-amber'
                         }`}
                       />
 
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[#58747D]">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-sanctuary-muted">
                             <span>{formatTimelineDate(entry.createdAt)}</span>
                             <span aria-hidden="true">·</span>
-                            <span className={isChapter ? 'text-[#477C83]' : 'text-[#A66A56]'}>
+                            <span className={isChapter ? 'text-sanctuary-pine' : 'text-[#A66A56]'}>
                               {isWeekly
                                 ? 'Weekly Highlight'
                                 : isChapter
@@ -1046,7 +1046,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                             {entryStamp && (
                               <>
                                 <span aria-hidden="true">·</span>
-                                <span className="text-[#234653]">{entryStamp}</span>
+                                <span className="text-sanctuary-deep">{entryStamp}</span>
                               </>
                             )}
                             {pillarLabels.length > 0 && (
@@ -1059,7 +1059,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
 
                           {!isEditing &&
                             (isChapter || (entry.title && entry.title !== 'Quick Note')) && (
-                              <h3 className="font-serif text-xl font-semibold text-[#234653] mt-1">
+                              <h3 className="font-serif text-xl font-semibold text-sanctuary-deep mt-1">
                                 {entry.title}
                               </h3>
                             )}
@@ -1073,8 +1073,8 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                             title={entry.pinned ? 'Pinned' : 'Pin to favorites'}
                             className={`p-1.5 transition cursor-pointer ${
                               entry.pinned
-                                ? 'text-[#C9826B]'
-                                : 'text-[#9DB0B5] hover:text-[#234653]'
+                                ? 'text-sanctuary-amber'
+                                : 'text-[#9DB0B5] hover:text-sanctuary-deep'
                             }`}
                           >
                             <Pin className={`w-4 h-4 ${entry.pinned ? 'fill-current' : ''}`} />
@@ -1087,7 +1087,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                               setEditBody(entry.content);
                             }}
                             aria-label="Edit entry"
-                            className="p-1.5 text-[#7D979E] hover:text-[#234653] cursor-pointer"
+                            className="p-1.5 text-[#7D979E] hover:text-sanctuary-deep cursor-pointer"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
@@ -1095,7 +1095,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                             type="button"
                             onClick={() => onDeleteEntry(entry.id)}
                             aria-label="Delete entry"
-                            className="p-1.5 text-[#7D979E] hover:text-[#B85D43] cursor-pointer"
+                            className="p-1.5 text-[#7D979E] hover:text-sanctuary-amber-dark cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -1109,27 +1109,27 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                               type="text"
                               value={editTitle}
                               onChange={(e) => setEditTitle(e.target.value)}
-                              className="w-full rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2 text-sm font-semibold text-[#234653]"
+                              className="w-full rounded-xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-sm font-semibold text-sanctuary-deep"
                             />
                           )}
                           <textarea
                             rows={3}
                             value={editBody}
                             onChange={(e) => setEditBody(e.target.value)}
-                            className="w-full rounded-xl border border-[#B9D0CE] bg-white px-3.5 py-2 text-sm text-[#234653] leading-relaxed"
+                            className="w-full rounded-xl border border-sanctuary-mist bg-white px-3.5 py-2 text-sm text-sanctuary-deep leading-relaxed"
                           />
                           <div className="flex justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => setEditingEntryId(null)}
-                              className="px-3 py-1.5 text-xs font-semibold text-[#58747D] cursor-pointer"
+                              className="px-3 py-1.5 text-xs font-semibold text-sanctuary-muted cursor-pointer"
                             >
                               Cancel
                             </button>
                             <button
                               type="button"
                               onClick={() => handleSaveEntryEdit(entry)}
-                              className="rounded-xl bg-[#234653] text-[#F8F4EC] px-4 py-1.5 text-xs font-semibold cursor-pointer"
+                              className="rounded-xl bg-sanctuary-deep text-sanctuary-light px-4 py-1.5 text-xs font-semibold cursor-pointer"
                             >
                               Save
                             </button>
@@ -1141,7 +1141,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                             {entry.content}
                           </p>
                           {entry.aiReflection && (
-                            <p className="text-xs sm:text-sm text-[#477C83] pt-1 leading-relaxed">
+                            <p className="text-xs sm:text-sm text-sanctuary-pine pt-1 leading-relaxed">
                               <strong className="font-semibold">Anbu:</strong> {entry.aiReflection}
                             </p>
                           )}
@@ -1164,15 +1164,15 @@ export const JournalPage: React.FC<JournalPageProps> = ({
           {/* Left Side: Win Wall */}
           <section className="lg:col-span-7 space-y-4">
             <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-serif text-2xl font-semibold text-[#234653]">Win Wall</h2>
-              <span className="text-xs text-[#6B8086] tabular-nums">
+              <h2 className="font-serif text-2xl font-semibold text-sanctuary-deep">Win Wall</h2>
+              <span className="text-xs text-sanctuary-subtle tabular-nums">
                 {wins.length} {wins.length === 1 ? 'win' : 'wins'}
               </span>
             </div>
 
             <form
               onSubmit={handleAddWinSubmit}
-              className="rounded-2xl bg-white border border-[#D4E2E1] p-2 flex items-center gap-2 focus-within:border-[#477C83] transition"
+              className="rounded-2xl bg-white border border-sanctuary-border p-2 flex items-center gap-2 focus-within:border-sanctuary-pine transition"
             >
               <input
                 type="text"
@@ -1180,13 +1180,13 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 onChange={(e) => setNewWinText(e.target.value)}
                 placeholder="Add a win, milestone, or tough day you beat..."
                 aria-label="Add a win to Win Wall"
-                className="flex-1 min-w-0 bg-transparent px-3 py-2 text-sm text-[#234653] placeholder:text-[#7D979E] focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent px-3 py-2 text-sm text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={newWinText.trim().length < 2}
                 aria-label="Add win"
-                className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-40 shrink-0 whitespace-nowrap"
+                className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-40 shrink-0 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add</span>
@@ -1194,7 +1194,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
             </form>
 
             {wins.length === 0 ? (
-              <p className="text-sm text-[#6B8086] py-2">
+              <p className="text-sm text-sanctuary-subtle py-2">
                 Completed quests, journal breakthroughs, and proud moments land here automatically — and Anbu uses them whenever you ask “Am I doing good?”.
               </p>
             ) : (
@@ -1204,18 +1204,18 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   return (
                     <article
                       key={w.id}
-                      className="rounded-2xl bg-white border border-[#D4E2E1] px-4 py-3.5 flex items-start justify-between gap-3"
+                      className="rounded-2xl bg-white border border-sanctuary-border px-4 py-3.5 flex items-start justify-between gap-3"
                     >
                       <div className="flex items-start gap-3 min-w-0">
-                        <div className="w-8 h-8 rounded-xl bg-[#F8F4EC] border border-[#E5DDD0] flex items-center justify-center shrink-0 mt-0.5">
-                          <Trophy className="w-4 h-4 text-[#C9826B]" />
+                        <div className="w-8 h-8 rounded-xl bg-sanctuary-paper border border-[#E5DDD0] flex items-center justify-center shrink-0 mt-0.5">
+                          <Trophy className="w-4 h-4 text-sanctuary-amber" />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-[#234653] leading-snug">
+                          <p className="text-sm font-semibold text-sanctuary-deep leading-snug">
                             {w.title}
                           </p>
-                          <div className="mt-1.5 flex items-center gap-2 text-xs text-[#6B8086]">
-                            <span className="inline-flex items-center rounded-lg bg-[#EFF6F5] text-[#2D5F66] px-2 py-0.5 text-[11px] font-semibold">
+                          <div className="mt-1.5 flex items-center gap-2 text-xs text-sanctuary-subtle">
+                            <span className="inline-flex items-center rounded-lg bg-sanctuary-tint text-[#2D5F66] px-2 py-0.5 text-[11px] font-semibold">
                               {pillarLabel}
                             </span>
                             <span className="tabular-nums">{formatShortDate(w.date)}</span>
@@ -1227,7 +1227,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                         type="button"
                         onClick={() => onDeleteReceipt(w.id)}
                         aria-label="Delete win"
-                        className="p-1.5 text-[#A4B7BC] hover:text-[#B85D43] cursor-pointer shrink-0"
+                        className="p-1.5 text-[#A4B7BC] hover:text-sanctuary-amber-dark cursor-pointer shrink-0"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1241,15 +1241,15 @@ export const JournalPage: React.FC<JournalPageProps> = ({
           {/* Right Side: What SIVAM Remembers (Compact Removable Pill Tags) */}
           <section className="lg:col-span-5 space-y-4">
             <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-serif text-2xl font-semibold text-[#234653]">
+              <h2 className="font-serif text-2xl font-semibold text-sanctuary-deep">
                 What SIVAM Remembers
               </h2>
-              <span className="text-xs text-[#6B8086] tabular-nums">{db.memories.length}</span>
+              <span className="text-xs text-sanctuary-subtle tabular-nums">{db.memories.length}</span>
             </div>
 
             <form
               onSubmit={handleAddMemorySubmit}
-              className="rounded-2xl bg-white border border-[#D4E2E1] p-2 flex items-center gap-2 focus-within:border-[#477C83] transition"
+              className="rounded-2xl bg-white border border-sanctuary-border p-2 flex items-center gap-2 focus-within:border-sanctuary-pine transition"
             >
               <input
                 type="text"
@@ -1257,20 +1257,20 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 onChange={(e) => setNewMemoryText(e.target.value)}
                 placeholder="Add people, goals, or inside jokes..."
                 aria-label="Add something for SIVAM to remember"
-                className="flex-1 min-w-0 bg-transparent px-3 py-2 text-sm text-[#234653] placeholder:text-[#7D979E] focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent px-3 py-2 text-sm text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={newMemoryText.trim().length < 2}
                 aria-label="Add memory"
-                className="min-h-[38px] inline-flex items-center justify-center rounded-xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3 text-xs font-semibold cursor-pointer disabled:opacity-40 shrink-0"
+                className="min-h-[38px] inline-flex items-center justify-center rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3 text-xs font-semibold cursor-pointer disabled:opacity-40 shrink-0"
               >
                 <Plus className="w-4 h-4" />
               </button>
             </form>
 
             {db.memories.length === 0 ? (
-              <p className="text-sm text-[#6B8086] py-1">
+              <p className="text-sm text-sanctuary-subtle py-1">
                 No memories pinned yet — add a person, goal, or inside joke above, or let Anbu pick them up automatically from your Story.
               </p>
             ) : (
@@ -1281,7 +1281,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     return (
                       <div
                         key={mem.id}
-                        className="w-full flex items-center gap-1.5 rounded-2xl bg-white border border-[#477C83] px-3 py-1.5"
+                        className="w-full flex items-center gap-1.5 rounded-2xl bg-white border border-sanctuary-pine px-3 py-1.5"
                       >
                         <input
                           type="text"
@@ -1296,13 +1296,13 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                               setEditingMemoryId(null);
                             }
                           }}
-                          className="flex-1 min-w-0 text-xs sm:text-sm text-[#234653] focus:outline-none"
+                          className="flex-1 min-w-0 text-xs sm:text-sm text-sanctuary-deep focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={() => handleSaveMemoryEdit(mem.id)}
                           aria-label="Save memory"
-                          className="p-1 text-[#477C83] hover:text-[#234653] cursor-pointer"
+                          className="p-1 text-sanctuary-pine hover:text-sanctuary-deep cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
@@ -1310,7 +1310,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                           type="button"
                           onClick={() => setEditingMemoryId(null)}
                           aria-label="Cancel edit"
-                          className="p-1 text-[#8FA5AB] hover:text-[#234653] cursor-pointer"
+                          className="p-1 text-sanctuary-subtle hover:text-sanctuary-deep cursor-pointer"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -1321,7 +1321,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   return (
                     <span
                       key={mem.id}
-                      className="inline-flex items-center gap-1.5 max-w-full rounded-full bg-[#F8F4EC] border border-[#D4E2E1] hover:border-[#477C83] pl-3.5 pr-2 py-1.5 text-xs sm:text-[13px] font-medium text-[#234653] transition"
+                      className="inline-flex items-center gap-1.5 max-w-full rounded-full bg-sanctuary-paper border border-sanctuary-border hover:border-sanctuary-pine pl-3.5 pr-2 py-1.5 text-xs sm:text-[13px] font-medium text-sanctuary-deep transition"
                     >
                       <button
                         type="button"
@@ -1338,7 +1338,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                         type="button"
                         onClick={() => onDeleteMemory(mem.id)}
                         aria-label={`Remove memory: ${mem.text}`}
-                        className="p-0.5 rounded-full text-[#8FA5AB] hover:text-[#B85D43] hover:bg-white/70 transition cursor-pointer shrink-0"
+                        className="p-0.5 rounded-full text-sanctuary-subtle hover:text-sanctuary-amber-dark hover:bg-white/70 transition cursor-pointer shrink-0"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>

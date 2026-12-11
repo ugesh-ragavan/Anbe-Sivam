@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics';
 import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
@@ -10,10 +11,61 @@ import {
   type Auth,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+
+interface RuntimeFirebaseConfig {
+  apiKey?: string;
+  authDomain?: string;
+  projectId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  measurementId?: string;
+  firestoreDatabaseId?: string;
+}
+
+declare global {
+  interface Window {
+    __ANBESIVAM_FIREBASE_CONFIG__?: RuntimeFirebaseConfig;
+  }
+}
+
+const runtimeConfig =
+  (typeof window !== 'undefined' ? window.__ANBESIVAM_FIREBASE_CONFIG__ : undefined) || {};
+
+const envApiKey =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FIREBASE_API_KEY) ||
+  '';
+
+const resolvedApiKey = (runtimeConfig.apiKey || envApiKey || '').trim();
+export const isFirebaseApiKeyConfigured = Boolean(resolvedApiKey);
+
+const FIRESTORE_DATABASE_ID =
+  runtimeConfig.firestoreDatabaseId ||
+  'ai-studio-anbesivam-22fda578-7a5f-4554-af6c-a878f75bc3dd';
+
+const firebaseConfig = {
+  apiKey: resolvedApiKey || 'MISSING_FIREBASE_API_KEY',
+  authDomain: runtimeConfig.authDomain || 'anbesivam-9fc48.firebaseapp.com',
+  projectId: runtimeConfig.projectId || 'anbesivam-9fc48',
+  storageBucket: runtimeConfig.storageBucket || 'anbesivam-9fc48.firebasestorage.app',
+  messagingSenderId: runtimeConfig.messagingSenderId || '208808822517',
+  appId: runtimeConfig.appId || '1:208808822517:web:79917e7e67761be85127bc',
+  measurementId: runtimeConfig.measurementId || 'G-R5DNKPCQ3Y',
+};
 
 const app = initializeApp(firebaseConfig);
-export const firestoreDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const firestoreDb = getFirestore(app, FIRESTORE_DATABASE_ID);
+
+if (typeof window !== 'undefined' && isFirebaseApiKeyConfigured) {
+  void isAnalyticsSupported()
+    .then((supported) => {
+      if (supported) {
+        getAnalytics(app);
+      }
+    })
+    .catch(() => undefined);
+}
 
 let authInstance: Auth;
 try {
@@ -101,4 +153,6 @@ async function testConnection() {
   }
 }
 
-void testConnection();
+if (isFirebaseApiKeyConfigured) {
+  void testConnection();
+}

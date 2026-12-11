@@ -78,25 +78,25 @@ const FLOW_CONFIG: Array<{
     id: 'morning',
     label: 'Morning',
     subtitle: 'Fresh energy · gentle start',
-    icon: <Sunrise className="w-4 h-4 text-[#C9826B]" />,
+    icon: <Sunrise className="w-4 h-4 text-sanctuary-amber" />,
   },
   {
     id: 'afternoon',
     label: 'Afternoon',
     subtitle: 'Steady focus · main momentum',
-    icon: <Sun className="w-4 h-4 text-[#477C83]" />,
+    icon: <Sun className="w-4 h-4 text-sanctuary-pine" />,
   },
   {
     id: 'evening',
     label: 'Evening',
     subtitle: 'Wind-down · soft closure',
-    icon: <Moon className="w-4 h-4 text-[#234653]" />,
+    icon: <Moon className="w-4 h-4 text-sanctuary-deep" />,
   },
   {
     id: 'anytime',
     label: 'Anytime / Flexible',
     subtitle: 'Whenever energy opens up',
-    icon: <Clock className="w-4 h-4 text-[#58747D]" />,
+    icon: <Clock className="w-4 h-4 text-sanctuary-muted" />,
   },
 ];
 
@@ -351,13 +351,13 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
       {/* Header + Optimize My Day CTA */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#477C83]">
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-sanctuary-pine">
             Energy-Aligned Daily Flow · Zero Overdue Guilt
           </p>
-          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#234653] mt-1">
+          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-sanctuary-deep mt-1">
             Rhythm & Tasks
           </h1>
-          <p className="text-sm text-[#58747D] mt-1 max-w-2xl">
+          <p className="text-sm text-sanctuary-muted mt-1 max-w-2xl">
             Organize your day around natural energy windows, review tasks Anbu captured from chat, and protect your peace from overload.
           </p>
         </div>
@@ -366,12 +366,12 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
           type="button"
           onClick={handleOptimizeDay}
           disabled={optimizeLoading}
-          className="inline-flex items-center gap-2 self-start sm:self-auto rounded-full bg-[#234653] hover:bg-[#1B3741] disabled:opacity-60 text-[#F8F4EC] px-4 py-2.5 text-xs font-semibold shadow-sm transition"
+          className="inline-flex items-center gap-2 self-start sm:self-auto rounded-full bg-sanctuary-deep hover:bg-[#1B3741] disabled:opacity-60 text-sanctuary-light px-4 py-2.5 text-xs font-semibold shadow-sm transition"
         >
           {optimizeLoading ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
           ) : (
-            <Wand2 className="w-3.5 h-3.5 text-[#B9D0CE]" />
+            <Wand2 className="w-3.5 h-3.5 text-sanctuary-mist" />
           )}
           Optimize My Day with Anbu
         </button>
@@ -379,22 +379,22 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
 
       {/* Live Personality Nudge Preview Banner */}
       {localNudge && (
-        <div className="rounded-3xl border border-[#477C83]/35 bg-gradient-to-r from-[#F8F4EC] via-[#EEF5F4] to-[#F8F4EC] px-5 py-4 flex items-start justify-between gap-4 shadow-sm">
+        <div className="rounded-3xl border border-sanctuary-pine/35 bg-gradient-to-r from-sanctuary-paper via-[#EEF5F4] to-sanctuary-paper px-5 py-4 flex items-start justify-between gap-4 shadow-sm">
           <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-[#477C83]/15 text-[#234653] flex items-center justify-center shrink-0">
-              <Bell className="w-4 h-4 text-[#477C83]" />
+            <div className="w-9 h-9 rounded-2xl bg-sanctuary-pine/15 text-sanctuary-deep flex items-center justify-center shrink-0">
+              <Bell className="w-4 h-4 text-sanctuary-pine" />
             </div>
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#477C83]">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-sanctuary-pine">
                 Anbu Nudge · {TONE_META[localNudge.tone].label}
               </p>
-              <p className="text-sm text-[#234653] mt-0.5 leading-relaxed">{localNudge.text}</p>
+              <p className="text-sm text-sanctuary-deep mt-0.5 leading-relaxed">{localNudge.text}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setLocalNudge(null)}
-            className="p-1 text-[#58747D] hover:text-[#234653]"
+            className="p-1 text-sanctuary-muted hover:text-sanctuary-deep"
           >
             <X className="w-4 h-4" />
           </button>
@@ -403,12 +403,12 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
 
       {/* Overload Protection / AI Day Plan Card */}
       {optimizePlan && (
-        <div className="rounded-3xl border border-[#C9826B]/35 bg-[#FBF6EE] p-5 shadow-sm space-y-3">
+        <div className="rounded-3xl border border-sanctuary-amber/35 bg-[#FBF6EE] p-5 shadow-sm space-y-3">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
-              <Sparkles className="w-5 h-5 text-[#C9826B] shrink-0 mt-0.5" />
+              <Sparkles className="w-5 h-5 text-sanctuary-amber shrink-0 mt-0.5" />
               <div>
-                <h2 className="text-sm font-bold text-[#234653]">
+                <h2 className="text-sm font-bold text-sanctuary-deep">
                   {optimizePlan.overloaded
                     ? 'Overload Protection Active — Let’s Lighten Today'
                     : 'Your Paced Rhythm Plan'}
@@ -421,7 +421,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
             <button
               type="button"
               onClick={() => setOptimizePlan(null)}
-              className="p-1 text-[#6C848B] hover:text-[#234653]"
+              className="p-1 text-[#6C848B] hover:text-sanctuary-deep"
             >
               <X className="w-4 h-4" />
             </button>
@@ -435,7 +435,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
               <button
                 type="button"
                 onClick={handleApplyDeferrals}
-                className="rounded-full bg-[#C9826B] hover:bg-[#B47059] text-white px-4 py-1.5 text-xs font-semibold transition"
+                className="rounded-full bg-sanctuary-amber hover:bg-[#B47059] text-white px-4 py-1.5 text-xs font-semibold transition"
               >
                 Shift {optimizePlan.deferIds.length} to Tomorrow
               </button>
@@ -446,15 +446,15 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
 
       {/* SIVAM's Autonomous Capture Queue */}
       {captureQueue.length > 0 && (
-        <section className="rounded-3xl border border-[#477C83]/40 bg-[#EFF6F5] p-5 space-y-3 shadow-sm">
+        <section className="rounded-3xl border border-sanctuary-pine/40 bg-sanctuary-tint p-5 space-y-3 shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Inbox className="w-4 h-4 text-[#477C83]" />
-              <h2 className="text-sm font-bold text-[#234653]">
+              <Inbox className="w-4 h-4 text-sanctuary-pine" />
+              <h2 className="text-sm font-bold text-sanctuary-deep">
                 Anbu’s Autonomous Capture Queue ({captureQueue.length})
               </h2>
             </div>
-            <span className="text-[11px] font-medium text-[#58747D]">
+            <span className="text-[11px] font-medium text-sanctuary-muted">
               Captured silently from your chats · approve in 1 tap
             </span>
           </div>
@@ -466,14 +466,14 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
               return (
                 <div
                   key={item.id}
-                  className="rounded-2xl border border-[#B9D0CE] bg-white/95 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="rounded-2xl border border-sanctuary-mist bg-white/95 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div className="space-y-1 flex-1">
-                    <p className="text-sm font-semibold text-[#234653]">{item.title}</p>
+                    <p className="text-sm font-semibold text-sanctuary-deep">{item.title}</p>
                     {!isEditing ? (
-                      <p className="text-xs text-[#58747D]">
+                      <p className="text-xs text-sanctuary-muted">
                         {item.scheduledDay === 'tomorrow' ? 'Tomorrow' : 'Today'} · {item.flow} ·{' '}
-                        <span className="font-semibold text-[#477C83]">{pName}</span>
+                        <span className="font-semibold text-sanctuary-pine">{pName}</span>
                         {item.scheduledTime ? ` · ${item.scheduledTime}` : ''}
                       </p>
                     ) : (
@@ -481,7 +481,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                         <select
                           value={queueEditFlow}
                           onChange={(e) => setQueueEditFlow(e.target.value as RhythmFlow)}
-                          className="rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-2.5 py-1 text-xs text-[#234653]"
+                          className="rounded-xl border border-sanctuary-mist bg-sanctuary-paper px-2.5 py-1 text-xs text-sanctuary-deep"
                         >
                           <option value="morning">Morning</option>
                           <option value="afternoon">Afternoon</option>
@@ -491,7 +491,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                         <select
                           value={queueEditPillar}
                           onChange={(e) => setQueueEditPillar(e.target.value)}
-                          className="rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-2.5 py-1 text-xs text-[#234653]"
+                          className="rounded-xl border border-sanctuary-mist bg-sanctuary-paper px-2.5 py-1 text-xs text-sanctuary-deep"
                         >
                           {activePillars.map((p) => (
                             <option key={p.id} value={p.id}>
@@ -503,7 +503,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                           type="time"
                           value={queueEditTime}
                           onChange={(e) => setQueueEditTime(e.target.value)}
-                          className="rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-2.5 py-1 text-xs text-[#234653]"
+                          className="rounded-xl border border-sanctuary-mist bg-sanctuary-paper px-2.5 py-1 text-xs text-sanctuary-deep"
                         />
                       </div>
                     )}
@@ -521,7 +521,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                           });
                           setEditingQueueId(null);
                         }}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#477C83] text-white px-3.5 py-1.5 text-xs font-semibold"
+                        className="inline-flex items-center gap-1 rounded-full bg-sanctuary-pine text-white px-3.5 py-1.5 text-xs font-semibold"
                       >
                         <Check className="w-3.5 h-3.5" />
                         Save & Approve
@@ -531,7 +531,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                         <button
                           type="button"
                           onClick={() => onApproveQueuedTask(item.id)}
-                          className="inline-flex items-center gap-1 rounded-full bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3.5 py-1.5 text-xs font-semibold transition"
+                          className="inline-flex items-center gap-1 rounded-full bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-1.5 text-xs font-semibold transition"
                         >
                           <Check className="w-3.5 h-3.5" />
                           Approve
@@ -544,7 +544,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                             setQueueEditPillar(normalizePillarId(item.pillar));
                             setQueueEditTime(item.scheduledTime || '');
                           }}
-                          className="inline-flex items-center gap-1 rounded-full border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-white px-3 py-1.5 text-xs font-semibold text-[#234653]"
+                          className="inline-flex items-center gap-1 rounded-full border border-sanctuary-mist bg-sanctuary-paper hover:bg-white px-3 py-1.5 text-xs font-semibold text-sanctuary-deep"
                         >
                           <Edit3 className="w-3 h-3" />
                           Edit
@@ -554,7 +554,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                     <button
                       type="button"
                       onClick={() => onDeleteTask(item.id)}
-                      className="rounded-full px-2.5 py-1.5 text-xs font-semibold text-[#7A8F96] hover:text-[#B85D43]"
+                      className="rounded-full px-2.5 py-1.5 text-xs font-semibold text-[#7A8F96] hover:text-sanctuary-amber-dark"
                     >
                       Dismiss
                     </button>
@@ -569,13 +569,13 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
       {/* Natural-Language Bulk Task Entry + Quick Add */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Natural-Language Bulk Parser */}
-        <section className="rounded-3xl border border-[#B9D0CE]/80 bg-[#F8F4EC] p-5 space-y-3 shadow-sm">
+        <section className="rounded-3xl border border-sanctuary-mist/80 bg-sanctuary-paper p-5 space-y-3 shadow-sm">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-bold text-[#234653]">
+              <h2 className="text-sm font-bold text-sanctuary-deep">
                 Natural-Language Bulk Capture
               </h2>
-              <p className="text-xs text-[#58747D]">
+              <p className="text-xs text-sanctuary-muted">
                 Speak or type a brain-dump—Anbu sorts it into windows & matching pillars.
               </p>
             </div>
@@ -584,8 +584,8 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
               onClick={handleVoiceBulkDictation}
               className={`p-2 rounded-full border transition ${
                 isDictating
-                  ? 'border-[#C9826B] bg-[#C9826B]/15 text-[#9F553E]'
-                  : 'border-[#B9D0CE] bg-white text-[#234653] hover:bg-[#E9DCC8]/40'
+                  ? 'border-sanctuary-amber bg-sanctuary-amber/15 text-[#9F553E]'
+                  : 'border-sanctuary-mist bg-white text-sanctuary-deep hover:bg-sanctuary-dew/40'
               }`}
               title="Dictate tasks by voice"
             >
@@ -598,7 +598,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
             value={bulkText}
             onChange={(e) => setBulkText(e.target.value)}
             placeholder='e.g., "Call the bank tomorrow at 10 AM, 20-min walk this evening, and review my portfolio afternoon"'
-            className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653] placeholder:text-[#8CA2A8] focus:outline-none focus:border-[#477C83] resize-none"
+            className="w-full rounded-2xl border border-sanctuary-mist bg-white px-3.5 py-2.5 text-sm text-sanctuary-deep placeholder:text-[#8CA2A8] focus:outline-none focus:border-sanctuary-pine resize-none"
           />
 
           <div className="flex justify-end">
@@ -606,7 +606,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
               type="button"
               onClick={handleBulkParse}
               disabled={bulkLoading || !bulkText.trim()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#477C83] hover:bg-[#3A686E] disabled:opacity-55 text-[#F8F4EC] px-4 py-2 text-xs font-semibold transition"
+              className="inline-flex items-center gap-1.5 rounded-full bg-sanctuary-pine hover:bg-sanctuary-accent-hover disabled:opacity-55 text-sanctuary-light px-4 py-2 text-xs font-semibold transition"
             >
               {bulkLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -618,15 +618,15 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
           </div>
 
           {parsedBulk.length > 0 && (
-            <div className="pt-2 border-t border-[#B9D0CE]/60 space-y-2">
+            <div className="pt-2 border-t border-sanctuary-mist/60 space-y-2">
               {parsedBulk.map((pt, idx) => (
                 <div
                   key={idx}
-                  className="rounded-xl border border-[#B9D0CE] bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  className="rounded-xl border border-sanctuary-mist bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-semibold text-[#234653] truncate">{pt.title}</p>
-                    <p className="text-[#58747D]">
+                    <p className="font-semibold text-sanctuary-deep truncate">{pt.title}</p>
+                    <p className="text-sanctuary-muted">
                       {pt.scheduledDay} · {pt.flow} · {pillarNameById[pt.pillarId] || pt.pillarId}
                       {pt.scheduledTime ? ` · ${pt.scheduledTime}` : ''}
                     </p>
@@ -636,7 +636,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                     onClick={() =>
                       setParsedBulk((prev) => prev.filter((_, i) => i !== idx))
                     }
-                    className="text-[#8CA2A8] hover:text-[#B85D43]"
+                    className="text-[#8CA2A8] hover:text-sanctuary-amber-dark"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -645,7 +645,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
               <button
                 type="button"
                 onClick={handleConfirmBulkTasks}
-                className="w-full rounded-full bg-[#234653] text-[#F8F4EC] py-2 text-xs font-semibold"
+                className="w-full rounded-full bg-sanctuary-deep text-sanctuary-light py-2 text-xs font-semibold"
               >
                 Add {parsedBulk.length} Parsed Step{parsedBulk.length === 1 ? '' : 's'} to Rhythm
               </button>
@@ -656,11 +656,11 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
         {/* Quick Single Task Composer */}
         <form
           onSubmit={handleManualAdd}
-          className="rounded-3xl border border-[#B9D0CE]/80 bg-[#F8F4EC] p-5 space-y-3 shadow-sm"
+          className="rounded-3xl border border-sanctuary-mist/80 bg-sanctuary-paper p-5 space-y-3 shadow-sm"
         >
           <div>
-            <h2 className="text-sm font-bold text-[#234653]">Add a Gentle Step</h2>
-            <p className="text-xs text-[#58747D]">
+            <h2 className="text-sm font-bold text-sanctuary-deep">Add a Gentle Step</h2>
+            <p className="text-xs text-sanctuary-muted">
               Pair it with an energy window, Life Pillar, and Anbu reminder tone.
             </p>
           </div>
@@ -670,14 +670,14 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
             placeholder="What's one small thing you'd like to do?"
-            className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653] placeholder:text-[#8CA2A8] focus:outline-none focus:border-[#477C83]"
+            className="w-full rounded-2xl border border-sanctuary-mist bg-white px-3.5 py-2.5 text-sm text-sanctuary-deep placeholder:text-[#8CA2A8] focus:outline-none focus:border-sanctuary-pine"
           />
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             <select
               value={newFlow}
               onChange={(e) => setNewFlow(e.target.value as RhythmFlow)}
-              className="rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-2 text-xs text-[#234653]"
+              className="rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs text-sanctuary-deep"
             >
               <option value="morning">Morning</option>
               <option value="afternoon">Afternoon</option>
@@ -688,7 +688,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
             <select
               value={newPillar}
               onChange={(e) => setNewPillar(e.target.value)}
-              className="rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-2 text-xs text-[#234653]"
+              className="rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs text-sanctuary-deep"
             >
               {activePillars.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -700,7 +700,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
             <select
               value={newTone}
               onChange={(e) => setNewTone(e.target.value as ReminderTone)}
-              className="rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-2 text-xs text-[#234653]"
+              className="rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs text-sanctuary-deep"
             >
               <option value="mom_care">Mom Care</option>
               <option value="best_friend">Best Friend</option>
@@ -713,7 +713,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
               <select
                 value={newDay}
                 onChange={(e) => setNewDay(e.target.value as 'today' | 'tomorrow')}
-                className="rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-1.5 text-xs text-[#234653]"
+                className="rounded-xl border border-sanctuary-mist bg-white px-2.5 py-1.5 text-xs text-sanctuary-deep"
               >
                 <option value="today">Today</option>
                 <option value="tomorrow">Tomorrow</option>
@@ -723,14 +723,14 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                 value={newTime}
                 onChange={(e) => setNewTime(e.target.value)}
                 title="Optional reminder time"
-                className="rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-1.5 text-xs text-[#234653]"
+                className="rounded-xl border border-sanctuary-mist bg-white px-2.5 py-1.5 text-xs text-sanctuary-deep"
               />
             </div>
 
             <button
               type="submit"
               disabled={!newTitle.trim()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#234653] hover:bg-[#1A3640] disabled:opacity-50 text-[#F8F4EC] px-4 py-2 text-xs font-semibold transition"
+              className="inline-flex items-center gap-1.5 rounded-full bg-sanctuary-deep hover:bg-sanctuary-deep-hover disabled:opacity-50 text-sanctuary-light px-4 py-2 text-xs font-semibold transition"
             >
               <Plus className="w-3.5 h-3.5" />
               Add Step
@@ -741,7 +741,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
 
       {/* Pillar Filter Strip */}
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[#58747D] mr-1">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-sanctuary-muted mr-1">
           Filter Pillar:
         </span>
         <button
@@ -749,8 +749,8 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
           onClick={() => setPillarFilter('all')}
           className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
             pillarFilter === 'all'
-              ? 'bg-[#234653] text-[#F8F4EC]'
-              : 'bg-[#F8F4EC] border border-[#B9D0CE] text-[#234653] hover:bg-white'
+              ? 'bg-sanctuary-deep text-sanctuary-light'
+              : 'bg-sanctuary-paper border border-sanctuary-mist text-sanctuary-deep hover:bg-white'
           }`}
         >
           All Pillars
@@ -762,8 +762,8 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
             onClick={() => setPillarFilter(p.id)}
             className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
               pillarFilter === p.id
-                ? 'bg-[#477C83] text-[#F8F4EC]'
-                : 'bg-[#F8F4EC] border border-[#B9D0CE] text-[#234653] hover:bg-white'
+                ? 'bg-sanctuary-pine text-sanctuary-light'
+                : 'bg-sanctuary-paper border border-sanctuary-mist text-sanctuary-deep hover:bg-white'
             }`}
           >
             {p.name}
@@ -778,21 +778,21 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
           return (
             <section
               key={flow.id}
-              className="rounded-3xl border border-[#B9D0CE]/75 bg-[#F8F4EC]/95 p-5 space-y-3 shadow-sm"
+              className="rounded-3xl border border-sanctuary-mist/75 bg-sanctuary-paper/95 p-5 space-y-3 shadow-sm"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-white border border-[#B9D0CE]/70 flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-xl bg-white border border-sanctuary-mist/70 flex items-center justify-center">
                     {flow.icon}
                   </div>
                   <div>
-                    <h3 className="font-serif text-xl font-semibold text-[#234653]">
+                    <h3 className="font-serif text-xl font-semibold text-sanctuary-deep">
                       {flow.label}
                     </h3>
                     <p className="text-[11px] text-[#668087]">{flow.subtitle}</p>
                   </div>
                 </div>
-                <span className="text-xs font-semibold text-[#58747D]">
+                <span className="text-xs font-semibold text-sanctuary-muted">
                   {items.filter((i) => i.completed).length}/{items.length}
                 </span>
               </div>
@@ -813,8 +813,8 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                         key={task.id}
                         className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
                           isPriority
-                            ? 'border-[#477C83] bg-[#EFF7F6] shadow-xs'
-                            : 'border-[#B9D0CE]/70 bg-white/90'
+                            ? 'border-sanctuary-pine bg-[#EFF7F6] shadow-xs'
+                            : 'border-sanctuary-mist/70 bg-white/90'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2.5">
@@ -824,7 +824,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                             className="flex items-start gap-2.5 text-left flex-1 min-w-0"
                           >
                             {task.completed ? (
-                              <CheckCircle2 className="w-4 h-4 text-[#477C83] shrink-0 mt-0.5" />
+                              <CheckCircle2 className="w-4 h-4 text-sanctuary-pine shrink-0 mt-0.5" />
                             ) : (
                               <Circle className="w-4 h-4 text-[#93B0B3] shrink-0 mt-0.5" />
                             )}
@@ -833,16 +833,16 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                                 className={`text-sm leading-snug ${
                                   task.completed
                                     ? 'line-through text-[#83999F]'
-                                    : 'font-medium text-[#234653]'
+                                    : 'font-medium text-sanctuary-deep'
                                 }`}
                               >
                                 {task.title}
                               </p>
                               <div className="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-[#5F7B83]">
-                                <span className="font-semibold text-[#477C83]">{pName}</span>
+                                <span className="font-semibold text-sanctuary-pine">{pName}</span>
                                 {task.scheduledTime && <span>· {task.scheduledTime}</span>}
                                 {isPriority && (
-                                  <span className="font-bold text-[#234653]">
+                                  <span className="font-bold text-sanctuary-deep">
                                     · Anbu Top Focus
                                   </span>
                                 )}
@@ -858,7 +858,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                           <button
                             type="button"
                             onClick={() => onDeleteTask(task.id)}
-                            className="p-1 text-[#90A6AC] hover:text-[#B85D43]"
+                            className="p-1 text-[#90A6AC] hover:text-sanctuary-amber-dark"
                             aria-label="Delete task"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -876,7 +876,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                                     reminderTone: e.target.value as ReminderTone,
                                   })
                                 }
-                                className="rounded-lg border border-[#D4E2E1] bg-[#F8F4EC] px-2 py-1 text-[11px] font-medium text-[#234653]"
+                                className="rounded-lg border border-sanctuary-border bg-sanctuary-paper px-2 py-1 text-[11px] font-medium text-sanctuary-deep"
                                 title="Choose Anbu reminder voice"
                               >
                                 <option value="mom_care">Mom Care</option>
@@ -886,7 +886,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handlePreviewNudge(task)}
-                                className="p-1.5 rounded-lg border border-[#D4E2E1] bg-white hover:bg-[#E9DCC8]/40 text-[#477C83]"
+                                className="p-1.5 rounded-lg border border-sanctuary-border bg-white hover:bg-sanctuary-dew/40 text-sanctuary-pine"
                                 title="Hear/preview this nudge"
                               >
                                 <Bell className="w-3 h-3" />
@@ -897,16 +897,16 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleSnoozeWithFeedback(task)}
-                                className="inline-flex items-center gap-1 rounded-full border border-[#D4E2E1] bg-[#F8F4EC] hover:bg-[#E9DCC8]/60 px-2.5 py-1 text-[11px] font-semibold text-[#234653]"
+                                className="inline-flex items-center gap-1 rounded-full border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-dew/60 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-deep"
                               >
-                                <AlarmClock className="w-3 h-3 text-[#C9826B]" />
+                                <AlarmClock className="w-3 h-3 text-sanctuary-amber" />
                                 Snooze
                               </button>
                               {task.flow !== 'evening' && (
                                 <button
                                   type="button"
                                   onClick={() => onUpdateTask(task.id, { flow: 'evening' })}
-                                  className="rounded-full border border-[#D4E2E1] bg-white hover:bg-[#E9DCC8]/50 px-2.5 py-1 text-[11px] font-medium text-[#47646D]"
+                                  className="rounded-full border border-sanctuary-border bg-white hover:bg-sanctuary-dew/50 px-2.5 py-1 text-[11px] font-medium text-[#47646D]"
                                 >
                                   Move to Evening
                                 </button>
@@ -916,7 +916,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                                 onClick={() =>
                                   onUpdateTask(task.id, { scheduledDay: 'tomorrow' })
                                 }
-                                className="inline-flex items-center gap-1 rounded-full border border-[#D4E2E1] bg-white hover:bg-[#E9DCC8]/50 px-2.5 py-1 text-[11px] font-medium text-[#47646D]"
+                                className="inline-flex items-center gap-1 rounded-full border border-sanctuary-border bg-white hover:bg-sanctuary-dew/50 px-2.5 py-1 text-[11px] font-medium text-[#47646D]"
                               >
                                 Shift to tomorrow
                                 <ArrowRight className="w-3 h-3" />
@@ -939,8 +939,8 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
         <section className="rounded-3xl border border-[#DFCEB5] bg-[#FBF7F0] p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <CalendarClock className="w-4 h-4 text-[#C9826B]" />
-              <h2 className="font-serif text-xl font-semibold text-[#234653]">
+              <CalendarClock className="w-4 h-4 text-sanctuary-amber" />
+              <h2 className="font-serif text-xl font-semibold text-sanctuary-deep">
                 Resting for Tomorrow ({tomorrowTasks.length})
               </h2>
             </div>
@@ -955,7 +955,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                   className="rounded-2xl border border-[#E5D7C2] bg-white/90 px-4 py-3 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#234653] truncate">{task.title}</p>
+                    <p className="text-sm font-medium text-sanctuary-deep truncate">{task.title}</p>
                     <p className="text-[11px] text-[#668087]">
                       {task.flow} · {pName}
                       {task.scheduledTime ? ` · ${task.scheduledTime}` : ''}
@@ -965,14 +965,14 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                     <button
                       type="button"
                       onClick={() => onUpdateTask(task.id, { scheduledDay: 'today' })}
-                      className="rounded-full border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-white px-3 py-1 text-[11px] font-semibold text-[#234653]"
+                      className="rounded-full border border-sanctuary-mist bg-sanctuary-paper hover:bg-white px-3 py-1 text-[11px] font-semibold text-sanctuary-deep"
                     >
                       Bring to today
                     </button>
                     <button
                       type="button"
                       onClick={() => onDeleteTask(task.id)}
-                      className="p-1 text-[#90A6AC] hover:text-[#B85D43]"
+                      className="p-1 text-[#90A6AC] hover:text-sanctuary-amber-dark"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -985,16 +985,16 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
       )}
 
       {/* Daily Anchors (Gentle Habit Consistency — Days Practiced This Week) */}
-      <section className="rounded-3xl border border-[#B9D0CE]/80 bg-[#F8F4EC] p-5 sm:p-6 space-y-4 shadow-sm">
+      <section className="rounded-3xl border border-sanctuary-mist/80 bg-sanctuary-paper p-5 sm:p-6 space-y-4 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Flame className="w-4 h-4 text-[#477C83]" />
-              <h2 className="font-serif text-2xl font-semibold text-[#234653]">
+              <Flame className="w-4 h-4 text-sanctuary-pine" />
+              <h2 className="font-serif text-2xl font-semibold text-sanctuary-deep">
                 Daily Anchors
               </h2>
             </div>
-            <p className="text-xs text-[#58747D] mt-0.5">
+            <p className="text-xs text-sanctuary-muted mt-0.5">
               Gentle recurring rituals tracked by days practiced this week—never brittle streak resets.
             </p>
           </div>
@@ -1011,7 +1011,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
             return (
               <div
                 key={anchor.id}
-                className="rounded-2xl border border-[#B9D0CE]/75 bg-white/90 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                className="rounded-2xl border border-sanctuary-mist/75 bg-white/90 p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
               >
                 <div className="flex items-start gap-3">
                   <button
@@ -1019,19 +1019,19 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                     onClick={() => onToggleAnchorDate(anchor.id, todayIso)}
                     className={`mt-0.5 w-6 h-6 rounded-full border flex items-center justify-center shrink-0 transition ${
                       doneToday
-                        ? 'bg-[#477C83] border-[#477C83] text-white'
-                        : 'border-[#9BB8B9] text-transparent hover:border-[#477C83]'
+                        ? 'bg-sanctuary-pine border-sanctuary-pine text-white'
+                        : 'border-[#9BB8B9] text-transparent hover:border-sanctuary-pine'
                     }`}
                     title="Mark practiced today"
                   >
                     <Check className="w-3.5 h-3.5" />
                   </button>
                   <div>
-                    <p className="text-sm font-semibold text-[#234653]">{anchor.title}</p>
-                    <p className="text-xs text-[#58747D] mt-0.5">
-                      <span className="font-semibold text-[#477C83]">{pName}</span> ·{' '}
+                    <p className="text-sm font-semibold text-sanctuary-deep">{anchor.title}</p>
+                    <p className="text-xs text-sanctuary-muted mt-0.5">
+                      <span className="font-semibold text-sanctuary-pine">{pName}</span> ·{' '}
                       {anchor.frequency} ·{' '}
-                      <span className="font-medium text-[#234653]">
+                      <span className="font-medium text-sanctuary-deep">
                         Practiced {practicedThisWeek} {practicedThisWeek === 1 ? 'day' : 'days'} this week
                       </span>
                     </p>
@@ -1049,10 +1049,10 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                           onClick={() => onToggleAnchorDate(anchor.id, d.iso)}
                           className={`w-8 h-8 rounded-xl text-[11px] font-semibold border transition flex flex-col items-center justify-center ${
                             active
-                              ? 'bg-[#477C83] border-[#477C83] text-white'
+                              ? 'bg-sanctuary-pine border-sanctuary-pine text-white'
                               : d.isToday
-                              ? 'bg-[#E9DCC8]/65 border-[#C9826B]/60 text-[#234653]'
-                              : 'bg-[#F8F4EC] border-[#D4E2E1] text-[#6D858C] hover:border-[#477C83]'
+                              ? 'bg-sanctuary-dew/65 border-sanctuary-amber/60 text-sanctuary-deep'
+                              : 'bg-sanctuary-paper border-sanctuary-border text-[#6D858C] hover:border-sanctuary-pine'
                           }`}
                           title={`${d.label} (${d.iso})`}
                         >
@@ -1064,7 +1064,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
                   <button
                     type="button"
                     onClick={() => onDeleteAnchor(anchor.id)}
-                    className="p-1.5 text-[#90A6AC] hover:text-[#B85D43]"
+                    className="p-1.5 text-[#90A6AC] hover:text-sanctuary-amber-dark"
                     aria-label="Delete daily anchor"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -1078,19 +1078,19 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
         {/* Add Daily Anchor Form */}
         <form
           onSubmit={handleCreateAnchor}
-          className="pt-2 border-t border-[#B9D0CE]/60 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+          className="pt-2 border-t border-sanctuary-mist/60 flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
         >
           <input
             type="text"
             value={anchorTitle}
             onChange={(e) => setAnchorTitle(e.target.value)}
             placeholder="Add a gentle anchor (e.g., 10-min sunset walk, stretch before bed)"
-            className="flex-1 rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2 text-xs text-[#234653] placeholder:text-[#8CA2A8] focus:outline-none focus:border-[#477C83]"
+            className="flex-1 rounded-2xl border border-sanctuary-mist bg-white px-3.5 py-2 text-xs text-sanctuary-deep placeholder:text-[#8CA2A8] focus:outline-none focus:border-sanctuary-pine"
           />
           <select
             value={anchorPillar}
             onChange={(e) => setAnchorPillar(e.target.value)}
-            className="rounded-2xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs text-[#234653]"
+            className="rounded-2xl border border-sanctuary-mist bg-white px-3 py-2 text-xs text-sanctuary-deep"
           >
             {activePillars.map((p) => (
               <option key={p.id} value={p.id}>
@@ -1101,7 +1101,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
           <select
             value={anchorFreq}
             onChange={(e) => setAnchorFreq(e.target.value as 'daily' | 'weekly')}
-            className="rounded-2xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs text-[#234653]"
+            className="rounded-2xl border border-sanctuary-mist bg-white px-3 py-2 text-xs text-sanctuary-deep"
           >
             <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
@@ -1109,7 +1109,7 @@ export const RhythmTasksPage: React.FC<RhythmTasksPageProps> = ({
           <button
             type="submit"
             disabled={!anchorTitle.trim()}
-            className="rounded-full bg-[#234653] hover:bg-[#1A3640] disabled:opacity-50 text-[#F8F4EC] px-4 py-2 text-xs font-semibold transition"
+            className="rounded-full bg-sanctuary-deep hover:bg-sanctuary-deep-hover disabled:opacity-50 text-sanctuary-light px-4 py-2 text-xs font-semibold transition"
           >
             Add Anchor
           </button>

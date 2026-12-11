@@ -167,6 +167,18 @@ export interface AdminUserRecord {
   updatedAt: string;
 }
 
+export type UiThemeId =
+  | 'coastal_calm'
+  | 'twilight_lavender'
+  | 'berry_rose'
+  | 'matcha_cream'
+  | 'plum_sage'
+  | 'mint_coral'
+  | 'sunset_coast'
+  | 'midnight_ember'
+  | 'peach_oat'
+  | 'obsidian_crimson';
+
 export interface CompanionSettings {
   voiceName: string;
   speechLanguage: 'auto' | 'ta-IN' | 'en-IN' | 'en-US';
@@ -181,6 +193,7 @@ export interface CompanionSettings {
   askPermissionBeforeAdvice: boolean;
   reducedMotion?: boolean;
   themePreference?: 'dark' | 'light';
+  uiTheme?: UiThemeId;
   customRivUrl?: string;
   customGlbUrl?: string;
   personaCalibration?: PersonaCalibration;

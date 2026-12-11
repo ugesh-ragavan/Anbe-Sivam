@@ -14,6 +14,12 @@ service cloud.firestore {
     function isValidCodeId(codeId) {
       return codeId is string && codeId.size() >= 4 && codeId.size() <= 32 && codeId.matches('^[A-Z0-9\\-]+$');
     }
+    function isValidEmailId(emailId) {
+      return emailId is string
+        && emailId.size() >= 5
+        && emailId.size() <= 200
+        && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
     function incoming() {
       return request.resource.data;
     }
@@ -29,13 +35,16 @@ service cloud.firestore {
           request.auth.token.get('email_verified', false) == true
           || (
             'firebase' in request.auth.token
-            && request.auth.token.firebase.get('sign_in_provider', '') == 'password'
+            && request.auth.token.firebase.sign_in_provider == 'password'
           )
         );
     }
+    function authEmailLower() {
+      return request.auth.token.get('email', '').lower();
+    }
     function isBootstrapAdmin() {
       return isSignedIn()
-        && request.auth.token.get('email', '') == 'its.me.ugesh@gmail.com'
+        && authEmailLower() == 'its.me.ugesh@gmail.com'
         && request.auth.token.get('email_verified', false) == true;
     }
     function isAdmin() {
@@ -54,6 +63,14 @@ service cloud.firestore {
     function isActiveUserDoc(userId) {
       return exists(/databases/$(database)/documents/users/$(userId))
         && get(/databases/$(database)/documents/users/$(userId)).data.get('disabled', false) == false;
+    }
+    function isEmailUnclaimedOrOwned(emailStr) {
+      return emailStr is string
+        && isValidEmailId(emailStr.lower())
+        && (
+          !exists(/databases/$(database)/documents/registeredEmails/$(emailStr.lower()))
+          || get(/databases/$(database)/documents/registeredEmails/$(emailStr.lower())).data.ownerId == request.auth.uid
+        );
     }
     function isOptionalStringOrNull(data, field, maxLen) {
       return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
@@ -111,6 +128,13 @@ service cloud.firestore {
     }
 
     // Entity Validation Blueprints (Pillar 2)
+    function isValidRegisteredEmail(data) {
+      return data.keys().hasAll(['ownerId', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'createdAt'])
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.createdAt is timestamp;
+    }
+
     function isValidActivationCode(data, codeId) {
       return data.keys().hasAll([
           'code', 'label', 'createdBy', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt'
@@ -247,7 +271,24 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // 0. Admin-Issued Activation Codes (Lookup by exact ID only; Admin manages full list)
+    // 0A. Unique Registered Email Registry (Blocks duplicate email registration across UIDs without leaking other emails)
+    match /registeredEmails/{emailId} {
+      allow get: if isVerifiedUser()
+        && isValidEmailId(emailId)
+        && (authEmailLower() == emailId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidEmailId(emailId)
+        && authEmailLower() == emailId
+        && !exists(/databases/$(database)/documents/registeredEmails/$(emailId))
+        && isValidRegisteredEmail(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidEmailId(emailId);
+    }
+
+    // 0B. Admin-Issued Activation Codes (Lookup by exact ID only; Admin manages full list)
     match /activationCodes/{codeId} {
       allow get: if isVerifiedUser() && isValidCodeId(codeId);
       allow list: if isAdmin();
@@ -301,6 +342,8 @@ service cloud.firestore {
       allow create: if isOwner(userId)
         && isValidId(userId)
         && isValidUserWorkspace(incoming(), userId)
+        && incoming().email.lower() == authEmailLower()
+        && isEmailUnclaimedOrOwned(incoming().email)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && incoming().get('disabled', false) == false
@@ -318,10 +361,11 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Owner updates Profile & Disclosure (only while not disabled)
+          // Action 1: Owner updates Profile & Disclosure (email immutable / locked to auth email, only while not disabled)
           (
             isOwner(userId)
             && existing().get('disabled', false) == false
+            && incoming().email.lower() == existing().email.lower()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'email', 'adultConfirmed', 'disclosureAcceptedAt',
               'countryCode', 'preferredLanguage', 'onboardingCompleted', 'updatedAt'
@@ -357,7 +401,7 @@ service cloud.firestore {
           (
             isAdmin()
             && userId != request.auth.uid
-            && existing().email != 'its.me.ugesh@gmail.com'
+            && existing().email.lower() != 'its.me.ugesh@gmail.com'
             && incoming().diff(existing()).affectedKeys().hasOnly(['disabled', 'activated', 'role', 'updatedAt'])
           )
         );

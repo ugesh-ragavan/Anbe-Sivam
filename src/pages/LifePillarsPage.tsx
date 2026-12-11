@@ -72,22 +72,22 @@ interface LifePillarsPageProps {
 
 const PULSE_STYLES: Record<PillarPulse, { bg: string; text: string; dot: string }> = {
   Thriving: {
-    bg: 'bg-[#477C83]/14 border-[#477C83]/30',
-    text: 'text-[#234653]',
-    dot: 'bg-[#477C83]',
+    bg: 'bg-sanctuary-pine/14 border-sanctuary-pine/30',
+    text: 'text-sanctuary-deep',
+    dot: 'bg-sanctuary-pine',
   },
   Steady: {
-    bg: 'bg-[#B9D0CE]/35 border-[#8FB2B1]/45',
+    bg: 'bg-sanctuary-mist/35 border-[#8FB2B1]/45',
     text: 'text-[#2F535D]',
     dot: 'bg-[#5F8E93]',
   },
   'Needs Care': {
-    bg: 'bg-[#C9826B]/14 border-[#C9826B]/30',
+    bg: 'bg-sanctuary-amber/14 border-sanctuary-amber/30',
     text: 'text-[#8E5340]',
-    dot: 'bg-[#C9826B]',
+    dot: 'bg-sanctuary-amber',
   },
   Quiet: {
-    bg: 'bg-[#E9DCC8]/55 border-[#D6C5AA]',
+    bg: 'bg-sanctuary-dew/55 border-[#D6C5AA]',
     text: 'text-[#6A6358]',
     dot: 'bg-[#9A8F7E]',
   },
@@ -345,13 +345,13 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#477C83]">
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-sanctuary-pine">
             Zero-Guilt Life Architecture
           </p>
-          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#234653] mt-1">
+          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-sanctuary-deep mt-1">
             Life Pillars
           </h1>
-          <p className="text-sm text-[#58747D] mt-1 max-w-2xl">
+          <p className="text-sm text-sanctuary-muted mt-1 max-w-2xl">
             Career, Health, and Mind anchor your foundation—add any personal pillar like Finance,
             Hobbies, or Relationships and Anbu will weave it into your daily rhythm automatically.
           </p>
@@ -361,15 +361,15 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('rhythm')}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-white px-4 py-2 text-xs font-semibold text-[#234653] transition"
+            className="inline-flex items-center gap-1.5 rounded-full border border-sanctuary-mist bg-sanctuary-paper hover:bg-white px-4 py-2 text-xs font-semibold text-sanctuary-deep transition"
           >
-            <Compass className="w-3.5 h-3.5 text-[#477C83]" />
+            <Compass className="w-3.5 h-3.5 text-sanctuary-pine" />
             Open Rhythm & Tasks
           </button>
           <button
             type="button"
             onClick={() => setShowAddPillar((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#234653] hover:bg-[#1B3741] text-[#F8F4EC] px-4 py-2 text-xs font-semibold shadow-sm transition"
+            className="inline-flex items-center gap-1.5 rounded-full bg-sanctuary-deep hover:bg-[#1B3741] text-sanctuary-light px-4 py-2 text-xs font-semibold shadow-sm transition"
           >
             <Plus className="w-3.5 h-3.5" />
             Add Pillar
@@ -378,34 +378,34 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
       </div>
 
       {/* Holistic Balance Insight (Gemini 2.5 Flash) */}
-      <div className="rounded-3xl border border-[#B9D0CE]/80 bg-gradient-to-br from-[#F8F4EC] via-[#F2F7F6] to-[#E9DCC8]/45 p-5 sm:p-6 shadow-sm">
+      <div className="rounded-3xl border border-sanctuary-mist/80 bg-gradient-to-br from-sanctuary-paper via-[#F2F7F6] to-sanctuary-dew/45 p-5 sm:p-6 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#477C83]/15 border border-[#477C83]/25 flex items-center justify-center text-[#234653] shrink-0">
-              <Sparkles className="w-5 h-5 text-[#477C83]" />
+            <div className="w-10 h-10 rounded-2xl bg-sanctuary-pine/15 border border-sanctuary-pine/25 flex items-center justify-center text-sanctuary-deep shrink-0">
+              <Sparkles className="w-5 h-5 text-sanctuary-pine" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm font-bold text-[#234653]">
+                <h2 className="text-sm font-bold text-sanctuary-deep">
                   Anbu’s Holistic Balance Insight
                 </h2>
-                <span className="text-[11px] font-medium text-[#58747D]">
+                <span className="text-[11px] font-medium text-sanctuary-muted">
                   · {activePillars.length} active pillars in sync
                 </span>
               </div>
               {balanceInsight ? (
                 <div className="mt-2 space-y-1.5">
-                  <p className="text-sm text-[#234653] leading-relaxed">
+                  <p className="text-sm text-sanctuary-deep leading-relaxed">
                     {balanceInsight.observation}
                   </p>
                   {balanceInsight.gentleAdjustment && (
-                    <p className="text-xs font-medium text-[#477C83]">
+                    <p className="text-xs font-medium text-sanctuary-pine">
                       Gentle suggestion: {balanceInsight.gentleAdjustment}
                     </p>
                   )}
                 </div>
               ) : (
-                <p className="text-sm text-[#58747D] mt-1.5 leading-relaxed">
+                <p className="text-sm text-sanctuary-muted mt-1.5 leading-relaxed">
                   Tap refresh to let Anbu read the rhythm across all your Core and Custom Pillars—spotting quiet wins or areas that deserve gentle care, without guilt.
                 </p>
               )}
@@ -416,12 +416,12 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
             type="button"
             onClick={handleRefreshBalance}
             disabled={balanceLoading}
-            className="inline-flex items-center gap-1.5 self-start shrink-0 rounded-full border border-[#477C83]/35 bg-white/80 hover:bg-white px-3.5 py-2 text-xs font-semibold text-[#234653] disabled:opacity-60 transition"
+            className="inline-flex items-center gap-1.5 self-start shrink-0 rounded-full border border-sanctuary-pine/35 bg-white/80 hover:bg-white px-3.5 py-2 text-xs font-semibold text-sanctuary-deep disabled:opacity-60 transition"
           >
             {balanceLoading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#477C83]" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-sanctuary-pine" />
             ) : (
-              <RefreshCw className="w-3.5 h-3.5 text-[#477C83]" />
+              <RefreshCw className="w-3.5 h-3.5 text-sanctuary-pine" />
             )}
             {balanceInsight ? 'Refresh Insight' : 'Sense Balance'}
           </button>
@@ -432,21 +432,21 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
       {showAddPillar && (
         <form
           onSubmit={handleCreateCustomPillar}
-          className="rounded-3xl border border-[#477C83]/35 bg-[#F8F4EC] p-5 sm:p-6 shadow-md space-y-4"
+          className="rounded-3xl border border-sanctuary-pine/35 bg-sanctuary-paper p-5 sm:p-6 shadow-md space-y-4"
         >
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="font-serif text-xl font-semibold text-[#234653]">
+              <h3 className="font-serif text-xl font-semibold text-sanctuary-deep">
                 Create a Custom Life Pillar
               </h3>
-              <p className="text-xs text-[#58747D] mt-0.5">
+              <p className="text-xs text-sanctuary-muted mt-0.5">
                 Immediately available in Anbu chat, Rhythm & Tasks, and Journal reflections.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setShowAddPillar(false)}
-              className="p-1.5 rounded-full text-[#58747D] hover:bg-[#E9DCC8]/60"
+              className="p-1.5 rounded-full text-sanctuary-muted hover:bg-sanctuary-dew/60"
               aria-label="Close add pillar form"
             >
               <X className="w-4 h-4" />
@@ -467,7 +467,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                   setNewIntention(preset.intention);
                   setNewFocusText(preset.focusAreas);
                 }}
-                className="rounded-xl border border-[#B9D0CE] bg-white/80 hover:bg-[#E9DCC8]/40 px-3 py-1.5 text-xs font-medium text-[#234653] transition"
+                className="rounded-xl border border-sanctuary-mist bg-white/80 hover:bg-sanctuary-dew/40 px-3 py-1.5 text-xs font-medium text-sanctuary-deep transition"
               >
                 + {preset.name}
               </button>
@@ -476,7 +476,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#58747D] mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-sanctuary-muted mb-1">
                 Pillar Title
               </label>
               <input
@@ -485,11 +485,11 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="e.g., Finance, Hobbies, Relationships"
-                className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653] placeholder:text-[#8DA3AA] focus:outline-none focus:border-[#477C83]"
+                className="w-full rounded-2xl border border-sanctuary-mist bg-white px-3.5 py-2.5 text-sm text-sanctuary-deep placeholder:text-[#8DA3AA] focus:outline-none focus:border-sanctuary-pine"
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-[#58747D] mb-1">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-sanctuary-muted mb-1">
                 Focus Areas (comma separated, optional)
               </label>
               <input
@@ -497,13 +497,13 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                 value={newFocusText}
                 onChange={(e) => setNewFocusText(e.target.value)}
                 placeholder="e.g., Savings, Monthly check-in, Debt-free calm"
-                className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653] placeholder:text-[#8DA3AA] focus:outline-none focus:border-[#477C83]"
+                className="w-full rounded-2xl border border-sanctuary-mist bg-white px-3.5 py-2.5 text-sm text-sanctuary-deep placeholder:text-[#8DA3AA] focus:outline-none focus:border-sanctuary-pine"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-[#58747D] mb-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-sanctuary-muted mb-1">
               Core Intention / Purpose
             </label>
             <textarea
@@ -511,7 +511,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
               value={newIntention}
               onChange={(e) => setNewIntention(e.target.value)}
               placeholder="What does caring for this part of your life feel like?"
-              className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-3.5 py-2.5 text-sm text-[#234653] placeholder:text-[#8DA3AA] focus:outline-none focus:border-[#477C83] resize-none"
+              className="w-full rounded-2xl border border-sanctuary-mist bg-white px-3.5 py-2.5 text-sm text-sanctuary-deep placeholder:text-[#8DA3AA] focus:outline-none focus:border-sanctuary-pine resize-none"
             />
           </div>
 
@@ -519,13 +519,13 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
             <button
               type="button"
               onClick={() => setShowAddPillar(false)}
-              className="rounded-full px-4 py-2 text-xs font-semibold text-[#58747D] hover:bg-[#E9DCC8]/50"
+              className="rounded-full px-4 py-2 text-xs font-semibold text-sanctuary-muted hover:bg-sanctuary-dew/50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="rounded-full bg-[#477C83] hover:bg-[#3A686E] text-[#F8F4EC] px-5 py-2 text-xs font-semibold shadow-sm transition"
+              className="rounded-full bg-sanctuary-pine hover:bg-sanctuary-accent-hover text-sanctuary-light px-5 py-2 text-xs font-semibold shadow-sm transition"
             >
               Save Pillar
             </button>
@@ -553,25 +553,25 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
           return (
             <section
               key={pillar.id}
-              className="rounded-3xl border border-[#B9D0CE]/75 bg-[#F8F4EC]/95 p-5 sm:p-6 shadow-sm flex flex-col justify-between gap-5"
+              className="rounded-3xl border border-sanctuary-mist/75 bg-sanctuary-paper/95 p-5 sm:p-6 shadow-sm flex flex-col justify-between gap-5"
             >
               <div className="space-y-4">
                 {/* Card Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-[#234653] text-[#F8F4EC] flex items-center justify-center shrink-0">
+                    <div className="w-10 h-10 rounded-2xl bg-sanctuary-deep text-sanctuary-light flex items-center justify-center shrink-0">
                       {getPillarIcon(pillar.id)}
                     </div>
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="font-serif text-2xl font-semibold text-[#234653]">
+                        <h3 className="font-serif text-2xl font-semibold text-sanctuary-deep">
                           {pillar.name}
                         </h3>
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#58747D]">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-muted">
                           {pillar.isCore ? 'Core Pillar' : 'Custom Pillar'}
                         </span>
                       </div>
-                      <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide bg-white/70 border-[#B9D0CE]">
+                      <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide bg-white/70 border-sanctuary-mist">
                         <span className={`w-1.5 h-1.5 rounded-full ${pulseStyle.dot}`} />
                         <span className={pulseStyle.text}>Pulse: {metric.pulse}</span>
                       </div>
@@ -582,16 +582,16 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                     <button
                       type="button"
                       onClick={() => openShapeWithAnbu(pillar)}
-                      className="inline-flex items-center gap-1 rounded-full bg-[#477C83]/12 hover:bg-[#477C83]/20 text-[#234653] px-3 py-1.5 text-xs font-semibold transition"
+                      className="inline-flex items-center gap-1 rounded-full bg-sanctuary-pine/12 hover:bg-sanctuary-pine/20 text-sanctuary-deep px-3 py-1.5 text-xs font-semibold transition"
                       title="Break down a broad goal with Anbu"
                     >
-                      <Wand2 className="w-3.5 h-3.5 text-[#477C83]" />
+                      <Wand2 className="w-3.5 h-3.5 text-sanctuary-pine" />
                       Shape with Anbu
                     </button>
                     <button
                       type="button"
                       onClick={() => startEditPillar(pillar)}
-                      className="p-1.5 rounded-full text-[#58747D] hover:bg-[#E9DCC8]/60 hover:text-[#234653]"
+                      className="p-1.5 rounded-full text-sanctuary-muted hover:bg-sanctuary-dew/60 hover:text-sanctuary-deep"
                       title="Edit pillar intention"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
@@ -600,7 +600,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                       <button
                         type="button"
                         onClick={() => onToggleArchivePillar(pillar.id)}
-                        className="p-1.5 rounded-full text-[#58747D] hover:bg-[#E9DCC8]/60 hover:text-[#8E5340]"
+                        className="p-1.5 rounded-full text-sanctuary-muted hover:bg-sanctuary-dew/60 hover:text-[#8E5340]"
                         title="Archive custom pillar"
                       >
                         <Archive className="w-3.5 h-3.5" />
@@ -611,13 +611,13 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
 
                 {/* Inline Edit Form or Intention Display */}
                 {isEditing ? (
-                  <div className="rounded-2xl border border-[#477C83]/30 bg-white/90 p-3.5 space-y-2.5">
+                  <div className="rounded-2xl border border-sanctuary-pine/30 bg-white/90 p-3.5 space-y-2.5">
                     {!pillar.isCore && (
                       <input
                         type="text"
                         value={editName}
                         onChange={(e) => setEditName(e.target.value)}
-                        className="w-full rounded-xl border border-[#B9D0CE] px-3 py-1.5 text-sm font-medium text-[#234653]"
+                        className="w-full rounded-xl border border-sanctuary-mist px-3 py-1.5 text-sm font-medium text-sanctuary-deep"
                         placeholder="Pillar title"
                       />
                     )}
@@ -625,28 +625,28 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                       rows={2}
                       value={editIntention}
                       onChange={(e) => setEditIntention(e.target.value)}
-                      className="w-full rounded-xl border border-[#B9D0CE] px-3 py-1.5 text-xs text-[#234653] resize-none"
+                      className="w-full rounded-xl border border-sanctuary-mist px-3 py-1.5 text-xs text-sanctuary-deep resize-none"
                       placeholder="Core intention"
                     />
                     <input
                       type="text"
                       value={editFocusText}
                       onChange={(e) => setEditFocusText(e.target.value)}
-                      className="w-full rounded-xl border border-[#B9D0CE] px-3 py-1.5 text-xs text-[#234653]"
+                      className="w-full rounded-xl border border-sanctuary-mist px-3 py-1.5 text-xs text-sanctuary-deep"
                       placeholder="Focus areas (comma separated)"
                     />
                     <div className="flex justify-end gap-2">
                       <button
                         type="button"
                         onClick={() => setEditingPillarId(null)}
-                        className="px-3 py-1 text-xs font-semibold text-[#58747D]"
+                        className="px-3 py-1 text-xs font-semibold text-sanctuary-muted"
                       >
                         Cancel
                       </button>
                       <button
                         type="button"
                         onClick={() => handleSaveEditPillar(pillar.id, pillar.isCore)}
-                        className="rounded-full bg-[#234653] text-[#F8F4EC] px-3.5 py-1 text-xs font-semibold"
+                        className="rounded-full bg-sanctuary-deep text-sanctuary-light px-3.5 py-1 text-xs font-semibold"
                       >
                         Save
                       </button>
@@ -666,7 +666,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                 {/* Active Intentions / Goals (1–5) */}
                 <div className="space-y-2.5 pt-1">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-[#58747D]">
+                    <h4 className="text-[11px] font-bold uppercase tracking-wider text-sanctuary-muted">
                       Active Intentions ({pillar.goals.length}/5)
                     </h4>
                     <span className="text-[11px] text-[#6C848B]">
@@ -683,7 +683,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                       {pillar.goals.slice(0, 5).map((goal: PillarGoal) => (
                         <li
                           key={goal.id}
-                          className="rounded-2xl border border-[#B9D0CE]/60 bg-white/80 px-3.5 py-2.5 space-y-2"
+                          className="rounded-2xl border border-sanctuary-mist/60 bg-white/80 px-3.5 py-2.5 space-y-2"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <button
@@ -692,7 +692,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                               className="flex items-start gap-2.5 text-left flex-1"
                             >
                               {goal.completed ? (
-                                <CheckCircle2 className="w-4 h-4 text-[#477C83] shrink-0 mt-0.5" />
+                                <CheckCircle2 className="w-4 h-4 text-sanctuary-pine shrink-0 mt-0.5" />
                               ) : (
                                 <Circle className="w-4 h-4 text-[#93B0B3] shrink-0 mt-0.5" />
                               )}
@@ -700,7 +700,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                                 className={`text-sm leading-snug ${
                                   goal.completed
                                     ? 'line-through text-[#7B9298]'
-                                    : 'text-[#234653] font-medium'
+                                    : 'text-sanctuary-deep font-medium'
                                 }`}
                               >
                                 {goal.title}
@@ -708,14 +708,14 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                             </button>
                             <div className="flex items-center gap-1 shrink-0">
                               {goal.source === 'agentic' && (
-                                <span className="text-[10px] font-semibold text-[#477C83] bg-[#477C83]/10 rounded-md px-1.5 py-0.5">
+                                <span className="text-[10px] font-semibold text-sanctuary-pine bg-sanctuary-pine/10 rounded-md px-1.5 py-0.5">
                                   Anbu
                                 </span>
                               )}
                               <button
                                 type="button"
                                 onClick={() => onDeletePillarGoal(pillar.id, goal.id)}
-                                className="p-1 text-[#8AA0A6] hover:text-[#B85D43]"
+                                className="p-1 text-[#8AA0A6] hover:text-sanctuary-amber-dark"
                                 aria-label="Remove intention"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -724,7 +724,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                           </div>
 
                           {goal.steps && goal.steps.length > 0 && (
-                            <div className="pl-6 space-y-1.5 border-l border-[#B9D0CE]/60 ml-2">
+                            <div className="pl-6 space-y-1.5 border-l border-sanctuary-mist/60 ml-2">
                               {goal.steps.map((st) => (
                                 <button
                                   key={st.id}
@@ -735,9 +735,9 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                                   className="flex items-center gap-2 text-left w-full group"
                                 >
                                   {st.done ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-[#477C83] shrink-0" />
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-sanctuary-pine shrink-0" />
                                   ) : (
-                                    <Circle className="w-3.5 h-3.5 text-[#A4BDBE] group-hover:text-[#477C83] shrink-0" />
+                                    <Circle className="w-3.5 h-3.5 text-[#A4BDBE] group-hover:text-sanctuary-pine shrink-0" />
                                   )}
                                   <span
                                     className={`text-xs ${
@@ -770,12 +770,12 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                           }
                         }}
                         placeholder={`Add an intention for ${pillar.name}...`}
-                        className="flex-1 rounded-2xl border border-[#B9D0CE] bg-white/90 px-3.5 py-2 text-xs text-[#234653] placeholder:text-[#8CA2A8] focus:outline-none focus:border-[#477C83]"
+                        className="flex-1 rounded-2xl border border-sanctuary-mist bg-white/90 px-3.5 py-2 text-xs text-sanctuary-deep placeholder:text-[#8CA2A8] focus:outline-none focus:border-sanctuary-pine"
                       />
                       <button
                         type="button"
                         onClick={() => handleAddGoal(pillar.id)}
-                        className="rounded-2xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3.5 py-2 text-xs font-semibold transition"
+                        className="rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold transition"
                       >
                         Add
                       </button>
@@ -785,13 +785,13 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
               </div>
 
               {/* Proof of Growth Footer */}
-              <div className="rounded-2xl bg-[#E9DCC8]/40 border border-[#DFCEB5]/80 p-3.5 space-y-2">
+              <div className="rounded-2xl bg-sanctuary-dew/40 border border-[#DFCEB5]/80 p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#234653]">
-                    <Award className="w-3.5 h-3.5 text-[#C9826B]" />
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sanctuary-deep">
+                    <Award className="w-3.5 h-3.5 text-sanctuary-amber" />
                     Proof of Growth
                   </div>
-                  <span className="text-[11px] font-semibold text-[#58747D]">
+                  <span className="text-[11px] font-semibold text-sanctuary-muted">
                     {proofCount > 0 ? `${proofCount} real signal${proofCount === 1 ? '' : 's'}` : 'Ready when you are'}
                   </span>
                 </div>
@@ -832,7 +832,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
           <button
             type="button"
             onClick={() => setShowArchived((prev) => !prev)}
-            className="text-xs font-semibold text-[#58747D] hover:text-[#234653] underline underline-offset-4"
+            className="text-xs font-semibold text-sanctuary-muted hover:text-sanctuary-deep underline underline-offset-4"
           >
             {showArchived
               ? 'Hide archived custom pillars'
@@ -844,16 +844,16 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
               {archivedPillars.map((p) => (
                 <div
                   key={p.id}
-                  className="rounded-2xl border border-[#B9D0CE]/60 bg-[#F8F4EC]/70 p-4 flex items-center justify-between gap-3"
+                  className="rounded-2xl border border-sanctuary-mist/60 bg-sanctuary-paper/70 p-4 flex items-center justify-between gap-3"
                 >
                   <div>
-                    <p className="text-sm font-semibold text-[#234653]">{p.name}</p>
+                    <p className="text-sm font-semibold text-sanctuary-deep">{p.name}</p>
                     <p className="text-xs text-[#6C848B] line-clamp-1">{p.intention}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => onToggleArchivePillar(p.id)}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#B9D0CE] bg-white px-3 py-1 text-xs font-semibold text-[#234653] hover:bg-[#E9DCC8]/40 shrink-0"
+                    className="inline-flex items-center gap-1 rounded-full border border-sanctuary-mist bg-white px-3 py-1 text-xs font-semibold text-sanctuary-deep hover:bg-sanctuary-dew/40 shrink-0"
                   >
                     <RotateCcw className="w-3 h-3" />
                     Restore
@@ -868,20 +868,20 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
       {/* "Shape with Anbu" Co-Creation Modal */}
       {shapingPillar && (
         <div className="fixed inset-0 z-50 bg-[#1B3139]/45 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-3xl border border-[#B9D0CE] bg-[#F8F4EC] p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-lg rounded-3xl border border-sanctuary-mist bg-sanctuary-paper p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#477C83]">
+                <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-sanctuary-pine">
                   Shape with Anbu · {shapingPillar.name}
                 </p>
-                <h3 className="font-serif text-2xl font-semibold text-[#234653] mt-0.5">
+                <h3 className="font-serif text-2xl font-semibold text-sanctuary-deep mt-0.5">
                   Turn a big goal into 3 light steps
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShapingPillar(null)}
-                className="p-1.5 rounded-full text-[#58747D] hover:bg-[#E9DCC8]/70"
+                className="p-1.5 rounded-full text-sanctuary-muted hover:bg-sanctuary-dew/70"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -893,12 +893,12 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                 value={shapeGoalInput}
                 onChange={(e) => setShapeGoalInput(e.target.value)}
                 placeholder={`e.g., "Get better at managing evening stress" or "Organize my ${shapingPillar.name.toLowerCase()} gently"`}
-                className="w-full rounded-2xl border border-[#B9D0CE] bg-white px-4 py-3 text-sm text-[#234653] placeholder:text-[#8BA2A8] focus:outline-none focus:border-[#477C83] resize-none"
+                className="w-full rounded-2xl border border-sanctuary-mist bg-white px-4 py-3 text-sm text-sanctuary-deep placeholder:text-[#8BA2A8] focus:outline-none focus:border-sanctuary-pine resize-none"
               />
               <button
                 type="submit"
                 disabled={shapeLoading || !shapeGoalInput.trim()}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#234653] hover:bg-[#1B3741] disabled:opacity-55 text-[#F8F4EC] py-2.5 text-sm font-semibold transition"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-sanctuary-deep hover:bg-[#1B3741] disabled:opacity-55 text-sanctuary-light py-2.5 text-sm font-semibold transition"
               >
                 {shapeLoading ? (
                   <>
@@ -915,8 +915,8 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
             </form>
 
             {shapedResult && (
-              <div className="space-y-3 pt-2 border-t border-[#B9D0CE]/60">
-                <p className="text-sm text-[#234653] bg-[#E9DCC8]/45 rounded-2xl p-3.5 leading-relaxed">
+              <div className="space-y-3 pt-2 border-t border-sanctuary-mist/60">
+                <p className="text-sm text-sanctuary-deep bg-sanctuary-dew/45 rounded-2xl p-3.5 leading-relaxed">
                   {shapedResult.encouragement}
                 </p>
 
@@ -924,12 +924,12 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                   {shapedResult.steps.map((step, idx) => (
                     <div
                       key={idx}
-                      className="rounded-2xl border border-[#B9D0CE] bg-white p-3.5 flex items-start justify-between gap-3"
+                      className="rounded-2xl border border-sanctuary-mist bg-white p-3.5 flex items-start justify-between gap-3"
                     >
                       <div>
-                        <p className="text-sm font-semibold text-[#234653]">{step.title}</p>
-                        <p className="text-xs text-[#58747D] mt-0.5">{step.note}</p>
-                        <span className="inline-block mt-1.5 text-[10px] font-bold uppercase tracking-wider text-[#477C83]">
+                        <p className="text-sm font-semibold text-sanctuary-deep">{step.title}</p>
+                        <p className="text-xs text-sanctuary-muted mt-0.5">{step.note}</p>
+                        <span className="inline-block mt-1.5 text-[10px] font-bold uppercase tracking-wider text-sanctuary-pine">
                           Best window: {step.flow}
                         </span>
                       </div>
@@ -940,16 +940,16 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                           onSendStepToRhythm(step.title, step.flow, shapingPillar.id);
                           setSentStepIdx((prev) => ({ ...prev, [idx]: true }));
                         }}
-                        className="shrink-0 inline-flex items-center gap-1 rounded-full border border-[#477C83]/40 bg-[#477C83]/10 hover:bg-[#477C83]/20 disabled:opacity-60 px-3 py-1.5 text-[11px] font-semibold text-[#234653] transition"
+                        className="shrink-0 inline-flex items-center gap-1 rounded-full border border-sanctuary-pine/40 bg-sanctuary-pine/10 hover:bg-sanctuary-pine/20 disabled:opacity-60 px-3 py-1.5 text-[11px] font-semibold text-sanctuary-deep transition"
                       >
                         {sentStepIdx[idx] ? (
                           <>
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#477C83]" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-sanctuary-pine" />
                             In Rhythm
                           </>
                         ) : (
                           <>
-                            <Send className="w-3 h-3 text-[#477C83]" />
+                            <Send className="w-3 h-3 text-sanctuary-pine" />
                             To Rhythm
                           </>
                         )}
@@ -963,14 +963,14 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                     type="button"
                     onClick={handleSaveShapedAsGoal}
                     disabled={savedAsGoal}
-                    className="rounded-full border border-[#B9D0CE] bg-white hover:bg-[#E9DCC8]/40 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-[#234653] transition"
+                    className="rounded-full border border-sanctuary-mist bg-white hover:bg-sanctuary-dew/40 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-sanctuary-deep transition"
                   >
                     {savedAsGoal ? 'Saved as Pillar Intention' : 'Save as Pillar Intention'}
                   </button>
                   <button
                     type="button"
                     onClick={handleSendAllShapedToRhythm}
-                    className="rounded-full bg-[#477C83] hover:bg-[#3A686E] text-[#F8F4EC] px-4 py-2 text-xs font-semibold shadow-sm transition"
+                    className="rounded-full bg-sanctuary-pine hover:bg-sanctuary-accent-hover text-sanctuary-light px-4 py-2 text-xs font-semibold shadow-sm transition"
                   >
                     Send All 3 to Rhythm & Tasks
                   </button>

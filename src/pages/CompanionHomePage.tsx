@@ -458,7 +458,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs border ${
           darkSurface
             ? 'bg-white/6 border-sanctuary-mist/20'
-            : 'bg-[#F8F4EC] border-[#234653]/12'
+            : 'bg-sanctuary-paper border-sanctuary-deep/12'
         }`}
       >
         <span
@@ -559,7 +559,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 className="bg-transparent font-semibold text-sanctuary-light text-xs focus:outline-none cursor-pointer pr-1"
               >
                 {SIVAM_VOICE_OPTIONS.map((v) => (
-                  <option key={v.id} value={v.id} className="bg-[#1C3B47] text-[#F8F4EC]">
+                  <option key={v.id} value={v.id} className="bg-[#1C3B47] text-sanctuary-light">
                     {v.label}
                   </option>
                 ))}

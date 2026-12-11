@@ -375,6 +375,23 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RegisteredEmail": {
+      "title": "RegisteredEmail",
+      "description": "Immutable unique-email ownership lock keyed by canonical lowercase email address to prevent duplicate account registrations.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "createdAt"]
     }
   },
   "firestore": {
@@ -385,6 +402,10 @@
     "/activationCodes/{codeId}": {
       "schema": { "$ref": "#/entities/ActivationCode" },
       "description": "Admin-managed invite activation codes redeemed atomically during member signup/activation."
+    },
+    "/registeredEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/RegisteredEmail" },
+      "description": "Unique canonical lowercase email lock ensuring no duplicate email can be registered across multiple accounts."
     },
     "/users/{userId}/memories/{memoryId}": {
       "schema": { "$ref": "#/entities/UserMemoryItem" },

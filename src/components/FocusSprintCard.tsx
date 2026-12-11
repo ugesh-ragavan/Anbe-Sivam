@@ -93,7 +93,7 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
             : 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
           : darkSurface
           ? 'bg-[#10262E]/90 border-sanctuary-dew/35 text-sanctuary-light'
-          : 'bg-[#F8F4EC] border-[#477C83]/30 text-[#234653]'
+          : 'bg-sanctuary-paper border-sanctuary-pine/30 text-sanctuary-deep'
       }`}
     >
       {/* Header Row */}
@@ -106,8 +106,8 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
                   ? 'bg-emerald-400/20 text-emerald-300'
                   : 'bg-emerald-100 text-emerald-700'
                 : darkSurface
-                ? 'bg-[#C9826B]/25 text-[#F3B7A2]'
-                : 'bg-[#C9826B]/18 text-[#B5654D]'
+                ? 'bg-sanctuary-amber/25 text-[#F3B7A2]'
+                : 'bg-sanctuary-amber/18 text-[#B5654D]'
             }`}
           >
             {isCompleted ? <Trophy className="w-4 h-4" /> : <Flame className="w-4 h-4" />}
@@ -122,7 +122,7 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
                       : 'text-emerald-700'
                     : darkSurface
                     ? 'text-sanctuary-dew'
-                    : 'text-[#477C83]'
+                    : 'text-sanctuary-pine'
                 }`}
               >
                 {isCompleted ? 'Sprint Crushed' : '10-Min Focus Sprint'}
@@ -151,7 +151,7 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
                   : 'text-emerald-700'
                 : darkSurface
                 ? 'text-sanctuary-light'
-                : 'text-[#234653]'
+                : 'text-sanctuary-deep'
             }`}
           >
             {isCompleted ? 'DONE' : formatTimer(remainingSec)}
@@ -162,12 +162,12 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
       {/* Progress Track */}
       <div
         className={`mt-2.5 h-1.5 w-full rounded-full overflow-hidden ${
-          darkSurface ? 'bg-white/10' : 'bg-[#234653]/10'
+          darkSurface ? 'bg-white/10' : 'bg-sanctuary-deep/10'
         }`}
       >
         <div
           className={`h-full rounded-full transition-all duration-500 ${
-            isCompleted ? 'bg-emerald-500' : 'bg-[#477C83]'
+            isCompleted ? 'bg-emerald-500' : 'bg-sanctuary-pine'
           }`}
           style={{ width: `${progressPct}%` }}
         />
@@ -188,7 +188,7 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
               className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
                 darkSurface
                   ? 'bg-sanctuary-dew text-sanctuary-deep hover:opacity-95'
-                  : 'bg-[#234653] text-[#F8F4EC] hover:bg-[#1B3842]'
+                  : 'bg-sanctuary-deep text-sanctuary-light hover:bg-[#1B3842]'
               }`}
             >
               {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -204,7 +204,7 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
               className={`inline-flex items-center gap-0.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition cursor-pointer ${
                 darkSurface
                   ? 'border-sanctuary-mist/25 text-sanctuary-mist hover:text-sanctuary-light hover:bg-white/8'
-                  : 'border-[#234653]/15 text-[#477C83] hover:bg-[#234653]/5'
+                  : 'border-sanctuary-deep/15 text-sanctuary-pine hover:bg-sanctuary-deep/5'
               }`}
             >
               <Plus className="w-3 h-3" />
@@ -226,7 +226,7 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
               className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                 darkSurface
                   ? 'bg-emerald-400/20 border border-emerald-300/45 text-emerald-100 hover:bg-emerald-400/30'
-                  : 'bg-[#477C83]/15 border border-[#477C83]/30 text-[#234653] hover:bg-[#477C83]/25'
+                  : 'bg-sanctuary-pine/15 border border-sanctuary-pine/30 text-sanctuary-deep hover:bg-sanctuary-pine/25'
               }`}
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -242,7 +242,7 @@ export const FocusSprintCard: React.FC<FocusSprintCardProps> = ({
                 className={`p-1.5 rounded-xl transition cursor-pointer ${
                   darkSurface
                     ? 'text-sanctuary-mist/70 hover:text-sanctuary-light hover:bg-white/10'
-                    : 'text-[#668087] hover:text-[#234653] hover:bg-[#234653]/5'
+                    : 'text-[#668087] hover:text-sanctuary-deep hover:bg-sanctuary-deep/5'
                 }`}
               >
                 <X className="w-3.5 h-3.5" />

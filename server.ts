@@ -36,6 +36,28 @@ function getApiKey(): string {
     .trim();
 }
 
+function getFirebaseWebApiKey(): string {
+  const candidates = [
+    'firebase_api_key',
+    'vite_firebase_api_key',
+    'anbesivam_firebase_api_key',
+    'sivam_firebase_api_key',
+    'firebase_web_api_key',
+  ];
+  for (const target of candidates) {
+    const matchedKey = Object.keys(process.env).find(
+      (k) => k.toLowerCase().replace(/-/g, '_') === target && Boolean(process.env[k]?.trim())
+    );
+    if (matchedKey && process.env[matchedKey]) {
+      return process.env[matchedKey]!
+        .trim()
+        .replace(/^['"]+|['"]+$/g, '')
+        .trim();
+    }
+  }
+  return '';
+}
+
 interface ClientBundle {
   key: string;
   ai: GoogleGenAI;
@@ -1213,6 +1235,24 @@ async function createServer() {
 
   app.post('/api/sivam/tts', handleTts);
   app.post('/api/herba/tts', handleTts);
+
+  // Runtime Firebase client config for anbesivam-9fc48 (reads Web API key from Secrets)
+  app.get('/api/firebase-env.js', (_req, res) => {
+    const config = {
+      apiKey: getFirebaseWebApiKey(),
+      authDomain: 'anbesivam-9fc48.firebaseapp.com',
+      projectId: 'anbesivam-9fc48',
+      storageBucket: 'anbesivam-9fc48.firebasestorage.app',
+      messagingSenderId: '208808822517',
+      appId: '1:208808822517:web:79917e7e67761be85127bc',
+      measurementId: 'G-R5DNKPCQ3Y',
+      firestoreDatabaseId: 'ai-studio-anbesivam-22fda578-7a5f-4554-af6c-a878f75bc3dd',
+    };
+    const serialized = JSON.stringify(config).replace(/</g, '\\u003c');
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.send(`window.__ANBESIVAM_FIREBASE_CONFIG__ = ${serialized};`);
+  });
 
   const server = http.createServer(app);
 

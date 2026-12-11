@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth, ensureLocalAuthPersistence, googleProvider } from './firebase';
+import { applySivamTheme, getStoredSivamThemeId } from './services/sivamThemes';
 import type {
   ActivationCodeRecord,
   AdminUserRecord,
@@ -67,10 +69,13 @@ import {
   deleteJournalEntryCloud,
   deleteMemoryCloud,
   deleteMoodCheckInCloud,
+  DuplicateEmailError,
+  hasExistingUserAccountCloud,
   isAdminEmail,
   listActivationCodesCloud,
   listAllUsersCloud,
   loadSivamWorkspaceCloud,
+  normalizeEmail,
   redeemActivationCodeCloud,
   safeId,
   subscribeUserAccessCloud,
@@ -145,14 +150,24 @@ function friendlyAuthError(err: unknown): string {
   if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
     return 'Incorrect email or password. Please double-check and try again.';
   }
-  if (code === 'auth/email-already-in-use') {
-    return 'An account with this email already exists. Try logging in instead.';
+  if (
+    code === 'auth/email-already-in-use' ||
+    code === 'auth/account-exists-with-different-credential' ||
+    code === 'auth/duplicate-email'
+  ) {
+    return 'This email is already registered. Duplicate emails cannot be registered — please switch to Log In instead.';
   }
   if (code === 'auth/weak-password') {
     return 'Please choose a password with at least 6 characters.';
   }
   if (code === 'auth/too-many-requests') {
     return 'Too many attempts right now. Please pause a moment and try again.';
+  }
+  if (code === 'auth/api-key-not-valid' || code.includes('api-key-not-valid')) {
+    return 'Firebase Web API key is missing or invalid. Add FIREBASE_API_KEY in AI Studio Secrets for anbesivam-9fc48 and refresh.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This app domain is not yet authorized in Firebase Authentication (anbesivam-9fc48 -> Authentication -> Settings -> Authorized domains).';
   }
   return err instanceof Error ? err.message : 'Unable to sign in right now. Please try again.';
 }
@@ -199,7 +214,12 @@ export function App() {
   const [codesLoading, setCodesLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
-  const pendingActivationRef = useRef<{ code: string; name?: string } | null>(null);
+  const pendingActivationRef = useRef<{
+    code?: string;
+    name?: string;
+    isSignUp?: boolean;
+    newlyCreatedEmailUser?: boolean;
+  } | null>(null);
 
   const [db, setDb] = useState<SivamDatabase>(() =>
     ensureWelcomeGreeting(loadLocalSivamWorkspace())
@@ -279,6 +299,11 @@ export function App() {
   useEffect(() => {
     saveLocalSivamWorkspace(db);
   }, [db]);
+
+  // Apply active UI theme live across the entire interface
+  useEffect(() => {
+    applySivamTheme(db.settings.uiTheme || getStoredSivamThemeId());
+  }, [db.settings.uiTheme]);
 
   // Lightweight 60s check for scheduled task nudges & proactive check-in windows (respecting Quiet Hours & Pause All)
   useEffect(() => {
@@ -1850,7 +1875,8 @@ export function App() {
     if (!user) return false;
     if (isAdminEmail(user.email)) return true;
     const p = dbRef.current.profile;
-    return p.role === 'admin' && Boolean(p.activated) && !p.disabled;
+    const sameEmail = normalizeEmail(p.email) === normalizeEmail(user.email);
+    return sameEmail && p.role === 'admin' && Boolean(p.activated) && !p.disabled;
   }, []);
 
   // Firebase Authentication & Activation Gate Subscription
@@ -1918,7 +1944,42 @@ export function App() {
       }
 
       setCloudLoaded(false);
+      const userEmailNorm = normalizeEmail(user.email);
+      const primaryAdminNow = isAdminEmail(userEmailNorm);
+
+      // Immediately isolate auth/role fields when switching accounts so stale localStorage never leaks admin/activation state
+      if (normalizeEmail(dbRef.current.profile.email) !== userEmailNorm) {
+        setActivationCodes([]);
+        setAdminUsers([]);
+        setDb((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            email: userEmailNorm,
+            name: user.displayName || userEmailNorm.split('@')[0] || 'Friend',
+            role: primaryAdminNow ? 'admin' : 'member',
+            activated: primaryAdminNow,
+            disabled: false,
+            activationCodeUsed: null,
+          },
+        }));
+      }
+
+      const pending = pendingActivationRef.current;
+      pendingActivationRef.current = null;
       try {
+        // Block duplicate registration attempts on the Sign Up tab when this account already exists
+        if (pending?.isSignUp && !pending?.newlyCreatedEmailUser) {
+          const alreadyExists = await hasExistingUserAccountCloud(user.uid);
+          if (alreadyExists) {
+            await signOut(auth).catch(() => undefined);
+            setAuthError(
+              'This email is already registered. Duplicate emails cannot be registered — please switch to Log In instead.'
+            );
+            return;
+          }
+        }
+
         const cloud = await loadSivamWorkspaceCloud({
           uid: user.uid,
           email: user.email || '',
@@ -1928,6 +1989,7 @@ export function App() {
         const primaryAdmin = isAdminEmail(user.email);
         const mergedProfile: UserProfile = {
           ...cloud.profile,
+          email: userEmailNorm || cloud.profile.email,
           name: cloud.profile.name || user.displayName || local.profile.name || 'Friend',
           adultConfirmed: cloud.profile.adultConfirmed || local.profile.adultConfirmed || true,
           onboardingCompleted: cloud.profile.onboardingCompleted || local.profile.onboardingCompleted || true,
@@ -1941,8 +2003,6 @@ export function App() {
         };
 
         // If user just signed up with an Activation Code, redeem it right now
-        const pending = pendingActivationRef.current;
-        pendingActivationRef.current = null;
         if (!mergedProfile.activated && !mergedProfile.disabled && pending?.code) {
           const redeemRes = await redeemActivationCodeCloud({
             uid: user.uid,
@@ -1982,6 +2042,20 @@ export function App() {
           ]).catch((err) => console.error('[SIVAM] initial admin data load failed', err));
         }
       } catch (err) {
+        if (err instanceof DuplicateEmailError) {
+          if (pending?.newlyCreatedEmailUser) {
+            await deleteUser(user).catch(() => undefined);
+          }
+          await signOut(auth).catch(() => undefined);
+          setAuthError(err.message);
+          return;
+        }
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errMsg.includes('Missing or insufficient permissions')) {
+          setAuthError(
+            'Firestore denied access for this database. Please publish the latest firestore.rules to your anbesivam-9fc48 Firestore database in the Firebase Console, then refresh.'
+          );
+        }
         console.error('[SIVAM] cloud workspace load failed', err);
       } finally {
         setCloudLoaded(true);
@@ -2022,21 +2096,32 @@ export function App() {
     return () => unsub();
   }, [authUid]);
 
-  // Refresh admin users & activation codes whenever an admin opens Settings
+  // Refresh admin users & activation codes whenever a verified admin opens Settings
   useEffect(() => {
-    if (activePage === 'settings' && authUser && isCurrentUserAdmin()) {
+    if (activePage === 'settings' && authUser && cloudLoaded && isCurrentUserAdmin()) {
       void handleRefreshActivationCodes();
       void handleRefreshUsers();
     }
-  }, [activePage, authUser, db.profile.role, db.profile.activated, isCurrentUserAdmin, handleRefreshActivationCodes, handleRefreshUsers]);
+  }, [
+    activePage,
+    authUser,
+    cloudLoaded,
+    db.profile.email,
+    db.profile.role,
+    db.profile.activated,
+    isCurrentUserAdmin,
+    handleRefreshActivationCodes,
+    handleRefreshUsers,
+  ]);
 
   // Auth Actions
-  const handleGoogleSignIn = async (activationCode?: string) => {
+  const handleGoogleSignIn = async (activationCode?: string, isSignUp = false) => {
     setAuthError(null);
     setAuthNotice(null);
     setAuthBusy(true);
-    if (activationCode && activationCode.trim()) {
-      pendingActivationRef.current = { code: activationCode.trim().toUpperCase() };
+    const cleanedCode = activationCode?.trim().toUpperCase() || undefined;
+    if (cleanedCode || isSignUp) {
+      pendingActivationRef.current = { code: cleanedCode, isSignUp };
     }
     try {
       await ensureLocalAuthPersistence();
@@ -2055,7 +2140,7 @@ export function App() {
     setAuthBusy(true);
     try {
       await ensureLocalAuthPersistence();
-      await signInWithEmailAndPassword(auth, email, password);
+      await signInWithEmailAndPassword(auth, normalizeEmail(email), password);
     } catch (err) {
       setAuthError(friendlyAuthError(err));
     } finally {
@@ -2071,16 +2156,22 @@ export function App() {
   ) => {
     setAuthError(null);
     setAuthNotice(null);
+    const cleanEmail = normalizeEmail(email);
     const cleanedCode = activationCode.trim().toUpperCase();
     if (!cleanedCode || cleanedCode.length < 4) {
       setAuthError('A valid 6-digit Activation Code is required to sign up.');
       return;
     }
     setAuthBusy(true);
-    pendingActivationRef.current = { code: cleanedCode, name: name.trim() || undefined };
+    pendingActivationRef.current = {
+      code: cleanedCode,
+      name: name.trim() || undefined,
+      isSignUp: true,
+      newlyCreatedEmailUser: true,
+    };
     try {
       await ensureLocalAuthPersistence();
-      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
       if (name.trim()) {
         await updateProfile(cred.user, { displayName: name.trim() });
       }
@@ -2131,7 +2222,7 @@ export function App() {
     setAuthNotice(null);
     setAuthBusy(true);
     try {
-      await sendPasswordResetEmail(auth, email);
+      await sendPasswordResetEmail(auth, normalizeEmail(email));
       setAuthNotice('Password reset link sent. Please check your inbox.');
     } catch (err) {
       setAuthError(friendlyAuthError(err));
@@ -2156,6 +2247,17 @@ export function App() {
     setAuthError(null);
     setAuthNotice(null);
     setActivePage('home');
+    setDb((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        email: '',
+        role: 'member',
+        activated: false,
+        disabled: false,
+        activationCodeUsed: null,
+      },
+    }));
     await signOut(auth);
   };
 
@@ -2380,17 +2482,21 @@ export function App() {
   const audioLevelRef = voiceRef.current?.audioLevelRef || fallbackAudioLevelRef;
   const openRhythmCount = (db.rhythmTasks || []).filter((t) => !t.completed).length;
   const isPrimaryAdmin = Boolean(authUser && isAdminEmail(authUser.email));
-  const isUserDisabled = Boolean(authUser && !isPrimaryAdmin && db.profile.disabled);
+  const profileMatchesAuth = Boolean(
+    authUser && normalizeEmail(db.profile.email) === normalizeEmail(authUser.email)
+  );
+  const isUserDisabled = Boolean(authUser && !isPrimaryAdmin && profileMatchesAuth && db.profile.disabled);
   const isUserAdmin = Boolean(
     authUser &&
-      (isPrimaryAdmin || (db.profile.role === 'admin' && Boolean(db.profile.activated) && !isUserDisabled))
+      (isPrimaryAdmin ||
+        (profileMatchesAuth && db.profile.role === 'admin' && Boolean(db.profile.activated) && !isUserDisabled))
   );
-  const isUserActivated = Boolean(isUserAdmin || db.profile.activated);
+  const isUserActivated = Boolean(isUserAdmin || (profileMatchesAuth && db.profile.activated));
 
   // 1. Calm branded loading screen while checking auth & workspace activation
   if (!authReady || (authUser && !cloudLoaded)) {
     return (
-      <div className="min-h-screen sivam-shell-bg flex flex-col items-center justify-center p-6 text-[#F8F4EC]">
+      <div className="min-h-screen sivam-shell-bg flex flex-col items-center justify-center p-6 text-sanctuary-light">
         <SivamBrandMark size={48} />
         <p className="mt-4 text-sm font-extrabold tracking-[0.22em]">S I V A M</p>
         <p className="mt-1.5 text-xs text-[#C8DCD9]">Preparing your space...</p>
@@ -2869,20 +2975,20 @@ export function App() {
 
       {/* GENTLE IN-APP PROACTIVE NUDGE / REMINDER TOAST */}
       {nudgeToast && (
-        <div className="fixed bottom-18 md:bottom-6 right-4 z-40 max-w-sm rounded-3xl border border-[#477C83]/45 bg-[#F8F4EC] shadow-xl px-4 py-3.5 flex items-start gap-3">
-          <div className="w-8 h-8 rounded-2xl bg-[#477C83]/15 text-[#234653] flex items-center justify-center shrink-0">
-            <Bell className="w-4 h-4 text-[#477C83]" />
+        <div className="fixed bottom-18 md:bottom-6 right-4 z-40 max-w-sm rounded-3xl border border-sanctuary-pine/45 bg-sanctuary-paper shadow-xl px-4 py-3.5 flex items-start gap-3">
+          <div className="w-8 h-8 rounded-2xl bg-sanctuary-pine/15 text-sanctuary-deep flex items-center justify-center shrink-0">
+            <Bell className="w-4 h-4 text-sanctuary-pine" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-[#477C83]">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-pine">
               Anbu Check-In
             </p>
-            <p className="text-xs text-[#234653] mt-0.5 leading-relaxed">{nudgeToast.text}</p>
+            <p className="text-xs text-sanctuary-deep mt-0.5 leading-relaxed">{nudgeToast.text}</p>
           </div>
           <button
             type="button"
             onClick={() => setNudgeToast(null)}
-            className="p-1 text-[#668087] hover:text-[#234653]"
+            className="p-1 text-[#668087] hover:text-sanctuary-deep"
             aria-label="Dismiss check-in"
           >
             <X className="w-3.5 h-3.5" />

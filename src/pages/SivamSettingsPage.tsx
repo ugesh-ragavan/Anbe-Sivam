@@ -4,21 +4,23 @@ import {
   Check,
   Cloud,
   Copy,
+  Crown,
   Download,
   FileJson,
   FileText,
   KeyRound,
   LogOut,
   Mic,
+  Palette,
   PauseCircle,
   Play,
   PlayCircle,
   Plus,
   RefreshCw,
   Search,
+  Shield,
   ShieldAlert,
   ShieldCheck,
-  Ticket,
   Trash2,
   Tv,
   UserCheck,
@@ -39,6 +41,7 @@ import type {
   SivamDatabase,
   SivamMoodMode,
   TrustedContact,
+  UiThemeId,
   UserProfile,
 } from '../types';
 import {
@@ -55,6 +58,13 @@ import {
   TONE_BALANCE_PRESETS,
   type ToneBalancePreset,
 } from '../services/anbuAgent';
+import {
+  applySivamTheme,
+  DEFAULT_UI_THEME_ID,
+  getSivamTheme,
+  getStoredSivamThemeId,
+  SIVAM_THEMES,
+} from '../services/sivamThemes';
 import { HerbaAvatar } from '../components/HerbaAvatar';
 
 export interface SivamSettingsPageProps {
@@ -146,7 +156,9 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const [contactName, setContactName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
 
-  // Admin Users management state
+  // Admin Access Control state
+  const [adminTab, setAdminTab] = useState<'users' | 'keys'>('users');
+  const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'pending'>('all');
   const [userSearch, setUserSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
   const [userActionError, setUserActionError] = useState<string | null>(null);
@@ -179,6 +191,13 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const convMode: ConversationLanguageMode = db.settings.conversationMode || 'auto';
   const micInputMode: MicInputMode = db.settings.micInputMode || 'auto';
   const selectedVoice = db.settings.voiceName || 'Zephyr';
+  const activeUiThemeId: UiThemeId = db.settings.uiTheme || getStoredSivamThemeId();
+  const activeUiTheme = getSivamTheme(activeUiThemeId);
+
+  const handleSelectUiTheme = (themeId: UiThemeId) => {
+    applySivamTheme(themeId);
+    void onUpdateSettings({ uiTheme: themeId });
+  };
 
   const updateSchedule = (patch: Partial<CheckInSchedule>) => {
     void onUpdateSettings({
@@ -306,15 +325,48 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     }
   };
 
+  const handleToggleUserRole = async (u: AdminUserRecord) => {
+    if (!onUpdateUserAccess) return;
+    setUserActionError(null);
+    setUpdatingUid(u.uid);
+    try {
+      await onUpdateUserAccess(u.uid, {
+        role: u.role === 'admin' ? 'member' : 'admin',
+      });
+    } catch (err) {
+      setUserActionError(err instanceof Error ? err.message : 'Could not update user role.');
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
+
+  const totalUsersCount = adminUsers.length;
+  const enabledUsersCount = adminUsers.filter((u) => !u.disabled && u.activated).length;
+  const disabledUsersCount = adminUsers.filter((u) => u.disabled).length;
+  const pendingUsersCount = adminUsers.filter((u) => !u.disabled && !u.activated).length;
+
   const filteredAdminUsers = adminUsers.filter((u) => {
+    if (userStatusFilter === 'enabled' && (u.disabled || !u.activated)) return false;
+    if (userStatusFilter === 'disabled' && !u.disabled) return false;
+    if (userStatusFilter === 'pending' && (u.disabled || u.activated)) return false;
+
     const q = userSearch.trim().toLowerCase();
     if (!q) return true;
+    const isPrimary = u.email.toLowerCase() === ADMIN_EMAIL;
+    const keyText = (u.activationCodeUsed || (isPrimary ? 'BOOTSTRAP' : '')).toLowerCase();
     return (
       u.name.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
-      (u.activationCodeUsed || '').toLowerCase().includes(q)
+      keyText.includes(q)
     );
   });
+
+  const formatShortDate = (iso?: string): string => {
+    if (!iso) return 'Recently';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'Recently';
+    return d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', year: 'numeric' });
+  };
 
   const handleCopyCode = (code: string) => {
     if (navigator.clipboard?.writeText) {
@@ -342,21 +394,21 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   return (
     <div className="space-y-6 pb-12 max-w-3xl mx-auto">
       <header>
-        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#234653] tracking-tight">
+        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-sanctuary-deep tracking-tight">
           Settings
         </h1>
-        <p className="text-sm text-[#58747D] mt-1">
+        <p className="text-sm text-sanctuary-muted mt-1">
           Tune Anbu’s voice, vibe, check-ins, and account access so it fits your everyday flow.
         </p>
       </header>
 
       {/* ── 1. LANGUAGE, VOICE & COMPANION ── */}
-      <section className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-5">
-        <h2 className="text-base font-bold text-[#234653]">Language &amp; Voice</h2>
+      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-5">
+        <h2 className="text-base font-bold text-sanctuary-deep">Language &amp; Voice</h2>
 
         <div className="grid grid-cols-1 md:grid-cols-[164px_1fr] gap-5 items-center">
           {/* Compact Live Companion Avatar Preview */}
-          <div className="rounded-2xl bg-gradient-to-b from-[#234653] to-[#1A3640] p-2.5 flex items-center justify-center h-[174px] overflow-hidden">
+          <div className="rounded-2xl bg-gradient-to-b from-sanctuary-deep to-sanctuary-deep-hover p-2.5 flex items-center justify-center h-[174px] overflow-hidden">
             <HerbaAvatar
               style={db.settings.avatarStyle}
               state={previewNonce > 0 ? 'speaking' : 'idle'}
@@ -383,7 +435,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               <div>
                 <label
                   htmlFor="sivam-language-select"
-                  className="block text-xs font-semibold text-[#58747D] mb-1"
+                  className="block text-xs font-semibold text-sanctuary-muted mb-1"
                 >
                   Default Language
                 </label>
@@ -399,7 +451,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                       micLanguage: mode === 'ta' ? 'ta-IN' : 'en-IN',
                     });
                   }}
-                  className="w-full rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2.5 text-sm text-[#234653] cursor-pointer"
+                  className="w-full rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2.5 text-sm text-sanctuary-deep cursor-pointer"
                 >
                   <option value="auto">Auto-Match</option>
                   <option value="en">English</option>
@@ -411,7 +463,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               <div>
                 <label
                   htmlFor="sivam-avatar-dropdown"
-                  className="block text-xs font-semibold text-[#58747D] mb-1"
+                  className="block text-xs font-semibold text-sanctuary-muted mb-1"
                 >
                   Companion Avatar
                 </label>
@@ -425,7 +477,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                   onChange={(e) =>
                     onUpdateSettings({ avatarStyle: e.target.value as AvatarStyle })
                   }
-                  className="w-full rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2.5 text-sm text-[#234653] cursor-pointer"
+                  className="w-full rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2.5 text-sm text-sanctuary-deep cursor-pointer"
                 >
                   {AVATAR_OPTIONS.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -440,13 +492,13 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             <div>
               <label
                 htmlFor="sivam-voice-select"
-                className="block text-xs font-semibold text-[#58747D] mb-1"
+                className="block text-xs font-semibold text-sanctuary-muted mb-1"
               >
                 Companion Voice
               </label>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
-                  <Volume2 className="w-4 h-4 text-[#477C83] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Volume2 className="w-4 h-4 text-sanctuary-pine absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <select
                     id="sivam-voice-select"
                     value={selectedVoice}
@@ -458,7 +510,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                         void onUpdateSettings({ voiceName: nextVoice });
                       }
                     }}
-                    className="w-full rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] pl-9 pr-3.5 py-2.5 text-sm text-[#234653] cursor-pointer"
+                    className="w-full rounded-2xl border border-sanctuary-mist bg-sanctuary-paper pl-9 pr-3.5 py-2.5 text-sm text-sanctuary-deep cursor-pointer"
                   >
                     {SIVAM_VOICE_OPTIONS.map((v) => (
                       <option key={v.id} value={v.id}>
@@ -470,9 +522,9 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 <button
                   type="button"
                   onClick={handleTestVoice}
-                  className="inline-flex items-center gap-1.5 min-h-[42px] rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] text-[#234653] px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1.5 min-h-[42px] rounded-2xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
                 >
-                  <Play className="w-3.5 h-3.5 text-[#477C83]" />
+                  <Play className="w-3.5 h-3.5 text-sanctuary-pine" />
                   <span>Test</span>
                 </button>
               </div>
@@ -483,7 +535,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               <form onSubmit={handleSaveName}>
                 <label
                   htmlFor="sivam-display-name"
-                  className="block text-xs font-semibold text-[#58747D] mb-1"
+                  className="block text-xs font-semibold text-sanctuary-muted mb-1"
                 >
                   Display Name
                 </label>
@@ -495,29 +547,29 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                     onChange={(e) => setName(e.target.value)}
                     maxLength={60}
                     placeholder="What should Anbu call you?"
-                    className="flex-1 min-w-0 rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2 text-sm text-[#234653]"
+                    className="flex-1 min-w-0 rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-sm text-sanctuary-deep"
                   />
                   <button
                     type="submit"
-                    className="min-h-[38px] rounded-2xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
+                    className="min-h-[38px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
                   >
                     {savedName ? <Check className="w-3.5 h-3.5" /> : 'Save'}
                   </button>
                 </div>
               </form>
 
-              <label className="flex items-center gap-3 rounded-2xl border border-[#E4ECEB] bg-[#F8F4EC]/60 px-3.5 py-2.5 cursor-pointer">
+              <label className="flex items-center gap-3 rounded-2xl border border-sanctuary-divider bg-sanctuary-paper/60 px-3.5 py-2.5 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={db.settings.speakResponses}
                   onChange={(e) =>
                     onUpdateSettings({ speakResponses: e.target.checked })
                   }
-                  className="h-4 w-4 accent-[#477C83] shrink-0"
+                  className="h-4 w-4 accent-sanctuary-pine shrink-0"
                 />
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#234653]">Spoken Voice Replies</p>
-                  <p className="text-[11px] text-[#6B8086] truncate">
+                  <p className="text-xs font-semibold text-sanctuary-deep">Spoken Voice Replies</p>
+                  <p className="text-[11px] text-sanctuary-subtle truncate">
                     Read replies aloud with lip-sync
                   </p>
                 </div>
@@ -527,20 +579,20 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         </div>
 
         {/* Cross-Device Mic Input Mode */}
-        <div className="pt-4 border-t border-[#ECF2F1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="pt-4 border-t border-sanctuary-divider flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-[#234653] flex items-center gap-1.5">
-              <Mic className="w-3.5 h-3.5 text-[#477C83]" />
+            <p className="text-sm font-semibold text-sanctuary-deep flex items-center gap-1.5">
+              <Mic className="w-3.5 h-3.5 text-sanctuary-pine" />
               <span>Mic Input Mode</span>
             </p>
-            <p className="text-xs text-[#6B8086] mt-0.5">
+            <p className="text-xs text-sanctuary-subtle mt-0.5">
               Switch to TV-Safe on Android or Smart TV browsers to prevent call-routing audio conflicts.
             </p>
           </div>
           <div
             role="radiogroup"
             aria-label="Mic Input Mode"
-            className="inline-flex rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] p-1 shrink-0 self-start sm:self-auto"
+            className="inline-flex rounded-2xl border border-sanctuary-mist bg-sanctuary-paper p-1 shrink-0 self-start sm:self-auto"
           >
             <button
               type="button"
@@ -549,8 +601,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               onClick={() => void onUpdateSettings({ micInputMode: 'auto' })}
               className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
                 micInputMode === 'auto'
-                  ? 'bg-[#234653] text-[#F8F4EC] shadow-xs'
-                  : 'text-[#58747D] hover:text-[#234653]'
+                  ? 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                  : 'text-sanctuary-muted hover:text-sanctuary-deep'
               }`}
             >
               Auto
@@ -562,8 +614,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               onClick={() => void onUpdateSettings({ micInputMode: 'tv_safe' })}
               className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
                 micInputMode === 'tv_safe'
-                  ? 'bg-[#234653] text-[#F8F4EC] shadow-xs'
-                  : 'text-[#58747D] hover:text-[#234653]'
+                  ? 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                  : 'text-sanctuary-muted hover:text-sanctuary-deep'
               }`}
             >
               <Tv className="w-3.5 h-3.5" />
@@ -573,21 +625,105 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         </div>
       </section>
 
-      {/* ── 2. TONE BALANCE (4-OPTION STYLE SELECTOR) ── */}
-      <section className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-4">
+      {/* ── 2. UI THEME PALETTE SELECTOR (DEFAULT + 9 EXTRA THEMES) ── */}
+      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-sanctuary-deep flex items-center gap-2">
+              <Palette className="w-4 h-4 text-sanctuary-pine" />
+              <span>UI Theme</span>
+            </h2>
+            <p className="text-xs text-sanctuary-muted mt-0.5">
+              Active: <span className="font-semibold text-sanctuary-deep">{activeUiTheme.name}</span> · Choose Coastal Calm or any of the 9 custom color palettes.
+            </p>
+          </div>
+          {activeUiThemeId !== DEFAULT_UI_THEME_ID && (
+            <button
+              type="button"
+              onClick={() => handleSelectUiTheme(DEFAULT_UI_THEME_ID)}
+              className="rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-3 py-1.5 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              Reset to Default
+            </button>
+          )}
+        </div>
+
+        <div
+          role="radiogroup"
+          aria-label="UI Theme"
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3"
+        >
+          {SIVAM_THEMES.map((theme) => {
+            const selected = activeUiThemeId === theme.id;
+            return (
+              <button
+                key={theme.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => handleSelectUiTheme(theme.id)}
+                className={`group text-left rounded-2xl p-2 transition cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sanctuary-deep ${
+                  selected
+                    ? 'bg-sanctuary-tint ring-2 ring-sanctuary-deep shadow-sm'
+                    : 'bg-sanctuary-paper/70 hover:bg-sanctuary-tint/70 border border-sanctuary-border'
+                }`}
+              >
+                {/* 4-Band Color Swatch Card */}
+                <div className="rounded-xl overflow-hidden shadow-xs border border-black/8">
+                  <div className="flex flex-col">
+                    {theme.swatches.map((hex, idx) => (
+                      <span
+                        key={`${theme.id}-${idx}`}
+                        className="block h-3.5 w-full"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
+                  {/* Bottom Gradient Pill Bar */}
+                  <div className="bg-white/95 px-2.5 py-2 flex items-center justify-center">
+                    <span
+                      className="block h-3.5 w-full max-w-[74%] rounded-full shadow-inner border border-black/5"
+                      style={{ background: theme.pillGradient }}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-2 px-0.5 flex items-center justify-between gap-1">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-sanctuary-deep truncate">
+                      {theme.name}
+                    </p>
+                    <p className="text-[10px] text-sanctuary-subtle truncate">
+                      {theme.isDefault ? 'Default' : theme.tagline}
+                    </p>
+                  </div>
+                  {selected && (
+                    <span className="h-5 w-5 rounded-full bg-sanctuary-deep text-sanctuary-light flex items-center justify-center shrink-0">
+                      <Check className="w-3 h-3" />
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* ── 3. TONE BALANCE (4-OPTION STYLE SELECTOR) ── */}
+      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#234653]">Tone Balance</h2>
-            <p className="text-xs text-[#58747D] mt-0.5">
+            <h2 className="text-base font-bold text-sanctuary-deep">Tone Balance</h2>
+            <p className="text-xs text-sanctuary-muted mt-0.5">
               Pick Anbu’s everyday energy — it naturally adapts to your mood.
             </p>
           </div>
           <button
             type="button"
             onClick={handlePreviewTone}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] text-[#234653] px-3 py-2 text-xs font-semibold cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-3 py-2 text-xs font-semibold cursor-pointer shrink-0"
           >
-            <Play className="w-3.5 h-3.5 text-[#477C83]" />
+            <Play className="w-3.5 h-3.5 text-sanctuary-pine" />
             <span>Preview</span>
           </button>
         </div>
@@ -602,15 +738,15 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 onClick={() => handleSelectTone(preset.id)}
                 className={`text-left rounded-2xl border p-4 transition cursor-pointer ${
                   selected
-                    ? 'border-[#234653] bg-[#EFF6F5]'
-                    : 'border-[#DCE6E5] bg-[#F8F4EC]/50 hover:bg-[#F8F4EC]'
+                    ? 'border-sanctuary-deep bg-sanctuary-tint'
+                    : 'border-sanctuary-border bg-sanctuary-paper/50 hover:bg-sanctuary-paper'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold text-[#234653]">{preset.label}</span>
-                  {selected && <Check className="w-4 h-4 text-[#477C83]" />}
+                  <span className="text-sm font-bold text-sanctuary-deep">{preset.label}</span>
+                  {selected && <Check className="w-4 h-4 text-sanctuary-pine" />}
                 </div>
-                <p className="text-xs text-[#58747D] mt-1 leading-relaxed">
+                <p className="text-xs text-sanctuary-muted mt-1 leading-relaxed">
                   {preset.description}
                 </p>
               </button>
@@ -619,18 +755,18 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         </div>
 
         {previewText && (
-          <p className="text-sm text-[#234653] bg-[#F8F4EC] rounded-2xl px-4 py-3 leading-relaxed">
+          <p className="text-sm text-sanctuary-deep bg-sanctuary-paper rounded-2xl px-4 py-3 leading-relaxed">
             “{previewText}”
           </p>
         )}
       </section>
 
       {/* ── 3. CHECK-IN NUDGES & QUIET MODE ── */}
-      <section className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-4">
+      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#234653]">Check-In Nudges</h2>
-            <p className="text-xs text-[#58747D] mt-0.5">
+            <h2 className="text-base font-bold text-sanctuary-deep">Check-In Nudges</h2>
+            <p className="text-xs text-sanctuary-muted mt-0.5">
               Friendly pings to start and wrap up your day — pause anytime with Quiet Mode.
             </p>
           </div>
@@ -639,8 +775,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             onClick={() => updateSchedule({ pausedAll: !schedule.pausedAll })}
             className={`inline-flex items-center gap-2 self-start sm:self-auto min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold border transition cursor-pointer ${
               schedule.pausedAll
-                ? 'bg-[#C9826B] text-white border-[#C9826B]'
-                : 'bg-[#F8F4EC] text-[#234653] border-[#B9D0CE] hover:bg-[#EFF6F5]'
+                ? 'bg-sanctuary-amber text-white border-sanctuary-amber'
+                : 'bg-sanctuary-paper text-sanctuary-deep border-sanctuary-mist hover:bg-sanctuary-tint'
             }`}
           >
             <BellOff className="w-3.5 h-3.5" />
@@ -649,7 +785,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         </div>
 
         <div
-          className={`divide-y divide-[#ECF2F1] ${
+          className={`divide-y divide-sanctuary-divider ${
             schedule.pausedAll ? 'opacity-45 pointer-events-none' : ''
           }`}
         >
@@ -659,11 +795,11 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 type="checkbox"
                 checked={schedule.morningEnabled}
                 onChange={(e) => updateSchedule({ morningEnabled: e.target.checked })}
-                className="h-4 w-4 accent-[#477C83]"
+                className="h-4 w-4 accent-sanctuary-pine"
               />
               <div>
-                <p className="text-sm font-semibold text-[#234653]">Morning Kickoff</p>
-                <p className="text-xs text-[#6B8086]">
+                <p className="text-sm font-semibold text-sanctuary-deep">Morning Kickoff</p>
+                <p className="text-xs text-sanctuary-subtle">
                   Quick hello to pick 1–2 easy wins for the day
                 </p>
               </div>
@@ -672,7 +808,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               type="time"
               value={schedule.morningTime}
               onChange={(e) => updateSchedule({ morningTime: e.target.value })}
-              className="rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-3 py-1.5 text-xs font-semibold text-[#234653]"
+              className="rounded-xl border border-sanctuary-mist bg-sanctuary-paper px-3 py-1.5 text-xs font-semibold text-sanctuary-deep"
             />
           </div>
 
@@ -682,11 +818,11 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 type="checkbox"
                 checked={schedule.eveningEnabled}
                 onChange={(e) => updateSchedule({ eveningEnabled: e.target.checked })}
-                className="h-4 w-4 accent-[#477C83]"
+                className="h-4 w-4 accent-sanctuary-pine"
               />
               <div>
-                <p className="text-sm font-semibold text-[#234653]">Evening Wrap-Up</p>
-                <p className="text-xs text-[#6B8086]">
+                <p className="text-sm font-semibold text-sanctuary-deep">Evening Wrap-Up</p>
+                <p className="text-xs text-sanctuary-subtle">
                   Capture today’s highlight and leave anything unfinished for tomorrow
                 </p>
               </div>
@@ -695,461 +831,607 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               type="time"
               value={schedule.eveningTime}
               onChange={(e) => updateSchedule({ eveningTime: e.target.value })}
-              className="rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] px-3 py-1.5 text-xs font-semibold text-[#234653]"
+              className="rounded-xl border border-sanctuary-mist bg-sanctuary-paper px-3 py-1.5 text-xs font-semibold text-sanctuary-deep"
             />
           </div>
         </div>
       </section>
 
-      {/* ── 4A. ADMIN USER ACCESS MANAGEMENT (VISIBLE ONLY TO ADMIN) ── */}
+      {/* ── 4. ADMIN ACCESS CONTROL (VISIBLE ONLY TO ADMIN) ── */}
       {isAdmin && (
-        <section className="rounded-3xl bg-white border border-[#B9D0CE] p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
-                <Users className="w-4 h-4 text-[#477C83]" />
-                <span>Users &amp; Access Control</span>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#234653] text-[#F8F4EC]">
-                  {adminUsers.length} {adminUsers.length === 1 ? 'User' : 'Users'}
-                </span>
-              </h2>
-              <p className="text-xs text-[#58747D] mt-0.5">
-                View all registered members and enable or disable their access anytime.
-              </p>
-            </div>
-            {onRefreshUsers && (
-              <button
-                type="button"
-                onClick={() => void onRefreshUsers()}
-                disabled={usersLoading}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-3 py-1.5 text-xs font-semibold text-[#234653] cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${usersLoading ? 'animate-spin' : ''}`} />
-                <span>Refresh</span>
-              </button>
-            )}
-          </div>
-
-          {userActionError && (
-            <div className="rounded-2xl bg-[#FDF2EE] border border-[#E5B8A8] px-3.5 py-2 text-xs text-[#8E3B25]">
-              {userActionError}
-            </div>
-          )}
-
-          {/* Quick Search */}
-          <div className="relative">
-            <Search className="w-4 h-4 text-[#6B8086] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={userSearch}
-              onChange={(e) => setUserSearch(e.target.value)}
-              placeholder="Search users by name, email, or code..."
-              className="w-full rounded-2xl border border-[#C6D8D6] bg-[#F8F4EC] pl-10 pr-3.5 py-2 text-xs text-[#234653] placeholder:text-[#7E949A]"
-            />
-          </div>
-
-          {filteredAdminUsers.length === 0 ? (
-            <p className="text-xs text-[#6B8086] py-2">
-              {usersLoading ? 'Loading users...' : 'No users match your search.'}
-            </p>
-          ) : (
-            <ul className="divide-y divide-[#ECF2F1]">
-              {filteredAdminUsers.map((u) => {
-                const isSelf = u.uid === currentUid;
-                const isPrimaryAdmin = u.email.toLowerCase() === ADMIN_EMAIL;
-                const canModify = !isSelf && !isPrimaryAdmin;
-                const busyRow = updatingUid === u.uid;
-                const statusBadge = u.disabled
-                  ? { label: 'Disabled', cls: 'bg-[#F8EAE4] text-[#9E4C35]' }
-                  : u.activated
-                  ? { label: 'Enabled', cls: 'bg-[#E5F2EE] text-[#286455]' }
-                  : { label: 'Pending Code', cls: 'bg-[#EFECE4] text-[#6B8086]' };
-
-                return (
-                  <li
-                    key={u.uid}
-                    className="py-3 flex flex-wrap items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-bold text-[#234653] truncate">
-                          {u.name}
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            u.role === 'admin'
-                              ? 'bg-[#234653] text-[#F8F4EC]'
-                              : 'bg-[#EFF6F5] text-[#477C83] border border-[#D4E2E1]'
-                          }`}
-                        >
-                          {u.role === 'admin' ? 'Admin' : 'User'}
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${statusBadge.cls}`}
-                        >
-                          {statusBadge.label}
-                        </span>
-                        {u.activationCodeUsed && (
-                          <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#F8F4EC] border border-[#DCE6E5] text-[#58747D]">
-                            {u.activationCodeUsed}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[#6B8086] mt-0.5 truncate">
-                        {u.email}
-                        {isSelf ? ' · You' : ''}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {canModify && !u.activated && !u.disabled && (
-                        <button
-                          type="button"
-                          disabled={busyRow}
-                          onClick={() => void handleApprovePendingUser(u)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-[#B7DBD0] bg-[#ECF6F3] hover:bg-[#DFF0EA] px-2.5 py-1.5 text-[11px] font-semibold text-[#1E5649] cursor-pointer disabled:opacity-50"
-                        >
-                          <UserCheck className="w-3.5 h-3.5" />
-                          <span>Activate</span>
-                        </button>
-                      )}
-                      {canModify ? (
-                        <button
-                          type="button"
-                          disabled={busyRow}
-                          onClick={() => void handleToggleUserDisabled(u)}
-                          className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-semibold border transition cursor-pointer disabled:opacity-50 ${
-                            u.disabled
-                              ? 'border-[#B7DBD0] bg-[#ECF6F3] hover:bg-[#DFF0EA] text-[#1E5649]'
-                              : 'border-[#E5B8A8] bg-[#FDF2EE] hover:bg-[#F9E3DB] text-[#8E3B25]'
-                          }`}
-                        >
-                          {u.disabled ? (
-                            <>
-                              <UserCheck className="w-3.5 h-3.5" />
-                              <span>{busyRow ? '...' : 'Enable'}</span>
-                            </>
-                          ) : (
-                            <>
-                              <UserX className="w-3.5 h-3.5" />
-                              <span>{busyRow ? '...' : 'Disable'}</span>
-                            </>
-                          )}
-                        </button>
-                      ) : (
-                        <span className="text-[11px] font-semibold text-[#8FA5AB] px-2">
-                          Protected
-                        </span>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      )}
-
-      {/* ── 4B. ADMIN ACTIVATION CODES (VISIBLE ONLY TO ADMIN) ── */}
-      {isAdmin && (
-        <section className="rounded-3xl bg-white border border-[#B9D0CE] p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-[#234653] flex items-center gap-2">
-                <Ticket className="w-4 h-4 text-[#477C83]" />
-                <span>Activation Codes</span>
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#234653] text-[#F8F4EC]">
-                  Admin
-                </span>
-              </h2>
-              <p className="text-xs text-[#58747D] mt-0.5">
-                Share the built-in 6-digit codes below or generate custom invite codes.
-              </p>
-            </div>
-            {onRefreshActivationCodes && (
-              <button
-                type="button"
-                onClick={() => void onRefreshActivationCodes()}
-                disabled={codesLoading}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-3 py-1.5 text-xs font-semibold text-[#234653] cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${codesLoading ? 'animate-spin' : ''}`} />
-                <span>Refresh</span>
-              </button>
-            )}
-          </div>
-
-          {/* Standard Built-in 6-Digit Codes */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="rounded-2xl bg-[#EFF6F5] border border-[#B9D0CE] px-4 py-3 flex items-center justify-between gap-2">
+        <section className="rounded-3xl bg-white border border-sanctuary-mist p-5 sm:p-6 space-y-5">
+          {/* Header Row */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-sanctuary-divider">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-sanctuary-deep text-sanctuary-light flex items-center justify-center shrink-0">
+                <Shield className="w-5 h-5" />
+              </div>
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#477C83]">
-                  Admin 6-Digit Code
-                </p>
-                <p className="font-mono text-base font-extrabold tracking-widest text-[#234653] mt-0.5">
-                  {ADMIN_ACTIVATION_CODE}
+                <h2 className="text-base sm:text-lg font-bold text-sanctuary-deep tracking-tight">
+                  Admin Access Control
+                </h2>
+                <p className="text-xs text-sanctuary-muted mt-0.5">
+                  View all Anbe users, enable or disable access instantly, manage roles, and control activation keys.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => handleCopyCode(ADMIN_ACTIVATION_CODE)}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#B9D0CE] bg-white hover:bg-[#F8F4EC] px-2.5 py-1.5 text-[11px] font-semibold text-[#234653] cursor-pointer"
-              >
-                {copiedCode === ADMIN_ACTIVATION_CODE ? (
-                  <>
-                    <Check className="w-3 h-3 text-[#286455]" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3 text-[#477C83]" />
-                    <span>Copy</span>
-                  </>
-                )}
-              </button>
             </div>
 
-            <div className="rounded-2xl bg-[#F8F4EC] border border-[#DCE6E5] px-4 py-3 flex items-center justify-between gap-2">
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-[#58747D]">
-                  Normal User 6-Digit Code
-                </p>
-                <p className="font-mono text-base font-extrabold tracking-widest text-[#234653] mt-0.5">
-                  {USER_ACTIVATION_CODE}
-                </p>
+            <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-1 inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('users')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    adminTab === 'users'
+                      ? 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                      : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>All Users ({totalUsersCount})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('keys')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    adminTab === 'keys'
+                      ? 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                      : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Activation Keys ({2 + activationCodes.length})</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => handleCopyCode(USER_ACTIVATION_CODE)}
-                className="inline-flex items-center gap-1 rounded-xl border border-[#C6D8D6] bg-white hover:bg-[#EFF6F5] px-2.5 py-1.5 text-[11px] font-semibold text-[#234653] cursor-pointer"
-              >
-                {copiedCode === USER_ACTIVATION_CODE ? (
-                  <>
-                    <Check className="w-3 h-3 text-[#286455]" />
-                    <span>Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3 text-[#477C83]" />
-                    <span>Copy</span>
-                  </>
-                )}
-              </button>
+
+              {(adminTab === 'users' ? onRefreshUsers : onRefreshActivationCodes) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (adminTab === 'users') {
+                      void onRefreshUsers?.();
+                    } else {
+                      void onRefreshActivationCodes?.();
+                    }
+                  }}
+                  disabled={adminTab === 'users' ? usersLoading : codesLoading}
+                  title="Refresh"
+                  aria-label="Refresh admin data"
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      (adminTab === 'users' ? usersLoading : codesLoading) ? 'animate-spin' : ''
+                    }`}
+                  />
+                </button>
+              )}
             </div>
           </div>
 
-          {codeError && (
-            <div className="rounded-2xl bg-[#FDF2EE] border border-[#E5B8A8] px-3.5 py-2 text-xs text-[#8E3B25]">
-              {codeError}
-            </div>
-          )}
+          {adminTab === 'users' ? (
+            <div className="space-y-4">
+              {/* 4 KPI Summary Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setUserStatusFilter('all')}
+                  className={`text-left rounded-2xl border px-4 py-3 transition cursor-pointer bg-sanctuary-paper/80 border-sanctuary-border hover:border-sanctuary-mist ${
+                    userStatusFilter === 'all' ? 'ring-2 ring-sanctuary-pine/30' : ''
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-muted">
+                    Total Users
+                  </p>
+                  <p className="text-2xl font-extrabold tabular-nums text-sanctuary-deep mt-1">
+                    {totalUsersCount}
+                  </p>
+                </button>
 
-          {/* Create Custom Activation Code Form */}
-          <form
-            onSubmit={handleGenerateCode}
-            className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end rounded-2xl bg-[#F8F4EC] border border-[#DCE6E5] p-3.5"
-          >
-            <div className="sm:col-span-3">
-              <label
-                htmlFor="admin-code-label"
-                className="block text-[11px] font-semibold text-[#58747D] mb-1"
-              >
-                Label / Note
-              </label>
-              <input
-                id="admin-code-label"
-                type="text"
-                value={codeLabel}
-                onChange={(e) => setCodeLabel(e.target.value)}
-                placeholder="e.g. For Priya"
-                maxLength={80}
-                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs text-[#234653]"
-              />
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setUserStatusFilter('enabled')}
+                  className={`text-left rounded-2xl border px-4 py-3 transition cursor-pointer bg-emerald-50/70 border-emerald-200 hover:border-emerald-300 ${
+                    userStatusFilter === 'enabled' ? 'ring-2 ring-emerald-500/30' : ''
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                    Enabled
+                  </p>
+                  <p className="text-2xl font-extrabold tabular-nums text-emerald-900 mt-1">
+                    {enabledUsersCount}
+                  </p>
+                </button>
 
-            <div className="sm:col-span-3">
-              <label
-                htmlFor="admin-custom-code"
-                className="block text-[11px] font-semibold text-[#58747D] mb-1"
-              >
-                Custom Code
-              </label>
-              <input
-                id="admin-custom-code"
-                type="text"
-                value={customCode}
-                onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
-                placeholder="Auto-generate"
-                maxLength={32}
-                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-3 py-2 text-xs font-mono uppercase text-[#234653] placeholder:font-sans placeholder:normal-case"
-              />
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setUserStatusFilter('disabled')}
+                  className={`text-left rounded-2xl border px-4 py-3 transition cursor-pointer bg-rose-50/70 border-rose-200 hover:border-rose-300 ${
+                    userStatusFilter === 'disabled' ? 'ring-2 ring-rose-500/30' : ''
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                    Disabled
+                  </p>
+                  <p className="text-2xl font-extrabold tabular-nums text-rose-900 mt-1">
+                    {disabledUsersCount}
+                  </p>
+                </button>
 
-            <div className="sm:col-span-2">
-              <label
-                htmlFor="admin-code-role"
-                className="block text-[11px] font-semibold text-[#58747D] mb-1"
-              >
-                Role
-              </label>
-              <select
-                id="admin-code-role"
-                value={codeRole}
-                onChange={(e) => setCodeRole(e.target.value === 'admin' ? 'admin' : 'member')}
-                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-2 text-xs font-semibold text-[#234653] cursor-pointer"
-              >
-                <option value="member">User</option>
-                <option value="admin">Admin</option>
-              </select>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setUserStatusFilter('pending')}
+                  className={`text-left rounded-2xl border px-4 py-3 transition cursor-pointer bg-amber-50/70 border-amber-200 hover:border-amber-300 ${
+                    userStatusFilter === 'pending' ? 'ring-2 ring-amber-500/30' : ''
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                    Pending
+                  </p>
+                  <p className="text-2xl font-extrabold tabular-nums text-amber-900 mt-1">
+                    {pendingUsersCount}
+                  </p>
+                </button>
+              </div>
 
-            <div className="sm:col-span-2">
-              <label
-                htmlFor="admin-code-uses"
-                className="block text-[11px] font-semibold text-[#58747D] mb-1"
-              >
-                Max Uses
-              </label>
-              <select
-                id="admin-code-uses"
-                value={codeMaxUses}
-                onChange={(e) => setCodeMaxUses(Number(e.target.value) || 1)}
-                className="w-full rounded-xl border border-[#B9D0CE] bg-white px-2.5 py-2 text-xs font-semibold text-[#234653] cursor-pointer"
-              >
-                <option value={1}>1 use</option>
-                <option value={5}>5 uses</option>
-                <option value={10}>10 uses</option>
-                <option value={25}>25 uses</option>
-                <option value={50}>50 uses</option>
-              </select>
-            </div>
+              {userActionError && (
+                <div className="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-800">
+                  {userActionError}
+                </div>
+              )}
 
-            <div className="sm:col-span-2">
-              <button
-                type="submit"
-                disabled={creatingCode}
-                className="w-full min-h-[34px] inline-flex items-center justify-center gap-1 rounded-xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{creatingCode ? '...' : 'Create'}</span>
-              </button>
-            </div>
-          </form>
+              {/* Search + Segmented Status Filter */}
+              <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-sanctuary-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Search by name, email, or key..."
+                    className="w-full rounded-2xl border border-sanctuary-border bg-sanctuary-paper pl-10 pr-3.5 py-2.5 text-xs text-sanctuary-deep placeholder:text-sanctuary-subtle"
+                  />
+                </div>
 
-          {/* Custom Codes List */}
-          {activationCodes.length > 0 && (
-            <ul className="divide-y divide-[#ECF2F1]">
-              {activationCodes.map((item) => {
-                const exhausted = item.usedCount >= item.maxUses;
-                const statusLabel = !item.active
-                  ? 'Paused'
-                  : exhausted
-                  ? 'Used Up'
-                  : 'Active';
-                return (
-                  <li
-                    key={item.code}
-                    className="py-3 flex flex-wrap items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-xs sm:text-sm font-bold text-[#234653] tracking-wider">
-                          {item.code}
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            item.grantsRole === 'admin'
-                              ? 'bg-[#234653] text-[#F8F4EC]'
-                              : 'bg-[#EFF6F5] text-[#477C83]'
-                          }`}
-                        >
-                          {item.grantsRole === 'admin' ? 'Admin' : 'User'}
-                        </span>
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                            !item.active
-                              ? 'bg-[#EFECE4] text-[#6B8086]'
-                              : exhausted
-                              ? 'bg-[#F8EAE4] text-[#9E4C35]'
-                              : 'bg-[#E5F2EE] text-[#286455]'
-                          }`}
-                        >
-                          {statusLabel}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#6B8086] mt-0.5">
-                        {item.label || 'Member Invite'} ·{' '}
-                        <span className="font-semibold tabular-nums text-[#234653]">
-                          {item.usedCount} / {item.maxUses}
-                        </span>{' '}
-                        used
-                      </p>
-                    </div>
+                <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-1 flex items-center gap-1 overflow-x-auto shrink-0">
+                  {(
+                    [
+                      { id: 'all', label: `All (${totalUsersCount})` },
+                      { id: 'enabled', label: `Enabled (${enabledUsersCount})` },
+                      { id: 'disabled', label: `Disabled (${disabledUsersCount})` },
+                      { id: 'pending', label: `Pending (${pendingUsersCount})` },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setUserStatusFilter(opt.id)}
+                      className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                        userStatusFilter === opt.id
+                          ? 'bg-sanctuary-deep text-sanctuary-light'
+                          : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyCode(item.code)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#C6D8D6] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-2.5 py-1.5 text-[11px] font-semibold text-[#234653] cursor-pointer"
-                        title="Copy activation code"
+              {/* User Cards List */}
+              {filteredAdminUsers.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-sanctuary-border bg-sanctuary-paper/60 px-4 py-6 text-center text-xs text-sanctuary-subtle">
+                  {usersLoading ? 'Loading users...' : 'No users match this filter.'}
+                </div>
+              ) : (
+                <ul className="space-y-2.5">
+                  {filteredAdminUsers.map((u) => {
+                    const isSelf = u.uid === currentUid;
+                    const isPrimaryAdmin = u.email.toLowerCase() === ADMIN_EMAIL;
+                    const canModify = !isSelf && !isPrimaryAdmin;
+                    const busyRow = updatingUid === u.uid;
+                    const keyLabel =
+                      u.activationCodeUsed || (isPrimaryAdmin ? 'BOOTSTRAP' : 'NONE');
+                    const statusBadge = u.disabled
+                      ? { label: 'Disabled', cls: 'bg-rose-100 text-rose-700' }
+                      : u.activated
+                      ? { label: 'Enabled', cls: 'bg-emerald-100 text-emerald-700' }
+                      : { label: 'Pending', cls: 'bg-amber-100 text-amber-800' };
+
+                    return (
+                      <li
+                        key={u.uid}
+                        className={`rounded-2xl border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
+                          u.disabled
+                            ? 'bg-rose-50/50 border-rose-200'
+                            : 'bg-white border-sanctuary-border hover:border-sanctuary-mist'
+                        }`}
                       >
-                        {copiedCode === item.code ? (
-                          <>
-                            <Check className="w-3 h-3 text-[#286455]" />
-                            <span>Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3 text-[#477C83]" />
-                            <span>Copy</span>
-                          </>
-                        )}
-                      </button>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-sm font-bold text-sanctuary-deep truncate">
+                              {u.name}
+                            </span>
+                            {isSelf && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sanctuary-tint text-sanctuary-pine">
+                                You
+                              </span>
+                            )}
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                                u.role === 'admin'
+                                  ? 'bg-sanctuary-deep text-sanctuary-light'
+                                  : 'bg-sanctuary-paper border border-sanctuary-border text-sanctuary-muted'
+                              }`}
+                            >
+                              {u.role === 'admin' ? 'Admin' : 'User'}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${statusBadge.cls}`}
+                            >
+                              {statusBadge.label}
+                            </span>
+                          </div>
+                          <p className="text-xs text-sanctuary-muted mt-1 flex items-center gap-1.5 flex-wrap">
+                            <span className="truncate">{u.email}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              Key:{' '}
+                              <span className="font-mono font-semibold text-sanctuary-deep">
+                                {keyLabel}
+                              </span>
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {u.activated && !u.disabled ? 'Active since' : 'Joined'}{' '}
+                              {formatShortDate(u.createdAt || u.updatedAt)}
+                            </span>
+                          </p>
+                        </div>
 
-                      {onToggleActivationCode && (
-                        <button
-                          type="button"
-                          onClick={() => void onToggleActivationCode(item.code, !item.active)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-[#DCE6E5] bg-white hover:bg-[#F8F4EC] px-2.5 py-1.5 text-[11px] font-semibold text-[#58747D] cursor-pointer"
-                          title={item.active ? 'Pause code' : 'Enable code'}
-                        >
-                          {item.active ? (
-                            <PauseCircle className="w-3.5 h-3.5" />
+                        <div className="flex items-center gap-2 flex-wrap sm:shrink-0">
+                          {canModify ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyRow}
+                                onClick={() => void handleToggleUserRole(u)}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer disabled:opacity-50"
+                              >
+                                <Crown className="w-3.5 h-3.5 text-sanctuary-pine" />
+                                <span>
+                                  {u.role === 'admin' ? 'Remove Admin' : 'Make Admin'}
+                                </span>
+                              </button>
+
+                              {!u.activated && !u.disabled && (
+                                <button
+                                  type="button"
+                                  disabled={busyRow}
+                                  onClick={() => void handleApprovePendingUser(u)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>Activate</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                disabled={busyRow}
+                                onClick={() => void handleToggleUserDisabled(u)}
+                                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold border transition cursor-pointer disabled:opacity-50 ${
+                                  u.disabled
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
+                                    : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
+                                }`}
+                              >
+                                {u.disabled ? (
+                                  <>
+                                    <UserCheck className="w-3.5 h-3.5" />
+                                    <span>{busyRow ? '...' : 'Enable Access'}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <UserX className="w-3.5 h-3.5" />
+                                    <span>{busyRow ? '...' : 'Disable Access'}</span>
+                                  </>
+                                )}
+                              </button>
+                            </>
                           ) : (
-                            <PlayCircle className="w-3.5 h-3.5 text-[#286455]" />
+                            <span className="text-xs font-semibold text-sanctuary-subtle px-2">
+                              {isPrimaryAdmin ? 'Primary Admin' : 'You'}
+                            </span>
                           )}
-                          <span>{item.active ? 'Pause' : 'Enable'}</span>
-                        </button>
-                      )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Standard Built-in 6-Digit Keys */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-2xl bg-sanctuary-tint border border-sanctuary-mist px-4 py-3.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-pine">
+                      Admin 6-Digit Key
+                    </p>
+                    <p className="font-mono text-base font-extrabold tracking-widest text-sanctuary-deep mt-0.5">
+                      {ADMIN_ACTIVATION_CODE}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyCode(ADMIN_ACTIVATION_CODE)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-mist bg-white hover:bg-sanctuary-paper px-3 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                  >
+                    {copiedCode === ADMIN_ACTIVATION_CODE ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-sanctuary-pine" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
 
-                      {onDeleteActivationCode && (
-                        <button
-                          type="button"
-                          onClick={() => void onDeleteActivationCode(item.code)}
-                          aria-label={`Delete code ${item.code}`}
-                          className="p-1.5 rounded-xl text-[#8FA5AB] hover:text-[#B85D43] hover:bg-[#FDF2EE] cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-4 py-3.5 flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-muted">
+                      Normal User 6-Digit Key
+                    </p>
+                    <p className="font-mono text-base font-extrabold tracking-widest text-sanctuary-deep mt-0.5">
+                      {USER_ACTIVATION_CODE}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyCode(USER_ACTIVATION_CODE)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-border bg-white hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                  >
+                    {copiedCode === USER_ACTIVATION_CODE ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-sanctuary-pine" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {codeError && (
+                <div className="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-800">
+                  {codeError}
+                </div>
+              )}
+
+              {/* Create Custom Activation Key Form */}
+              <form
+                onSubmit={handleGenerateCode}
+                className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-3.5"
+              >
+                <div className="sm:col-span-3">
+                  <label
+                    htmlFor="admin-code-label"
+                    className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                  >
+                    Label / Note
+                  </label>
+                  <input
+                    id="admin-code-label"
+                    type="text"
+                    value={codeLabel}
+                    onChange={(e) => setCodeLabel(e.target.value)}
+                    placeholder="e.g. For Priya"
+                    maxLength={80}
+                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-2 text-xs text-sanctuary-deep"
+                  />
+                </div>
+
+                <div className="sm:col-span-3">
+                  <label
+                    htmlFor="admin-custom-code"
+                    className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                  >
+                    Custom Key
+                  </label>
+                  <input
+                    id="admin-custom-code"
+                    type="text"
+                    value={customCode}
+                    onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
+                    placeholder="Auto-generate"
+                    maxLength={32}
+                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-2 text-xs font-mono uppercase text-sanctuary-deep placeholder:font-sans placeholder:normal-case"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="admin-code-role"
+                    className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                  >
+                    Role
+                  </label>
+                  <select
+                    id="admin-code-role"
+                    value={codeRole}
+                    onChange={(e) => setCodeRole(e.target.value === 'admin' ? 'admin' : 'member')}
+                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                  >
+                    <option value="member">User</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="admin-code-uses"
+                    className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                  >
+                    Max Uses
+                  </label>
+                  <select
+                    id="admin-code-uses"
+                    value={codeMaxUses}
+                    onChange={(e) => setCodeMaxUses(Number(e.target.value) || 1)}
+                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                  >
+                    <option value={1}>1 use</option>
+                    <option value={5}>5 uses</option>
+                    <option value={10}>10 uses</option>
+                    <option value={25}>25 uses</option>
+                    <option value={50}>50 uses</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={creatingCode}
+                    className="w-full min-h-[34px] inline-flex items-center justify-center gap-1 rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{creatingCode ? '...' : 'Create'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Custom Keys List */}
+              {activationCodes.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-sanctuary-border bg-sanctuary-paper/60 px-4 py-5 text-center text-xs text-sanctuary-subtle">
+                  {codesLoading
+                    ? 'Loading activation keys...'
+                    : 'No custom activation keys created yet. Use the form above to generate one.'}
+                </div>
+              ) : (
+                <ul className="space-y-2.5">
+                  {activationCodes.map((item) => {
+                    const exhausted = item.usedCount >= item.maxUses;
+                    const statusLabel = !item.active
+                      ? 'Paused'
+                      : exhausted
+                      ? 'Used Up'
+                      : 'Active';
+                    return (
+                      <li
+                        key={item.code}
+                        className="rounded-2xl border border-sanctuary-border bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono text-xs sm:text-sm font-bold text-sanctuary-deep tracking-wider">
+                              {item.code}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                                item.grantsRole === 'admin'
+                                  ? 'bg-sanctuary-deep text-sanctuary-light'
+                                  : 'bg-sanctuary-paper border border-sanctuary-border text-sanctuary-muted'
+                              }`}
+                            >
+                              {item.grantsRole === 'admin' ? 'Admin' : 'User'}
+                            </span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                                !item.active
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : exhausted
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : 'bg-emerald-100 text-emerald-700'
+                              }`}
+                            >
+                              {statusLabel}
+                            </span>
+                          </div>
+                          <p className="text-xs text-sanctuary-muted mt-1">
+                            {item.label || 'Member Invite'} ·{' '}
+                            <span className="font-semibold tabular-nums text-sanctuary-deep">
+                              {item.usedCount} / {item.maxUses}
+                            </span>{' '}
+                            used
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyCode(item.code)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-2.5 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                            title="Copy activation key"
+                          >
+                            {copiedCode === item.code ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5 text-sanctuary-pine" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+
+                          {onToggleActivationCode && (
+                            <button
+                              type="button"
+                              onClick={() => void onToggleActivationCode(item.code, !item.active)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-border bg-white hover:bg-sanctuary-paper px-2.5 py-1.5 text-xs font-semibold text-sanctuary-muted cursor-pointer"
+                              title={item.active ? 'Pause key' : 'Enable key'}
+                            >
+                              {item.active ? (
+                                <PauseCircle className="w-3.5 h-3.5" />
+                              ) : (
+                                <PlayCircle className="w-3.5 h-3.5 text-emerald-600" />
+                              )}
+                              <span>{item.active ? 'Pause' : 'Enable'}</span>
+                            </button>
+                          )}
+
+                          {onDeleteActivationCode && (
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteActivationCode(item.code)}
+                              aria-label={`Delete key ${item.code}`}
+                              className="p-1.5 rounded-xl text-sanctuary-subtle hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           )}
         </section>
       )}
 
       {/* ── 5. SAFETY, ACCOUNT & PRIVACY ── */}
-      <section className="rounded-3xl bg-white border border-[#D4E2E1] p-5 sm:p-6 space-y-5">
+      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-5">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-bold text-[#234653]">Safety &amp; Privacy</h2>
+          <h2 className="text-base font-bold text-sanctuary-deep">Safety &amp; Privacy</h2>
           {onOpenCrisisSupport && (
             <button
               type="button"
               onClick={onOpenCrisisSupport}
-              className="text-xs font-semibold text-[#B85D43] hover:underline cursor-pointer"
+              className="text-xs font-semibold text-sanctuary-amber-dark hover:underline cursor-pointer"
             >
               Open 24/7 Support Card
             </button>
@@ -1157,31 +1439,31 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         </div>
 
         {/* Non-Medical Companion Notice */}
-        <div className="rounded-2xl bg-[#F8F4EC] border border-[#DCE6E5] px-4 py-3 flex items-start gap-2.5">
-          <ShieldAlert className="w-4 h-4 text-[#C9826B] shrink-0 mt-0.5" />
-          <p className="text-xs text-[#4C6872] leading-relaxed">
-            <strong className="font-semibold text-[#234653]">Companion Notice:</strong> Anbe — SIVAM is an AI companion for everyday motivation, reflection, and daily rhythm — not a licensed therapist, doctor, or emergency service.
+        <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-4 py-3 flex items-start gap-2.5">
+          <ShieldAlert className="w-4 h-4 text-sanctuary-amber shrink-0 mt-0.5" />
+          <p className="text-xs text-sanctuary-muted leading-relaxed">
+            <strong className="font-semibold text-sanctuary-deep">Companion Notice:</strong> Anbe — SIVAM is an AI companion for everyday motivation, reflection, and daily rhythm — not a licensed therapist, doctor, or emergency service.
           </p>
         </div>
 
         {/* Trusted Contact */}
         <div className="space-y-3">
           <div>
-            <p className="text-sm font-semibold text-[#234653]">Trusted Contact</p>
-            <p className="text-xs text-[#6B8086]">
+            <p className="text-sm font-semibold text-sanctuary-deep">Trusted Contact</p>
+            <p className="text-xs text-sanctuary-subtle">
               Shown immediately with a quick call button if a crisis check-in is ever triggered.
             </p>
           </div>
 
           {trustedContacts.length > 0 && (
-            <ul className="divide-y divide-[#ECF2F1]">
+            <ul className="divide-y divide-sanctuary-divider">
               {trustedContacts.map((c) => (
                 <li key={c.id} className="py-2.5 flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-semibold text-[#234653]">{c.name}</p>
+                    <p className="text-sm font-semibold text-sanctuary-deep">{c.name}</p>
                     <a
                       href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}
-                      className="text-xs text-[#477C83] font-medium hover:underline tabular-nums"
+                      className="text-xs text-sanctuary-pine font-medium hover:underline tabular-nums"
                     >
                       {c.phone}
                     </a>
@@ -1190,7 +1472,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                     type="button"
                     onClick={() => handleRemoveContact(c.id)}
                     aria-label="Remove trusted contact"
-                    className="p-1.5 text-[#8FA5AB] hover:text-[#B85D43] cursor-pointer"
+                    className="p-1.5 text-sanctuary-subtle hover:text-sanctuary-amber-dark cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1207,7 +1489,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 value={contactName}
                 onChange={(e) => setContactName(e.target.value)}
                 placeholder="Name (e.g., Amma, Best Friend)"
-                className="sm:col-span-5 rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2 text-xs text-[#234653]"
+                className="sm:col-span-5 rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-xs text-sanctuary-deep"
               />
               <input
                 type="tel"
@@ -1215,11 +1497,11 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
                 placeholder="Phone number"
-                className="sm:col-span-5 rounded-2xl border border-[#B9D0CE] bg-[#F8F4EC] px-3.5 py-2 text-xs text-[#234653]"
+                className="sm:col-span-5 rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-xs text-sanctuary-deep"
               />
               <button
                 type="submit"
-                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 rounded-2xl bg-[#234653] text-[#F8F4EC] text-xs font-semibold cursor-pointer"
+                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 rounded-2xl bg-sanctuary-deep text-sanctuary-light text-xs font-semibold cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add</span>
@@ -1229,22 +1511,22 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         </div>
 
         {/* Account & Access */}
-        <div className="pt-4 border-t border-[#ECF2F1] flex flex-wrap items-center justify-between gap-3">
+        <div className="pt-4 border-t border-sanctuary-divider flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold text-[#234653] flex items-center gap-1.5">
+            <p className="text-sm font-semibold text-sanctuary-deep flex items-center gap-1.5">
               {isAdmin ? (
-                <ShieldCheck className="w-4 h-4 text-[#477C83]" />
+                <ShieldCheck className="w-4 h-4 text-sanctuary-pine" />
               ) : (
-                <KeyRound className="w-4 h-4 text-[#477C83]" />
+                <KeyRound className="w-4 h-4 text-sanctuary-pine" />
               )}
               <span>Account &amp; Cloud Sync</span>
               {isSignedIn && (
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#EFF6F5] text-[#234653] border border-[#C6D8D6]">
+                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sanctuary-tint text-sanctuary-deep border border-sanctuary-border">
                   {isAdmin ? 'Admin' : 'Activated'}
                 </span>
               )}
             </p>
-            <p className="text-xs text-[#6B8086] mt-0.5">
+            <p className="text-xs text-sanctuary-subtle mt-0.5">
               {isSignedIn
                 ? `Signed in as ${userEmail || db.profile.email}${
                     db.profile.activationCodeUsed
@@ -1267,22 +1549,22 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             <button
               type="button"
               onClick={onOpenOptionalSignIn}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] px-3.5 py-2 text-xs font-semibold text-[#234653] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint px-3.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
             >
-              <Cloud className="w-3.5 h-3.5 text-[#477C83]" />
+              <Cloud className="w-3.5 h-3.5 text-sanctuary-pine" />
               <span>Log In</span>
             </button>
           )}
         </div>
 
         {/* 1-Click Export Data */}
-        <div className="pt-4 border-t border-[#ECF2F1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="pt-4 border-t border-sanctuary-divider flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold text-[#234653] flex items-center gap-1.5">
-              <Download className="w-4 h-4 text-[#477C83]" />
+            <p className="text-sm font-semibold text-sanctuary-deep flex items-center gap-1.5">
+              <Download className="w-4 h-4 text-sanctuary-pine" />
               <span>Export Your Data</span>
             </p>
-            <p className="text-xs text-[#6B8086]">
+            <p className="text-xs text-sanctuary-subtle">
               Download your pillars, stories, notes, Win Wall, and memories in one click.
             </p>
           </div>
@@ -1290,15 +1572,15 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             <button
               type="button"
               onClick={onExportJson}
-              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-[#B9D0CE] bg-[#F8F4EC] hover:bg-[#EFF6F5] text-[#234653] px-3.5 py-2 text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-3.5 py-2 text-xs font-semibold cursor-pointer"
             >
-              <FileJson className="w-3.5 h-3.5 text-[#477C83]" />
+              <FileJson className="w-3.5 h-3.5 text-sanctuary-pine" />
               <span>JSON</span>
             </button>
             <button
               type="button"
               onClick={onExportMarkdown}
-              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-[#234653] hover:bg-[#1A3640] text-[#F8F4EC] px-3.5 py-2 text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold cursor-pointer"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>Markdown</span>
@@ -1307,16 +1589,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         </div>
 
         {/* Clear Memory & Reset Data Controls */}
-        <div className="pt-4 border-t border-[#ECF2F1] space-y-3">
+        <div className="pt-4 border-t border-sanctuary-divider space-y-3">
           <p className="text-sm font-semibold text-[#8E4B37]">Reset Memory &amp; Data</p>
 
           {resetNotice && (
-            <p className="text-xs font-semibold text-[#477C83]">{resetNotice}</p>
+            <p className="text-xs font-semibold text-sanctuary-pine">{resetNotice}</p>
           )}
 
           {confirmAction ? (
             <div className="rounded-2xl bg-[#FDF8F5] border border-[#E6CFC6] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <p className="text-xs text-[#234653] font-medium">
+              <p className="text-xs text-sanctuary-deep font-medium">
                 {confirmAction === 'chat'
                   ? 'Clear all messages from Anbu chat?'
                   : confirmAction === 'memories'
@@ -1327,14 +1609,14 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 <button
                   type="button"
                   onClick={() => setConfirmAction(null)}
-                  className="px-3 py-1.5 text-xs font-semibold text-[#58747D] cursor-pointer"
+                  className="px-3 py-1.5 text-xs font-semibold text-sanctuary-muted cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleConfirmReset}
-                  className="rounded-xl bg-[#B85D43] text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                  className="rounded-xl bg-sanctuary-amber-dark text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
                 >
                   Confirm
                 </button>
@@ -1359,7 +1641,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmAction('all')}
-                className="inline-flex items-center gap-1 rounded-xl bg-[#B85D43] hover:bg-[#9E4C35] text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-xl bg-sanctuary-amber-dark hover:bg-[#9E4C35] text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Reset All Data</span>
