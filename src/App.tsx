@@ -2746,7 +2746,7 @@ export function App() {
     return (
       <div className="min-h-screen sivam-shell-bg flex flex-col items-center justify-center p-6 text-sanctuary-light">
         <SivamBrandMark size={48} />
-        <p className="mt-4 text-sm font-extrabold tracking-[0.22em]">S I V A M</p>
+        <p className="mt-4 text-sm font-extrabold tracking-[0.2em]">ANBE SIVAM</p>
         <p className="mt-1.5 text-xs text-[#C8DCD9]">Preparing your space...</p>
       </div>
     );
@@ -2826,7 +2826,7 @@ export function App() {
   }
 
   return (
-    <div className="h-screen w-screen sivam-shell-bg flex flex-col md:flex-row md:p-3 md:gap-3 overflow-hidden">
+    <div className="fixed inset-0 h-dvh w-full sivam-shell-bg flex flex-col md:flex-row md:p-3 md:gap-3 overflow-hidden">
       {/* DESKTOP LEFT NAVIGATION RAIL — HerbaRAJ-Inspired Floating Rounded Sidebar (Coastal Calm) */}
       <aside className="hidden md:flex w-60 shrink-0 sivam-nav-rail rounded-3xl border border-sanctuary-mist/15 flex-col justify-between p-4 text-sanctuary-light">
         <div className="space-y-5 overflow-y-auto pr-0.5">
@@ -2835,11 +2835,11 @@ export function App() {
             <div className="flex items-center gap-2.5 min-w-0">
               <SivamBrandMark size={34} />
               <div className="min-w-0">
-                <p className="text-sm font-extrabold tracking-[0.14em] text-sanctuary-light truncate">
-                  SIVAM
+                <p className="text-sm font-extrabold tracking-[0.12em] text-sanctuary-light truncate">
+                  ANBE SIVAM
                 </p>
                 <p className="text-[11px] text-sanctuary-mist/80 truncate">
-                  Anbe · Best Friend AI
+                  Anb · Your Best Friend
                 </p>
               </div>
             </div>
@@ -2921,34 +2921,36 @@ export function App() {
       </aside>
 
       {/* MOBILE TOP BAR */}
-      <header className="md:hidden h-12 shrink-0 sivam-nav-rail border-b border-white/10 px-3 flex items-center justify-between gap-2 text-sanctuary-light">
-        <div className="flex items-center gap-2 min-w-0">
-          <SivamBrandMark size={26} />
-          <span className="text-xs font-extrabold tracking-[0.16em] text-sanctuary-light whitespace-nowrap">
-            S I V A M
-          </span>
-        </div>
+      <header className="md:hidden shrink-0 sivam-nav-rail border-b border-white/10 pt-[env(safe-area-inset-top)] text-sanctuary-light">
+        <div className="h-12 px-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <SivamBrandMark size={26} />
+            <span className="text-xs font-extrabold tracking-[0.14em] text-sanctuary-light whitespace-nowrap">
+              ANBE SIVAM
+            </span>
+          </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setCrisisAssessment(null);
-              setCrisisActive(true);
-            }}
-            className="inline-flex items-center gap-1 rounded-lg bg-sanctuary-amber/25 border border-sanctuary-amber/45 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-light cursor-pointer whitespace-nowrap"
-          >
-            <ShieldAlert className="w-3 h-3" />
-            <span>Help</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-light transition cursor-pointer whitespace-nowrap"
-          >
-            <LogOut className="w-3 h-3" />
-            <span>Log Out</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setCrisisAssessment(null);
+                setCrisisActive(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg bg-sanctuary-amber/25 border border-sanctuary-amber/45 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-light cursor-pointer whitespace-nowrap"
+            >
+              <ShieldAlert className="w-3 h-3" />
+              <span>Help</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-light transition cursor-pointer whitespace-nowrap"
+            >
+              <LogOut className="w-3 h-3" />
+              <span>Log Out</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -3222,7 +3224,7 @@ export function App() {
 
       {/* MOBILE 4-TAB BOTTOM NAVIGATION BAR */}
       <nav
-        className="md:hidden h-16 shrink-0 sivam-nav-rail border-t border-white/10 px-2 grid grid-cols-4 items-center"
+        className="md:hidden shrink-0 sivam-nav-rail border-t border-white/10 px-2 pt-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] grid grid-cols-4 items-center gap-1"
         aria-label="Mobile navigation"
       >
         {NAV_ITEMS.map((item) => {
@@ -3235,7 +3237,7 @@ export function App() {
               key={item.id}
               type="button"
               onClick={() => setActivePage(item.id)}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
+              className={`min-h-[46px] flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl transition cursor-pointer ${
                 active
                   ? 'bg-sanctuary-sand text-sanctuary-deep font-semibold'
                   : 'text-sanctuary-dew/80 hover:text-sanctuary-light'
@@ -3287,7 +3289,7 @@ export function App() {
 
       {/* GENTLE IN-APP PROACTIVE NUDGE / REMINDER TOAST */}
       {nudgeToast && (
-        <div className="fixed bottom-18 md:bottom-6 right-4 z-40 max-w-sm rounded-3xl border border-sanctuary-pine/45 bg-sanctuary-paper shadow-xl px-4 py-3.5 flex items-start gap-3">
+        <div className="fixed bottom-20 md:bottom-6 right-4 z-40 max-w-sm rounded-3xl border border-sanctuary-pine/45 bg-sanctuary-paper shadow-xl px-4 py-3.5 flex items-start gap-3">
           <div className="w-8 h-8 rounded-2xl bg-sanctuary-pine/15 text-sanctuary-deep flex items-center justify-center shrink-0">
             <Bell className="w-4 h-4 text-sanctuary-pine" />
           </div>

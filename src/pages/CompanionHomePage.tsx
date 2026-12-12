@@ -549,22 +549,98 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-2.5 sm:gap-3 p-2.5 md:p-0 overflow-hidden">
+    <div className="h-full min-h-0 flex flex-col gap-2 sm:gap-3 p-2 sm:p-2.5 md:p-0 overflow-hidden">
       {/* ── 1. FULL-HEIGHT HERO SANCTUARY STAGE ── */}
-      <section className="flex-1 min-h-0 sivam-hero-shell rounded-3xl border border-sanctuary-mist/20 relative overflow-hidden flex flex-col">
+      <section className="flex-1 min-h-0 sivam-hero-shell rounded-2xl sm:rounded-3xl border border-sanctuary-mist/20 relative overflow-hidden flex flex-col">
         {/* Top Greeting & Minimal Control Row */}
-        <header className="px-5 sm:px-7 pt-5 sm:pt-6 pb-1 flex flex-wrap items-start justify-between gap-3 z-10 shrink-0">
-          <div className="min-w-0">
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-sanctuary-light leading-tight">
-              {greeting.headline}
-            </h1>
-            <p className="mt-1 text-xs sm:text-sm text-sanctuary-mist/90">
-              {greeting.subtitle}
-            </p>
+        <header className="px-4 sm:px-7 pt-3.5 sm:pt-6 pb-1 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3 z-10 shrink-0">
+          <div className="flex items-start justify-between gap-2 sm:block min-w-0">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight text-sanctuary-light leading-tight">
+                {greeting.headline}
+              </h1>
+              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-sm text-sanctuary-mist/90">
+                {greeting.subtitle}
+              </p>
+            </div>
+
+            {/* Mobile-only Stop / Pause controls beside greeting */}
+            <div className="flex sm:hidden items-center gap-1.5 shrink-0">
+              {(assistantState === 'speaking' || isBusy) && (
+                <button
+                  type="button"
+                  onClick={onInterrupt}
+                  title="Stop current response"
+                  className="inline-flex items-center gap-1 rounded-xl bg-sanctuary-amber/25 hover:bg-sanctuary-amber/40 border border-sanctuary-amber/55 px-2 py-1.5 text-[11px] font-semibold text-sanctuary-light transition cursor-pointer"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (assistantState === 'speaking' || isBusy) {
+                    onInterrupt();
+                  }
+                  setAvatarPaused((p) => !p);
+                }}
+                aria-pressed={avatarPaused}
+                title={avatarPaused ? 'Resume avatar motion' : 'Pause avatar motion'}
+                className={`inline-flex items-center justify-center rounded-xl p-1.5 text-xs font-semibold border transition cursor-pointer ${
+                  avatarPaused
+                    ? 'bg-sanctuary-dew text-sanctuary-deep border-sanctuary-dew'
+                    : 'bg-black/20 border-sanctuary-mist/20 text-sanctuary-mist hover:text-sanctuary-light hover:bg-black/30'
+                }`}
+              >
+                {avatarPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="hidden sm:flex items-center gap-1.5 rounded-xl bg-black/20 border border-sanctuary-mist/20 px-2.5 py-1 text-xs text-sanctuary-mist/90">
+          {/* Mobile-only compact Voice + Language bar (frees up bottom composer bar on mobile) */}
+          <div className="flex sm:hidden items-center gap-1.5 flex-wrap">
+            <div className="inline-flex items-center gap-1 rounded-xl bg-black/20 border border-sanctuary-mist/20 px-2.5 py-1 text-[11px] text-sanctuary-mist/90">
+              <label htmlFor="anbu-mobile-voice-select" className="text-[11px] text-sanctuary-mist/75">
+                Voice:
+              </label>
+              <select
+                id="anbu-mobile-voice-select"
+                aria-label="Change Anbu voice"
+                value={normalizeVoiceName(db.settings.voiceName)}
+                onChange={(e) => onChangeVoice?.(e.target.value)}
+                className="bg-transparent font-semibold text-sanctuary-light text-[11px] focus:outline-none cursor-pointer pr-0.5"
+              >
+                {SIVAM_VOICE_OPTIONS.map((v) => (
+                  <option key={v.id} value={v.id} className="bg-[#1C3B47] text-sanctuary-light">
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleCycleConversationLanguage}
+              title="Switch Anbu conversation & voice language (Auto / English / தமிழ் / Tanglish)"
+              className={`inline-flex items-center rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-dew transition cursor-pointer whitespace-nowrap ${
+                activeConversationMode === 'ta' ? 'font-tamil' : ''
+              }`}
+            >
+              {activeConversationMode === 'ta'
+                ? 'தமிழ்'
+                : activeConversationMode === 'tanglish'
+                ? 'Tanglish'
+                : activeConversationMode === 'en'
+                ? 'EN'
+                : 'Auto'}
+            </button>
+          </div>
+
+          {/* Desktop / Tablet controls (preserved verbatim) */}
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 rounded-xl bg-black/20 border border-sanctuary-mist/20 px-2.5 py-1 text-xs text-sanctuary-mist/90">
               <label htmlFor="anbu-quick-voice-select" className="text-[11px] text-sanctuary-mist/75">
                 Voice:
               </label>
@@ -616,7 +692,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               }`}
             >
               {avatarPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">{avatarPaused ? 'Resume' : 'Pause'}</span>
+              <span>{avatarPaused ? 'Resume' : 'Pause'}</span>
             </button>
           </div>
         </header>
@@ -660,7 +736,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         )}
 
         {/* Dominant Centered Floating 2D / Rive Avatar Canvas */}
-        <div className="flex-1 min-h-0 flex items-center justify-center px-4 pb-4">
+        <div className="flex-1 min-h-0 flex items-center justify-center px-3 pb-2 sm:px-4 sm:pb-4">
           <HerbaAvatar
             state={assistantState}
             animationState={activeAnimationState}
@@ -877,7 +953,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
       </section>
 
       {/* ── 2. 2-ROW BOTTOM COMMAND DOCK (Quick Pulses + Show Anbu + Voice) ── */}
-      <section className="shrink-0 sivam-command-bar rounded-2xl border border-sanctuary-mist/20 px-3 sm:px-4 py-3 space-y-2.5">
+      <section className="shrink-0 sivam-command-bar rounded-2xl border border-sanctuary-mist/20 px-2.5 py-2 space-y-2 sm:px-4 sm:py-3 sm:space-y-2.5">
         {/* Attached Photo Preview Strip ("Show Anbu") */}
         {(attachedImage || imageError) && (
           <div className="flex items-center justify-between gap-2.5 rounded-xl bg-[#132931]/90 border border-sanctuary-dew/30 px-3 py-2">
@@ -928,20 +1004,20 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </div>
         )}
 
-        {/* Row 1: 3 Quick-Pulse Prompt Chips with Subtle Scroll Chevrons */}
-        <div className="flex items-center gap-2">
+        {/* Row 1: Quick-Pulse Prompt Chips with Scroll Chevrons (visible on mobile & desktop) */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => scrollQuickPulses(-1)}
             aria-label="Scroll prompts left"
-            className="hidden sm:inline-flex items-center justify-center h-8 w-8 rounded-lg bg-black/20 hover:bg-black/30 border border-sanctuary-mist/15 text-sanctuary-mist hover:text-sanctuary-light transition cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-black/20 hover:bg-black/30 border border-sanctuary-mist/15 text-sanctuary-mist hover:text-sanctuary-light transition cursor-pointer shrink-0"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
 
           <div
             ref={quickPulseRef}
-            className="flex-1 min-w-0 flex items-center gap-2 overflow-x-auto no-scrollbar"
+            className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar"
           >
             {ANBU_QUICK_PULSES.slice(0, 3).map((pulse) => (
               <button
@@ -952,7 +1028,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                   setAvatarPaused(false);
                   onSendMessage(pulse.label);
                 }}
-                className="shrink-0 whitespace-nowrap rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3.5 py-2 text-xs font-medium text-sanctuary-light transition cursor-pointer disabled:opacity-50"
+                className="shrink-0 whitespace-nowrap rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-sanctuary-light transition cursor-pointer disabled:opacity-50"
               >
                 {pulse.label}
               </button>
@@ -963,14 +1039,14 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             type="button"
             onClick={() => scrollQuickPulses(1)}
             aria-label="Scroll prompts right"
-            className="hidden sm:inline-flex items-center justify-center h-8 w-8 rounded-lg bg-black/20 hover:bg-black/30 border border-sanctuary-mist/15 text-sanctuary-mist hover:text-sanctuary-light transition cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center h-8 w-8 rounded-lg bg-black/20 hover:bg-black/30 border border-sanctuary-mist/15 text-sanctuary-mist hover:text-sanctuary-light transition cursor-pointer shrink-0"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
         {/* Row 2: Unified Message, Photo ("Show Anbu") & Voice Input Bar */}
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
+        <form onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2">
           {/* Hidden Image Input for "Show Anbu" */}
           <input
             ref={fileInputRef}
@@ -980,12 +1056,12 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             className="hidden"
           />
 
-          {/* Language Toggle (Auto / EN / தமிழ் / Tanglish) */}
+          {/* Language Toggle (Desktop bar — on mobile it lives cleanly in the top header) */}
           <button
             type="button"
             onClick={handleCycleConversationLanguage}
             title="Switch Anbu conversation & voice language (Auto / English / தமிழ் / Tanglish)"
-            className="rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-2.5 sm:px-3 py-2.5 text-xs font-semibold text-sanctuary-dew transition cursor-pointer shrink-0 whitespace-nowrap"
+            className="hidden sm:inline-flex items-center justify-center rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3 py-2.5 text-xs font-semibold text-sanctuary-dew transition cursor-pointer shrink-0 whitespace-nowrap"
           >
             {activeConversationMode === 'ta'
               ? 'தமிழ்'
@@ -1003,7 +1079,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             disabled={isBusy}
             aria-label="Show Anbu a photo"
             title="Show Anbu a photo (notes, schedule, workout, meal, or project)"
-            className={`inline-flex items-center justify-center rounded-xl p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
+            className={`inline-flex items-center justify-center rounded-xl h-10 w-10 sm:h-auto sm:w-auto sm:p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
               attachedImage
                 ? 'bg-sanctuary-dew/20 border-sanctuary-dew text-sanctuary-dew'
                 : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
@@ -1012,14 +1088,14 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             <ImagePlus className="w-4 h-4" />
           </button>
 
-          {/* Speech-to-Text Dictation Button */}
+          {/* Speech-to-Text Dictation Button (Desktop bar — hidden on mobile to keep input wide & uncluttered) */}
           <button
             type="button"
             onClick={toggleWebSpeechDictation}
             disabled={isBusy}
             aria-label={dictating ? 'Stop voice dictation' : 'Dictate message with microphone'}
             title={dictating ? 'Stop dictation' : `Speak to type (${voiceDisplayLang})`}
-            className={`inline-flex items-center justify-center rounded-xl p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
+            className={`hidden sm:inline-flex items-center justify-center rounded-xl p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
               dictating
                 ? 'bg-sanctuary-amber text-white border-sanctuary-amber animate-pulse'
                 : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
@@ -1037,11 +1113,11 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               dictating
                 ? `Listening (${voiceDisplayLang})... speak now`
                 : attachedImage
-                ? 'Add a note about this photo (or hit Send)...'
-                : 'Ask Anbu by text, voice, or photo...'
+                ? 'Add a note about this photo...'
+                : 'Ask Anbu by text or voice...'
             }
             disabled={isBusy}
-            className="flex-1 min-w-0 rounded-xl bg-[#132931]/90 border border-sanctuary-mist/20 px-3.5 sm:px-4 py-2.5 text-sm text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
+            className="flex-1 min-w-0 h-10 sm:h-auto rounded-xl bg-[#132931]/90 border border-sanctuary-mist/20 px-3 sm:px-4 sm:py-2.5 text-sm text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
           />
 
           {/* Sound Output Toggle */}
@@ -1050,7 +1126,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             onClick={onToggleSpeakResponses}
             aria-pressed={!db.settings.speakResponses}
             title={db.settings.speakResponses ? 'Mute spoken replies' : 'Unmute spoken replies'}
-            className={`inline-flex items-center justify-center rounded-xl p-2.5 border transition cursor-pointer shrink-0 ${
+            className={`inline-flex items-center justify-center rounded-xl h-10 w-10 sm:h-auto sm:w-auto sm:p-2.5 border transition cursor-pointer shrink-0 ${
               db.settings.speakResponses
                 ? 'bg-black/20 hover:bg-white/12 border-sanctuary-mist/20 text-sanctuary-light'
                 : 'bg-sanctuary-amber/25 border-sanctuary-amber/60 text-sanctuary-light'
@@ -1068,7 +1144,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             type="submit"
             disabled={(!inputText.trim() && !attachedImage) || isBusy}
             aria-label="Send message"
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/14 hover:bg-white/22 border border-sanctuary-mist/25 text-sanctuary-light px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition disabled:opacity-40 cursor-pointer shrink-0"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/14 hover:bg-white/22 border border-sanctuary-mist/25 text-sanctuary-light h-10 w-10 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2.5 text-xs sm:text-sm font-semibold transition disabled:opacity-40 cursor-pointer shrink-0"
           >
             <Send className="w-4 h-4" />
             <span className="hidden sm:inline">Send</span>
@@ -1082,19 +1158,20 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 setAvatarPaused(false);
                 onStartVoice();
               }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl sivam-primary-btn text-sanctuary-deep px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-bold hover:opacity-95 transition cursor-pointer shrink-0 whitespace-nowrap"
+              aria-label="Start live voice"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl sivam-primary-btn text-sanctuary-deep h-10 w-10 sm:h-auto sm:w-auto sm:px-4 sm:py-2.5 text-xs sm:text-sm font-bold hover:opacity-95 transition cursor-pointer shrink-0 whitespace-nowrap"
             >
               <Mic className="w-4 h-4" />
               <span className="hidden sm:inline">Start Voice</span>
             </button>
           ) : (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={onToggleMicMute}
                 title={micMuted ? 'Unmute live microphone' : 'Mute live microphone'}
                 aria-label={micMuted ? 'Unmute live microphone' : 'Mute live microphone'}
-                className={`inline-flex items-center justify-center rounded-xl p-2.5 border transition cursor-pointer ${
+                className={`inline-flex items-center justify-center rounded-xl h-10 w-10 sm:h-auto sm:w-auto sm:p-2.5 border transition cursor-pointer ${
                   micMuted
                     ? 'bg-sanctuary-amber/30 border-sanctuary-amber text-white'
                     : 'bg-emerald-400/20 border-emerald-300/50 text-emerald-100'
@@ -1105,7 +1182,8 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               <button
                 type="button"
                 onClick={onStopVoice}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sanctuary-amber text-white px-3.5 py-2.5 text-xs sm:text-sm font-bold hover:opacity-95 transition cursor-pointer whitespace-nowrap"
+                aria-label="End live voice"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sanctuary-amber text-white h-10 w-10 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2.5 text-xs sm:text-sm font-bold hover:opacity-95 transition cursor-pointer whitespace-nowrap"
               >
                 <PhoneOff className="w-4 h-4" />
                 <span className="hidden sm:inline">End Voice</span>

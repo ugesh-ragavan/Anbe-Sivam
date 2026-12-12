@@ -379,7 +379,11 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
       type: Type.OBJECT,
       properties: {
         speech_language: { type: Type.STRING, description: 'auto, ta-IN, en-IN, or en-US.' },
-        voice_name: { type: Type.STRING, description: 'Puck, Zephyr, Kore, Charon, or Aoede.' },
+        voice_name: {
+          type: Type.STRING,
+          description:
+            'Voice ID or Tamil name: Puck (Arun), Charon (Bala), Zephyr (Selvi), Kore (Suba), or Aoede (Sree).',
+        },
         avatar_style: {
           type: Type.STRING,
           description: 'sivam_rive, sivam_curly, minimal_boy, handsome_boy, cute_robot, or holo_blob.',

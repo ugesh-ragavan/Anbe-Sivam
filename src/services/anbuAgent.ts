@@ -17,24 +17,42 @@ import type {
 export interface SivamVoiceOption {
   id: string;
   label: string;
+  gender: 'male' | 'female';
   tagline: string;
 }
 
 export const SIVAM_VOICE_OPTIONS: SivamVoiceOption[] = [
-  { id: 'Puck', label: 'Puck', tagline: 'Casual, sharp & witty' },
-  { id: 'Zephyr', label: 'Zephyr', tagline: 'Natural everyday buddy' },
-  { id: 'Kore', label: 'Kore', tagline: 'Crisp & straight-talking' },
-  { id: 'Charon', label: 'Charon', tagline: 'Chill, deep & grounded' },
-  { id: 'Aoede', label: 'Aoede', tagline: 'Playful, warm & expressive' },
+  { id: 'Puck', label: 'Arun', gender: 'male', tagline: 'Casual, sharp & witty' },
+  { id: 'Charon', label: 'Bala', gender: 'male', tagline: 'Chill, deep & grounded' },
+  { id: 'Zephyr', label: 'Selvi', gender: 'female', tagline: 'Natural everyday buddy' },
+  { id: 'Kore', label: 'Suba', gender: 'female', tagline: 'Crisp & straight-talking' },
+  { id: 'Aoede', label: 'Sree', gender: 'female', tagline: 'Playful, warm & expressive' },
 ];
 
 const VALID_VOICE_IDS = new Set(SIVAM_VOICE_OPTIONS.map((v) => v.id));
 
+const VOICE_NAME_ALIASES: Record<string, string> = {
+  arun: 'Puck',
+  akhil: 'Puck',
+  bala: 'Charon',
+  selvi: 'Zephyr',
+  suba: 'Kore',
+  sree: 'Aoede',
+  puck: 'Puck',
+  charon: 'Charon',
+  zephyr: 'Zephyr',
+  kore: 'Kore',
+  aoede: 'Aoede',
+  fenrir: 'Charon',
+  orus: 'Charon',
+  leda: 'Aoede',
+};
+
 export function normalizeVoiceName(voiceName?: string | null): string {
   const clean = String(voiceName || '').trim();
   if (VALID_VOICE_IDS.has(clean)) return clean;
-  if (clean === 'Fenrir' || clean === 'Orus') return 'Charon';
-  if (clean === 'Leda') return 'Aoede';
+  const alias = VOICE_NAME_ALIASES[clean.toLowerCase()];
+  if (alias) return alias;
   return 'Puck';
 }
 

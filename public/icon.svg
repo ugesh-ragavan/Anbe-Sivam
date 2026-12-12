@@ -1,18 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0F2A1D"/>
-      <stop offset="55%" stop-color="#1E3828"/>
-      <stop offset="100%" stop-color="#375534"/>
-    </linearGradient>
-    <linearGradient id="leafGrad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#E3EED4"/>
-      <stop offset="55%" stop-color="#AEC3B0"/>
-      <stop offset="100%" stop-color="#6B9071"/>
+    <linearGradient id="hugBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#225362"/>
+      <stop offset="55%" stop-color="#1C4451"/>
+      <stop offset="100%" stop-color="#163641"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="168" fill="none" stroke="url(#leafGrad)" stroke-width="26" stroke-linecap="round" stroke-dasharray="760 280" transform="rotate(-35 256 256)"/>
-  <path d="M188 328 Q154 176 346 164 Q326 336 188 328 Z" fill="url(#leafGrad)"/>
-  <path d="M206 310 L302 214" stroke="#0F2A1D" stroke-width="18" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="112" fill="url(#hugBg)"/>
+  <circle cx="256" cy="182" r="72" fill="#F7F3E7"/>
+  <path
+    d="M138 290 C198 281 294 273 366 272 C384 272 392 282 392 304 C392 326 384 336 366 336 C294 336 198 326 138 318 C124 316 120 310 120 304 C120 298 124 292 138 290 Z"
+    fill="#F7F3E7"
+  />
+  <path
+    d="M146 338 C218 338 314 348 374 356 C388 358 392 364 392 370 C392 376 388 382 374 384 C314 393 218 401 146 402 C128 402 120 392 120 370 C120 348 128 338 146 338 Z"
+    fill="#F7F3E7"
+  />
 </svg>

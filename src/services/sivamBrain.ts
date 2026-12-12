@@ -32,6 +32,7 @@ import {
   getCurrentWeekDates,
   inferMemoryCategory,
   normalizePillarId,
+  normalizeVoiceName,
 } from './anbuAgent';
 import { normalizeUserPersona } from './localWorkspace';
 
@@ -806,7 +807,7 @@ export async function executeSivamTool(
         patch.speechLanguage = args.speech_language as CompanionSettings['speechLanguage'];
       }
       if (typeof args.voice_name === 'string' && args.voice_name.trim()) {
-        patch.voiceName = args.voice_name.trim().slice(0, 40);
+        patch.voiceName = normalizeVoiceName(args.voice_name);
       }
       if (typeof args.avatar_style === 'string' && VALID_AVATARS.has(args.avatar_style as AvatarStyle)) {
         patch.avatarStyle = args.avatar_style as AvatarStyle;

@@ -135,38 +135,19 @@ export const SivamBrandMark: React.FC<{ size?: number; className?: string }> = (
   <svg
     width={size}
     height={size}
-    viewBox="0 0 36 36"
+    viewBox="84 84 344 344"
     fill="none"
     className={className}
     aria-hidden="true"
   >
-    <defs>
-      <linearGradient id="sivamBrandGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#F8F4EC" />
-        <stop offset="45%" stopColor="#E9DCC8" />
-        <stop offset="78%" stopColor="#B9D0CE" />
-        <stop offset="100%" stopColor="#477C83" />
-      </linearGradient>
-    </defs>
+    <circle cx="256" cy="182" r="72" fill="#F7F3E7" />
     <path
-      d="M30.5 11.2 A14 14 0 1 0 28.2 26.8"
-      stroke="url(#sivamBrandGrad)"
-      strokeWidth="2.3"
-      strokeLinecap="round"
+      d="M138 290 C198 281 294 273 366 272 C384 272 392 282 392 304 C392 326 384 336 366 336 C294 336 198 326 138 318 C124 316 120 310 120 304 C120 298 124 292 138 290 Z"
+      fill="#F7F3E7"
     />
     <path
-      d="M18 10.5 C21.8 14.5 23.2 19.2 18 24.5 C12.8 19.2 14.2 14.5 18 10.5 Z"
-      fill="url(#sivamBrandGrad)"
-    />
-    <path
-      d="M18 24.5 C14.2 22.8 11.4 20.4 10.6 16.8 C13.4 17.5 16.2 19.6 18 24.5 Z"
-      fill="url(#sivamBrandGrad)"
-      fillOpacity="0.65"
-    />
-    <path
-      d="M18 24.5 C21.8 22.8 24.6 20.4 25.4 16.8 C22.6 17.5 19.8 19.6 18 24.5 Z"
-      fill="url(#sivamBrandGrad)"
-      fillOpacity="0.65"
+      d="M146 338 C218 338 314 348 374 356 C388 358 392 364 392 370 C392 376 388 382 374 384 C314 393 218 401 146 402 C128 402 120 392 120 370 C120 348 128 338 146 338 Z"
+      fill="#F7F3E7"
     />
   </svg>
 );

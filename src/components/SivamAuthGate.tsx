@@ -122,11 +122,11 @@ export const SivamLoginGate: React.FC<SivamLoginGateProps> = ({
           <div className="flex items-center gap-3">
             <SivamBrandMark size={40} />
             <div>
-              <h1 className="text-lg font-extrabold tracking-[0.18em] text-sanctuary-light">
-                S I V A M
+              <h1 className="text-lg font-extrabold tracking-[0.14em] text-sanctuary-light">
+                ANBE SIVAM
               </h1>
               <p className="text-xs text-[#C8DCD9]">
-                Anbe — Your everyday AI best friend
+                Anb · Your Best Friend
               </p>
             </div>
           </div>
