@@ -3,6 +3,7 @@ import {
   BookOpen,
   CalendarRange,
   Check,
+  Download,
   Edit3,
   Lightbulb,
   Loader2,
@@ -15,6 +16,7 @@ import {
   Sparkles,
   Trash2,
   Trophy,
+  UserCheck,
   X,
 } from 'lucide-react';
 import type {
@@ -24,7 +26,10 @@ import type {
   MoodEmotion,
   SivamDatabase,
   StoryMoodStamp,
+  UserPersonaFile,
+  UserPersonaSection,
 } from '../types';
+import { createEmptyUserPersona, normalizeUserPersona } from '../services/localWorkspace';
 import {
   requestJournalFollowUps,
   requestWeaveDailyStory,
@@ -68,11 +73,27 @@ export interface JournalPageProps {
   onUpdateMemory: (id: string, text: string, category: MemoryCategory) => Promise<void>;
   onTogglePinMemory: (id: string) => void;
   onDeleteMemory: (id: string) => Promise<void>;
+  onUpdateUserPersona?: (next: UserPersonaFile) => Promise<UserPersonaFile>;
   onTriggerCrisis: (sourceText: string, reason?: string | null) => void;
 }
 
-type StoryTab = 'journal' | 'wins';
+type StoryTab = 'journal' | 'wins' | 'persona';
 type TimelineFilter = 'all' | 'chapters' | 'pinned';
+
+const PERSONA_SECTIONS_META: Array<{
+  key: UserPersonaSection;
+  label: string;
+  placeholder: string;
+}> = [
+  { key: 'situation', label: 'Current Situation', placeholder: 'e.g. Living away from home, juggling exams and work...' },
+  { key: 'lifestyle', label: 'Lifestyle & Habits', placeholder: 'e.g. Night owl, skips lunch when busy, loves evening walks...' },
+  { key: 'career', label: 'Career & Work', placeholder: 'e.g. Frontend developer aiming for product lead role...' },
+  { key: 'goals', label: 'Goals & Better Self', placeholder: 'e.g. Build consistent gym habit, ship side project...' },
+  { key: 'insecurities', label: 'Insecurities & Self-Doubt', placeholder: 'e.g. Overthinks speaking up in meetings, compares pace...' },
+  { key: 'strengths', label: 'Strengths', placeholder: 'e.g. Shows up for friends, sharp problem solver...' },
+  { key: 'growthEdges', label: 'Growth Edges', placeholder: 'e.g. Delays hard conversations, waits for perfect timing...' },
+  { key: 'values', label: 'Values', placeholder: 'e.g. Honesty, family, independence, creative freedom...' },
+];
 
 const MOOD_STAMPS: Array<{ id: StoryMoodStamp; mappedEmotion: MoodEmotion }> = [
   { id: 'Energized', mappedEmotion: 'hopeful' },
@@ -136,6 +157,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
   onSaveMemory,
   onUpdateMemory,
   onDeleteMemory,
+  onUpdateUserPersona,
   onTriggerCrisis,
 }) => {
   const [activeTab, setActiveTab] = useState<StoryTab>('journal');
@@ -199,6 +221,102 @@ export const JournalPage: React.FC<JournalPageProps> = ({
   const [newMemoryText, setNewMemoryText] = useState('');
   const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
   const [editMemoryText, setEditMemoryText] = useState('');
+
+  // --- Tab 3: Living user_persona file ---
+  const persona = useMemo(() => normalizeUserPersona(db.userPersona), [db.userPersona]);
+  const [personaSummaryDraft, setPersonaSummaryDraft] = useState(persona.summary);
+  const [personaSectionDrafts, setPersonaSectionDrafts] = useState<Partial<Record<UserPersonaSection, string>>>({});
+  const [confirmClearPersona, setConfirmClearPersona] = useState(false);
+  const [personaSavedNotice, setPersonaSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPersonaSummaryDraft(persona.summary);
+  }, [persona.summary]);
+
+  const totalPersonaNotes = useMemo(
+    () =>
+      PERSONA_SECTIONS_META.reduce((sum, sec) => sum + persona[sec.key].length, 0) +
+      (persona.summary.trim() ? 1 : 0),
+    [persona]
+  );
+
+  const flashPersonaNotice = (msg: string) => {
+    setPersonaSavedNotice(msg);
+    window.setTimeout(() => {
+      setPersonaSavedNotice((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  };
+
+  const handleSavePersonaSummary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateUserPersona) return;
+    await onUpdateUserPersona({
+      ...persona,
+      summary: personaSummaryDraft.trim().slice(0, 320),
+      updatedAt: new Date().toISOString(),
+    });
+    flashPersonaNotice('Updated user_persona snapshot.');
+  };
+
+  const handleAddPersonaInsight = async (section: UserPersonaSection, e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = (personaSectionDrafts[section] || '').trim().slice(0, 180);
+    if (raw.length < 2 || !onUpdateUserPersona) return;
+    const existing = persona[section];
+    if (existing.some((item) => item.toLowerCase() === raw.toLowerCase())) {
+      setPersonaSectionDrafts((prev) => ({ ...prev, [section]: '' }));
+      return;
+    }
+    await onUpdateUserPersona({
+      ...persona,
+      [section]: [raw, ...existing].slice(0, 12),
+      updatedAt: new Date().toISOString(),
+    });
+    setPersonaSectionDrafts((prev) => ({ ...prev, [section]: '' }));
+  };
+
+  const handleRemovePersonaInsight = async (section: UserPersonaSection, index: number) => {
+    if (!onUpdateUserPersona) return;
+    await onUpdateUserPersona({
+      ...persona,
+      [section]: persona[section].filter((_, idx) => idx !== index),
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const handleClearPersona = async () => {
+    if (!onUpdateUserPersona) return;
+    await onUpdateUserPersona(createEmptyUserPersona());
+    setConfirmClearPersona(false);
+    flashPersonaNotice('Cleared user_persona file.');
+  };
+
+  const handleDownloadPersonaFile = () => {
+    const payload = {
+      file: 'user_persona.json',
+      userName: db.profile.name || 'Friend',
+      updatedAt: persona.updatedAt || new Date().toISOString(),
+      summary: persona.summary,
+      situation: persona.situation,
+      lifestyle: persona.lifestyle,
+      career: persona.career,
+      goals: persona.goals,
+      insecurities: persona.insecurities,
+      strengths: persona.strengths,
+      growthEdges: persona.growthEdges,
+      values: persona.values,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'user_persona.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    flashPersonaNotice('Downloaded user_persona.json');
+  };
 
   const weaveStoryRef = useRef<() => Promise<void>>(async () => {});
 
@@ -651,6 +769,21 @@ export const JournalPage: React.FC<JournalPageProps> = ({
           >
             <Trophy className="w-3.5 h-3.5" />
             <span>Win Wall &amp; Memory</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'persona'}
+            onClick={() => setActiveTab('persona')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap ${
+              activeTab === 'persona'
+                ? 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                : 'text-[#4D6872] hover:text-sanctuary-deep'
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            <span>User Persona</span>
           </button>
         </div>
       </header>
@@ -1348,6 +1481,182 @@ export const JournalPage: React.FC<JournalPageProps> = ({
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════
+          TAB 3: LIVING USER PERSONA FILE (user_persona)
+      ═══════════════════════════════════════════════════════ */}
+      {activeTab === 'persona' && (
+        <div className="space-y-6">
+          {/* Header & Export Card */}
+          <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h2 className="font-serif text-2xl font-semibold text-sanctuary-deep">
+                    user_persona
+                  </h2>
+                  <span className="text-xs font-semibold text-sanctuary-pine bg-sanctuary-tint border border-sanctuary-mist rounded-lg px-2 py-0.5 tabular-nums">
+                    {totalPersonaNotes} {totalPersonaNotes === 1 ? 'note' : 'notes'}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm text-sanctuary-muted leading-relaxed max-w-2xl">
+                  Anbu quietly learns your situation, lifestyle, career, goals, and insecurities through casual chats — never like a Q&amp;A — and uses this sparingly when you genuinely need a friend to push you toward your better self.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleDownloadPersonaFile}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download user_persona.json</span>
+                </button>
+
+                {totalPersonaNotes > 0 && !confirmClearPersona && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearPersona(true)}
+                    className="inline-flex items-center gap-1.5 min-h-[38px] rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-muted hover:text-sanctuary-amber-dark px-3 py-2 text-xs font-semibold transition cursor-pointer whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear</span>
+                  </button>
+                )}
+
+                {confirmClearPersona && (
+                  <div className="inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-amber bg-sanctuary-paper px-2.5 py-1.5">
+                    <span className="text-xs font-semibold text-sanctuary-deep">Reset file?</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleClearPersona()}
+                      className="rounded-lg bg-sanctuary-amber text-white px-2.5 py-1 text-xs font-semibold cursor-pointer"
+                    >
+                      Yes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearPersona(false)}
+                      className="rounded-lg px-2 py-1 text-xs font-semibold text-sanctuary-muted cursor-pointer"
+                    >
+                      No
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {personaSavedNotice && (
+              <p className="text-xs font-semibold text-sanctuary-pine">{personaSavedNotice}</p>
+            )}
+
+            {/* Editable Snapshot Summary */}
+            <form onSubmit={handleSavePersonaSummary} className="space-y-2 pt-1">
+              <label
+                htmlFor="user-persona-summary"
+                className="block text-xs font-semibold text-sanctuary-muted"
+              >
+                Overall Snapshot
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <textarea
+                  id="user-persona-summary"
+                  rows={2}
+                  maxLength={320}
+                  value={personaSummaryDraft}
+                  onChange={(e) => setPersonaSummaryDraft(e.target.value)}
+                  placeholder="Anbu will refine a 1–2 line snapshot of where you are and what you're building as you talk — or write your own anytime..."
+                  className="flex-1 rounded-2xl border border-sanctuary-border bg-sanctuary-paper/70 px-3.5 py-2.5 text-xs sm:text-sm text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none focus:border-sanctuary-pine focus:bg-white transition resize-none"
+                />
+                <button
+                  type="submit"
+                  disabled={personaSummaryDraft.trim() === persona.summary.trim()}
+                  className="self-end sm:self-stretch min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-2xl bg-sanctuary-pine hover:bg-sanctuary-accent-hover disabled:opacity-40 text-white px-4 py-2 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Save Snapshot</span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          {/* 8 Persona Sections Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {PERSONA_SECTIONS_META.map((sec) => {
+              const items = persona[sec.key];
+              const draft = personaSectionDrafts[sec.key] || '';
+              return (
+                <section
+                  key={sec.key}
+                  className="rounded-3xl bg-white border border-sanctuary-border p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-serif text-lg font-semibold text-sanctuary-deep">
+                        {sec.label}
+                      </h3>
+                      <span className="text-[11px] font-semibold text-sanctuary-subtle tabular-nums">
+                        {items.length}/12
+                      </span>
+                    </div>
+
+                    {items.length === 0 ? (
+                      <p className="text-xs text-sanctuary-subtle leading-relaxed py-1">
+                        Nothing captured yet — Anbu will pick this up organically over time, or add a note below.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {items.map((note, idx) => (
+                          <li
+                            key={`${sec.key}-${idx}`}
+                            className="rounded-xl bg-sanctuary-paper/80 border border-[#E5DDD0] px-3 py-2 flex items-start justify-between gap-2 text-xs sm:text-[13px] text-sanctuary-deep leading-snug"
+                          >
+                            <span className="min-w-0 break-words">{note}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemovePersonaInsight(sec.key, idx)}
+                              aria-label={`Remove ${sec.label} note`}
+                              className="p-0.5 text-sanctuary-subtle hover:text-sanctuary-amber-dark transition cursor-pointer shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <form
+                    onSubmit={(e) => void handleAddPersonaInsight(sec.key, e)}
+                    className="rounded-xl bg-sanctuary-paper/70 border border-sanctuary-border px-2 py-1.5 flex items-center gap-1.5 focus-within:border-sanctuary-pine focus-within:bg-white transition"
+                  >
+                    <input
+                      type="text"
+                      value={draft}
+                      maxLength={180}
+                      onChange={(e) =>
+                        setPersonaSectionDrafts((prev) => ({ ...prev, [sec.key]: e.target.value }))
+                      }
+                      placeholder={sec.placeholder}
+                      aria-label={`Add note to ${sec.label}`}
+                      className="flex-1 min-w-0 bg-transparent px-1.5 py-1 text-xs text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={draft.trim().length < 2}
+                      aria-label={`Add ${sec.label} note`}
+                      className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light disabled:opacity-35 transition cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                </section>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

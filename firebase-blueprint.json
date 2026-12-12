@@ -392,9 +392,94 @@
         }
       },
       "required": ["ownerId", "createdAt"]
+    },
+    "SystemStatus": {
+      "title": "SystemStatus",
+      "description": "Admin-controlled global app maintenance / 404 screen state toggled during development.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["enabled", "message", "updatedBy", "updatedAt"]
+    },
+    "UserPersona": {
+      "title": "UserPersona",
+      "description": "Living user_persona profile capturing the user's situation, lifestyle, career, goals, insecurities, strengths, growth edges, and values organically through conversation so Anbu can support their better self wisely.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 320
+        },
+        "situation": {
+          "type": "array"
+        },
+        "lifestyle": {
+          "type": "array"
+        },
+        "career": {
+          "type": "array"
+        },
+        "goals": {
+          "type": "array"
+        },
+        "insecurities": {
+          "type": "array"
+        },
+        "strengths": {
+          "type": "array"
+        },
+        "growthEdges": {
+          "type": "array"
+        },
+        "values": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "summary",
+        "situation",
+        "lifestyle",
+        "career",
+        "goals",
+        "insecurities",
+        "strengths",
+        "growthEdges",
+        "values",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SystemStatus" },
+      "description": "Global Admin-controlled app configuration such as 404 Maintenance Mode."
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserWorkspace" },
       "description": "Private user workspace settings, adults-only disclosure confirmation, activation status, and voice/memory preferences."
@@ -426,6 +511,10 @@
     "/users/{userId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/CompanionMessageRecord" },
       "description": "Private conversation transcript between the user and Anbe - SIVAM."
+    },
+    "/users/{userId}/userPersona/{docId}": {
+      "schema": { "$ref": "#/entities/UserPersona" },
+      "description": "Private living user_persona profile document (docId: profile) owned exclusively by the signed-in user."
     }
   }
 }

@@ -21,7 +21,14 @@ import {
   LogOut,
   X,
 } from 'lucide-react';
-import { auth, ensureLocalAuthPersistence, googleProvider } from './firebase';
+import {
+  auth,
+  ensureLocalAuthPersistence,
+  FIREBASE_PROJECT_ID,
+  FIRESTORE_DATABASE_ID,
+  googleProvider,
+} from './firebase';
+import firestoreRulesText from '../firestore.rules?raw';
 import { applySivamTheme, getStoredSivamThemeId } from './services/sivamThemes';
 import type {
   ActivationCodeRecord,
@@ -32,6 +39,7 @@ import type {
   ChatImageAttachment,
   CompanionMode,
   CompanionSettings,
+  ConversationLanguageMode,
   CopingExercise,
   CountryCode,
   CrisisAssessment,
@@ -39,6 +47,7 @@ import type {
   FocusSprintSession,
   JournalEntry,
   LifePillar,
+  MaintenanceModeState,
   MemoryCategory,
   MemoryItem,
   MoodCheckIn,
@@ -55,6 +64,8 @@ import type {
   SivamMoodMode,
   TranscriptEntry,
   UserFeelingPreset,
+  UserPersonaFile,
+  UserPersonaSection,
   UserProfile,
 } from './types';
 import {
@@ -64,6 +75,7 @@ import {
   createMemoryCloud,
   createMoodCheckInCloud,
   createPracticeSessionCloud,
+  DEFAULT_MAINTENANCE_MESSAGE,
   deleteActivationCodeCloud,
   deleteAllUserDataCloud,
   deleteJournalEntryCloud,
@@ -78,9 +90,12 @@ import {
   normalizeEmail,
   redeemActivationCodeCloud,
   safeId,
+  saveUserPersonaCloud,
+  subscribeMaintenanceModeCloud,
   subscribeUserAccessCloud,
   toggleActivationCodeCloud,
   updateJournalEntryCloud,
+  updateMaintenanceModeCloud,
   updateMemoryCloud,
   updateProfileCloud,
   updateSettingsCloud,
@@ -88,7 +103,9 @@ import {
 } from './services/sivamFirestore';
 import {
   clearLocalSivamEntries,
+  hasUserPersonaContent,
   loadLocalSivamWorkspace,
+  normalizeUserPersona,
   saveLocalSivamWorkspace,
 } from './services/localWorkspace';
 import {
@@ -107,6 +124,7 @@ import {
   detectPersonaMood,
   getTodayIsoDate,
   normalizePillarId,
+  normalizeVoiceName,
   pickMicroSprintTask,
   USER_FEELING_PRESETS,
 } from './services/anbuAgent';
@@ -116,7 +134,13 @@ import {
 } from './services/crisisController';
 import { HerbaVoiceEngine } from './services/voiceEngine';
 import { inferEmotion, SivamBrandMark } from './components/HerbaAvatar';
-import { AccountDisabledGate, ActivationCodeGate, SivamLoginGate } from './components/SivamAuthGate';
+import {
+  AccountDisabledGate,
+  ActivationCodeGate,
+  FirestoreRulesSetupGate,
+  Maintenance404Screen,
+  SivamLoginGate,
+} from './components/SivamAuthGate';
 import { CrisisSafetyOverlay } from './components/CrisisSafetyOverlay';
 import { PracticeRunnerModal } from './components/PracticeRunnerModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
@@ -179,6 +203,12 @@ function getEffectiveTtsLanguage(settings: CompanionSettings): string {
   return settings.speechLanguage || 'auto';
 }
 
+function getEffectiveLiveSpeechLang(settings: CompanionSettings): string {
+  if (settings.conversationMode === 'ta') return 'ta-IN';
+  if (settings.conversationMode === 'en') return 'en-IN';
+  return settings.micLanguage || settings.speechLanguage || 'en-IN';
+}
+
 function ensureWelcomeGreeting(workspace: SivamDatabase): SivamDatabase {
   if (workspace.messages.length > 0) return workspace;
   const hr = new Date().getHours();
@@ -207,6 +237,11 @@ export function App() {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [cloudLoaded, setCloudLoaded] = useState(false);
+  const [cloudSynced, setCloudSynced] = useState(false);
+  const [cloudRulesRequired, setCloudRulesRequired] = useState(false);
+  const [retryingCloud, setRetryingCloud] = useState(false);
+  const cloudSyncedRef = useRef(false);
+  cloudSyncedRef.current = cloudSynced;
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -214,6 +249,13 @@ export function App() {
   const [codesLoading, setCodesLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
+  const [maintenanceMode, setMaintenanceMode] = useState<MaintenanceModeState>({
+    enabled: false,
+    message: DEFAULT_MAINTENANCE_MESSAGE,
+    updatedBy: '',
+    updatedAt: '',
+  });
+  const [previewing404, setPreviewing404] = useState(false);
   const pendingActivationRef = useRef<{
     code?: string;
     name?: string;
@@ -472,14 +514,62 @@ export function App() {
 
   const handleUpdateSettings = useCallback(async (patch: Partial<CompanionSettings>) => {
     const uid = authUserRef.current?.uid;
+    const prevSettings = dbRef.current.settings;
+    const nextSettings: CompanionSettings = { ...prevSettings, ...patch };
+    const nextDb: SivamDatabase = { ...dbRef.current, settings: nextSettings };
+    dbRef.current = nextDb;
     setDb((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }));
+
     if (patch.speakResponses !== undefined) {
       voiceRef.current?.setSpeakerMuted(!patch.speakResponses);
     }
+
+    const languageChanged =
+      (patch.conversationMode !== undefined &&
+        patch.conversationMode !== prevSettings.conversationMode) ||
+      (patch.speechLanguage !== undefined &&
+        patch.speechLanguage !== prevSettings.speechLanguage);
+
+    if (languageChanged) {
+      // Clear prior text-chat language inertia so the very next reply follows the newly chosen language immediately
+      chatHistoryRef.current = [];
+      if (voiceRef.current?.isVoiceRunning()) {
+        voiceRef.current.stopAll();
+        setLiveDraftText('');
+        const systemInstruction = buildSivamSystemPrompt({
+          db: nextDb,
+          mode: modeRef.current,
+          activeExercise: activeExerciseRef.current,
+          recentTranscript: nextDb.messages,
+        });
+        void voiceRef.current
+          .startVoice({
+            preferLive: true,
+            systemInstruction,
+            voiceName: normalizeVoiceName(nextSettings.voiceName),
+            speechLanguage: getEffectiveLiveSpeechLang(nextSettings),
+            micInputMode: nextSettings.micInputMode || 'auto',
+          })
+          .then((res) => setVoiceConnected(res !== 'failed'));
+      }
+    }
+
     if (uid) {
       await updateSettingsCloud(uid, patch);
     }
   }, []);
+
+  const handleChangeConversationMode = useCallback(
+    (nextMode: ConversationLanguageMode) => {
+      void handleUpdateSettings({
+        conversationMode: nextMode,
+        speechLanguage:
+          nextMode === 'ta' ? 'ta-IN' : nextMode === 'en' ? 'en-IN' : 'auto',
+        micLanguage: nextMode === 'ta' ? 'ta-IN' : 'en-IN',
+      });
+    },
+    [handleUpdateSettings]
+  );
 
   const handleLogMood = useCallback(
     async (entry: Omit<MoodCheckIn, 'id' | 'createdAt'>): Promise<MoodCheckIn> => {
@@ -1297,6 +1387,82 @@ export function App() {
     [handleAddPillarGoal]
   );
 
+  const handleReplaceUserPersona = useCallback(async (nextRaw: UserPersonaFile): Promise<UserPersonaFile> => {
+    const normalized: UserPersonaFile = {
+      ...normalizeUserPersona(nextRaw),
+      updatedAt: new Date().toISOString(),
+    };
+    setDb((prev) => ({
+      ...prev,
+      userPersona: normalized,
+    }));
+    const uid = authUserRef.current?.uid;
+    if (uid && cloudSyncedRef.current) {
+      void saveUserPersonaCloud(uid, normalized);
+    }
+    return normalized;
+  }, []);
+
+  const handleUpdateUserPersona = useCallback(
+    async (input: {
+      section?: UserPersonaSection;
+      insight?: string;
+      summary?: string;
+      action?: 'add' | 'remove';
+    }): Promise<UserPersonaFile> => {
+      const current = normalizeUserPersona(dbRef.current.userPersona);
+      const next: UserPersonaFile = {
+        ...current,
+        situation: [...current.situation],
+        lifestyle: [...current.lifestyle],
+        career: [...current.career],
+        goals: [...current.goals],
+        insecurities: [...current.insecurities],
+        strengths: [...current.strengths],
+        growthEdges: [...current.growthEdges],
+        values: [...current.values],
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (input.summary !== undefined && input.summary.trim()) {
+        next.summary = input.summary.replace(/\s+/g, ' ').trim().slice(0, 320);
+      }
+
+      if (input.section && input.insight && input.insight.trim()) {
+        const cleanInsight = input.insight.replace(/\s+/g, ' ').trim().slice(0, 180);
+        const list = next[input.section];
+        const lower = cleanInsight.toLowerCase();
+        if (input.action === 'remove') {
+          next[input.section] = list.filter(
+            (item) => !item.toLowerCase().includes(lower) && !lower.includes(item.toLowerCase())
+          );
+        } else {
+          const exists = list.some(
+            (item) =>
+              item.toLowerCase() === lower ||
+              (item.length >= 16 && lower.includes(item.toLowerCase()))
+          );
+          if (!exists) {
+            next[input.section] = [cleanInsight, ...list].slice(0, 12);
+          }
+        }
+      }
+
+      const normalized = normalizeUserPersona(next);
+      normalized.updatedAt = next.updatedAt;
+      setDb((prev) => ({
+        ...prev,
+        userPersona: normalized,
+      }));
+      const uid = authUserRef.current?.uid;
+      if (uid && cloudSyncedRef.current) {
+        void saveUserPersonaCloud(uid, normalized);
+      }
+      return normalized;
+    },
+    []
+  );
+
   // Build Tool Context for both live voice & text chat
   const buildToolContext = useCallback(
     (
@@ -1404,6 +1570,7 @@ export function App() {
           return res;
         },
         onForgetMemory: handleForgetMemoryByKeyword,
+        onUpdateUserPersona: handleUpdateUserPersona,
         onNavigate: (page) => setActivePage(page),
         onUpdateSettings: (patch) => {
           void handleUpdateSettings(patch);
@@ -1421,6 +1588,7 @@ export function App() {
       handleCreateFocusSprint,
       handleAddMemory,
       handleForgetMemoryByKeyword,
+      handleUpdateUserPersona,
       handleUpdateSettings,
       triggerCelebration,
     ]
@@ -1630,7 +1798,7 @@ export function App() {
           try {
             await voiceRef.current.speakText(
               replyText,
-              currentDb.settings.voiceName || 'Zephyr',
+              normalizeVoiceName(currentDb.settings.voiceName),
               getEffectiveTtsLanguage(currentDb.settings),
               {
                 rate: currentDb.settings.voiceRate ?? 1.0,
@@ -1872,7 +2040,7 @@ export function App() {
 
   const isCurrentUserAdmin = useCallback(() => {
     const user = authUserRef.current;
-    if (!user) return false;
+    if (!user || !cloudSyncedRef.current) return false;
     if (isAdminEmail(user.email)) return true;
     const p = dbRef.current.profile;
     const sameEmail = normalizeEmail(p.email) === normalizeEmail(user.email);
@@ -1931,144 +2099,186 @@ export function App() {
     [isCurrentUserAdmin]
   );
 
+  const syncCloudWorkspaceForUser = useCallback(async (user: User) => {
+    setCloudLoaded(false);
+    setCloudSynced(false);
+    cloudSyncedRef.current = false;
+    const userEmailNorm = normalizeEmail(user.email);
+    const primaryAdminNow = isAdminEmail(userEmailNorm);
+
+    // Immediately isolate auth/role fields so stale localStorage never leaks admin/activation state before cloud verifies it
+    setActivationCodes([]);
+    setAdminUsers([]);
+    setDb((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        email: userEmailNorm,
+        name:
+          normalizeEmail(prev.profile.email) === userEmailNorm && prev.profile.name
+            ? prev.profile.name
+            : user.displayName || userEmailNorm.split('@')[0] || 'Friend',
+        role: primaryAdminNow ? 'admin' : 'member',
+        activated: primaryAdminNow,
+        disabled: false,
+        activationCodeUsed: null,
+      },
+    }));
+
+    const pending = pendingActivationRef.current;
+    pendingActivationRef.current = null;
+    try {
+      // Block duplicate registration attempts on the Sign Up tab when this account already exists
+      if (pending?.isSignUp && !pending?.newlyCreatedEmailUser) {
+        const alreadyExists = await hasExistingUserAccountCloud(user.uid);
+        if (alreadyExists) {
+          await signOut(auth).catch(() => undefined);
+          setAuthError(
+            'This email is already registered. Duplicate emails cannot be registered — please switch to Log In instead.'
+          );
+          return;
+        }
+      }
+
+      const cloud = await loadSivamWorkspaceCloud({
+        uid: user.uid,
+        email: user.email || '',
+        displayName: user.displayName || '',
+      });
+      const local = dbRef.current;
+      const primaryAdmin = isAdminEmail(user.email);
+      const mergedProfile: UserProfile = {
+        ...cloud.profile,
+        email: userEmailNorm || cloud.profile.email,
+        name: cloud.profile.name || user.displayName || local.profile.name || 'Friend',
+        adultConfirmed: cloud.profile.adultConfirmed || local.profile.adultConfirmed || true,
+        onboardingCompleted: cloud.profile.onboardingCompleted || local.profile.onboardingCompleted || true,
+        disclosureAcceptedAt:
+          cloud.profile.disclosureAcceptedAt || local.profile.disclosureAcceptedAt || new Date().toISOString(),
+        countryCode: cloud.profile.countryCode || local.profile.countryCode,
+        role: primaryAdmin ? 'admin' : cloud.profile.role || 'member',
+        activated: primaryAdmin || Boolean(cloud.profile.activated),
+        disabled: primaryAdmin ? false : Boolean(cloud.profile.disabled),
+        activationCodeUsed: cloud.profile.activationCodeUsed || null,
+      };
+
+      // If user just signed up with an Activation Code, redeem it right now
+      if (!mergedProfile.activated && !mergedProfile.disabled && pending?.code) {
+        const redeemRes = await redeemActivationCodeCloud({
+          uid: user.uid,
+          email: user.email || '',
+          displayName: pending.name || mergedProfile.name,
+          rawCode: pending.code,
+        });
+        if (redeemRes.ok) {
+          mergedProfile.activated = true;
+          mergedProfile.disabled = false;
+          mergedProfile.role = redeemRes.role || mergedProfile.role || 'member';
+          mergedProfile.activationCodeUsed = redeemRes.code || pending.code;
+          if (pending.name) {
+            mergedProfile.name = pending.name;
+            void updateProfileCloud(user.uid, { name: pending.name }).catch(() => undefined);
+          }
+          setAuthError(null);
+        } else {
+          setAuthError(redeemRes.error || 'Invalid activation code. Please enter a valid 6-digit code below.');
+        }
+      }
+
+      const sameEmailLocal = normalizeEmail(local.profile.email) === userEmailNorm;
+      const localPersona = sameEmailLocal ? normalizeUserPersona(local.userPersona) : null;
+      const cloudPersona = cloud.userPersona ? normalizeUserPersona(cloud.userPersona) : null;
+      const resolvedPersona =
+        cloudPersona && hasUserPersonaContent(cloudPersona)
+          ? cloudPersona
+          : localPersona && hasUserPersonaContent(localPersona)
+          ? localPersona
+          : normalizeUserPersona(null);
+
+      if ((!cloudPersona || !hasUserPersonaContent(cloudPersona)) && hasUserPersonaContent(resolvedPersona)) {
+        void saveUserPersonaCloud(user.uid, resolvedPersona);
+      }
+
+      const merged: SivamDatabase = ensureWelcomeGreeting({
+        ...cloud,
+        profile: mergedProfile,
+        userPersona: resolvedPersona,
+        nextSteps: local.nextSteps || [],
+      });
+      setDb(merged);
+      setCloudRulesRequired(false);
+      setCloudSynced(true);
+      cloudSyncedRef.current = true;
+      setAuthError((prev) =>
+        prev && prev.includes('firestore.rules') ? null : prev
+      );
+      voiceRef.current?.setSpeakerMuted(!merged.settings.speakResponses);
+
+      const effectiveAdmin =
+        primaryAdmin || (mergedProfile.role === 'admin' && Boolean(mergedProfile.activated) && !mergedProfile.disabled);
+      if (effectiveAdmin) {
+        void Promise.all([
+          listActivationCodesCloud().then((codes) => setActivationCodes(codes)),
+          listAllUsersCloud().then((users) => setAdminUsers(users)),
+        ]).catch((err) => console.error('[SIVAM] initial admin data load failed', err));
+      }
+    } catch (err) {
+      if (err instanceof DuplicateEmailError) {
+        if (pending?.newlyCreatedEmailUser) {
+          await deleteUser(user).catch(() => undefined);
+        }
+        await signOut(auth).catch(() => undefined);
+        setAuthError(err.message);
+        return;
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (errMsg.includes('Missing or insufficient permissions')) {
+        setCloudRulesRequired(true);
+        setAuthError(
+          `Firestore denied access for ${FIREBASE_PROJECT_ID} (${FIRESTORE_DATABASE_ID}). Please publish firestore.rules in the Firebase Console and retry.`
+        );
+      }
+      console.error('[SIVAM] cloud workspace load failed', err);
+    } finally {
+      setCloudLoaded(true);
+      setAuthReady(true);
+    }
+  }, []);
+
+  const handleRetryCloudConnection = useCallback(async () => {
+    const user = authUserRef.current;
+    if (!user) return;
+    setRetryingCloud(true);
+    try {
+      await syncCloudWorkspaceForUser(user);
+    } finally {
+      setRetryingCloud(false);
+    }
+  }, [syncCloudWorkspaceForUser]);
+
   useEffect(() => {
     void ensureLocalAuthPersistence();
     const unsub = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
       if (!user) {
         setCloudLoaded(false);
+        setCloudSynced(false);
+        cloudSyncedRef.current = false;
+        setCloudRulesRequired(false);
         setActivationCodes([]);
         setAdminUsers([]);
         setAuthReady(true);
         return;
       }
-
-      setCloudLoaded(false);
-      const userEmailNorm = normalizeEmail(user.email);
-      const primaryAdminNow = isAdminEmail(userEmailNorm);
-
-      // Immediately isolate auth/role fields when switching accounts so stale localStorage never leaks admin/activation state
-      if (normalizeEmail(dbRef.current.profile.email) !== userEmailNorm) {
-        setActivationCodes([]);
-        setAdminUsers([]);
-        setDb((prev) => ({
-          ...prev,
-          profile: {
-            ...prev.profile,
-            email: userEmailNorm,
-            name: user.displayName || userEmailNorm.split('@')[0] || 'Friend',
-            role: primaryAdminNow ? 'admin' : 'member',
-            activated: primaryAdminNow,
-            disabled: false,
-            activationCodeUsed: null,
-          },
-        }));
-      }
-
-      const pending = pendingActivationRef.current;
-      pendingActivationRef.current = null;
-      try {
-        // Block duplicate registration attempts on the Sign Up tab when this account already exists
-        if (pending?.isSignUp && !pending?.newlyCreatedEmailUser) {
-          const alreadyExists = await hasExistingUserAccountCloud(user.uid);
-          if (alreadyExists) {
-            await signOut(auth).catch(() => undefined);
-            setAuthError(
-              'This email is already registered. Duplicate emails cannot be registered — please switch to Log In instead.'
-            );
-            return;
-          }
-        }
-
-        const cloud = await loadSivamWorkspaceCloud({
-          uid: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || '',
-        });
-        const local = dbRef.current;
-        const primaryAdmin = isAdminEmail(user.email);
-        const mergedProfile: UserProfile = {
-          ...cloud.profile,
-          email: userEmailNorm || cloud.profile.email,
-          name: cloud.profile.name || user.displayName || local.profile.name || 'Friend',
-          adultConfirmed: cloud.profile.adultConfirmed || local.profile.adultConfirmed || true,
-          onboardingCompleted: cloud.profile.onboardingCompleted || local.profile.onboardingCompleted || true,
-          disclosureAcceptedAt:
-            cloud.profile.disclosureAcceptedAt || local.profile.disclosureAcceptedAt || new Date().toISOString(),
-          countryCode: cloud.profile.countryCode || local.profile.countryCode,
-          role: primaryAdmin ? 'admin' : cloud.profile.role || 'member',
-          activated: primaryAdmin || Boolean(cloud.profile.activated),
-          disabled: primaryAdmin ? false : Boolean(cloud.profile.disabled),
-          activationCodeUsed: cloud.profile.activationCodeUsed || null,
-        };
-
-        // If user just signed up with an Activation Code, redeem it right now
-        if (!mergedProfile.activated && !mergedProfile.disabled && pending?.code) {
-          const redeemRes = await redeemActivationCodeCloud({
-            uid: user.uid,
-            email: user.email || '',
-            displayName: pending.name || mergedProfile.name,
-            rawCode: pending.code,
-          });
-          if (redeemRes.ok) {
-            mergedProfile.activated = true;
-            mergedProfile.disabled = false;
-            mergedProfile.role = redeemRes.role || mergedProfile.role || 'member';
-            mergedProfile.activationCodeUsed = redeemRes.code || pending.code;
-            if (pending.name) {
-              mergedProfile.name = pending.name;
-              void updateProfileCloud(user.uid, { name: pending.name }).catch(() => undefined);
-            }
-            setAuthError(null);
-          } else {
-            setAuthError(redeemRes.error || 'Invalid activation code. Please enter a valid 6-digit code below.');
-          }
-        }
-
-        const merged: SivamDatabase = ensureWelcomeGreeting({
-          ...cloud,
-          profile: mergedProfile,
-          nextSteps: local.nextSteps || [],
-        });
-        setDb(merged);
-        voiceRef.current?.setSpeakerMuted(!merged.settings.speakResponses);
-
-        const effectiveAdmin =
-          primaryAdmin || (mergedProfile.role === 'admin' && Boolean(mergedProfile.activated) && !mergedProfile.disabled);
-        if (effectiveAdmin) {
-          void Promise.all([
-            listActivationCodesCloud().then((codes) => setActivationCodes(codes)),
-            listAllUsersCloud().then((users) => setAdminUsers(users)),
-          ]).catch((err) => console.error('[SIVAM] initial admin data load failed', err));
-        }
-      } catch (err) {
-        if (err instanceof DuplicateEmailError) {
-          if (pending?.newlyCreatedEmailUser) {
-            await deleteUser(user).catch(() => undefined);
-          }
-          await signOut(auth).catch(() => undefined);
-          setAuthError(err.message);
-          return;
-        }
-        const errMsg = err instanceof Error ? err.message : String(err);
-        if (errMsg.includes('Missing or insufficient permissions')) {
-          setAuthError(
-            'Firestore denied access for this database. Please publish the latest firestore.rules to your anbesivam-9fc48 Firestore database in the Firebase Console, then refresh.'
-          );
-        }
-        console.error('[SIVAM] cloud workspace load failed', err);
-      } finally {
-        setCloudLoaded(true);
-        setAuthReady(true);
-      }
+      await syncCloudWorkspaceForUser(user);
     });
     return () => unsub();
-  }, []);
+  }, [syncCloudWorkspaceForUser]);
 
   // Real-time access listener on current user's doc so Admin Enable/Disable takes effect immediately
   const authUid = authUser?.uid || null;
   useEffect(() => {
-    if (!authUid) return;
+    if (!authUid || !cloudSynced) return;
     const unsub = subscribeUserAccessCloud(authUid, (access) => {
       if (access.disabled) {
         voiceRef.current?.stopAll();
@@ -2094,18 +2304,50 @@ export function App() {
       });
     });
     return () => unsub();
-  }, [authUid]);
+  }, [authUid, cloudSynced]);
+
+  // Real-time 404 Maintenance Mode listener so Admins can instantly toggle maintenance for all non-admin users
+  useEffect(() => {
+    if (!authUid || !cloudSynced) return;
+    const unsub = subscribeMaintenanceModeCloud((nextState) => {
+      setMaintenanceMode(nextState);
+      if (nextState.enabled && !isCurrentUserAdmin()) {
+        voiceRef.current?.stopAll();
+        setVoiceConnected(false);
+      }
+    });
+    return () => unsub();
+  }, [authUid, cloudSynced, isCurrentUserAdmin]);
+
+  const handleUpdateMaintenanceMode = useCallback(
+    async (enabled: boolean, message?: string) => {
+      const user = authUserRef.current;
+      if (!user || !isCurrentUserAdmin()) {
+        throw new Error('Only administrators can toggle 404 Maintenance Mode.');
+      }
+      const saved = await updateMaintenanceModeCloud({
+        adminUid: user.uid,
+        enabled,
+        message,
+      });
+      setMaintenanceMode(saved);
+      if (!saved.enabled) {
+        setPreviewing404(false);
+      }
+    },
+    [isCurrentUserAdmin]
+  );
 
   // Refresh admin users & activation codes whenever a verified admin opens Settings
   useEffect(() => {
-    if (activePage === 'settings' && authUser && cloudLoaded && isCurrentUserAdmin()) {
+    if (activePage === 'settings' && authUser && cloudSynced && isCurrentUserAdmin()) {
       void handleRefreshActivationCodes();
       void handleRefreshUsers();
     }
   }, [
     activePage,
     authUser,
-    cloudLoaded,
+    cloudSynced,
     db.profile.email,
     db.profile.role,
     db.profile.activated,
@@ -2244,6 +2486,9 @@ export function App() {
     chatHistoryRef.current = [];
     setActivationCodes([]);
     setAdminUsers([]);
+    setCloudSynced(false);
+    cloudSyncedRef.current = false;
+    setCloudRulesRequired(false);
     setAuthError(null);
     setAuthNotice(null);
     setActivePage('home');
@@ -2316,8 +2561,8 @@ export function App() {
     const result = await voiceRef.current.startVoice({
       preferLive: true,
       systemInstruction,
-      voiceName: currentDb.settings.voiceName || 'Zephyr',
-      speechLanguage: currentDb.settings.micLanguage || currentDb.settings.speechLanguage || 'en-IN',
+      voiceName: normalizeVoiceName(currentDb.settings.voiceName),
+      speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
       micInputMode: currentDb.settings.micInputMode || 'auto',
     });
     setVoiceConnected(result !== 'failed');
@@ -2337,7 +2582,8 @@ export function App() {
 
   const handleChangeVoice = useCallback(
     (voiceName: string) => {
-      void handleUpdateSettings({ voiceName });
+      const safeVoice = normalizeVoiceName(voiceName);
+      void handleUpdateSettings({ voiceName: safeVoice });
       if (voiceRef.current?.isVoiceRunning()) {
         const currentDb = dbRef.current;
         voiceRef.current.stopAll();
@@ -2352,9 +2598,8 @@ export function App() {
           .startVoice({
             preferLive: true,
             systemInstruction,
-            voiceName,
-            speechLanguage:
-              currentDb.settings.micLanguage || currentDb.settings.speechLanguage || 'en-IN',
+            voiceName: safeVoice,
+            speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
             micInputMode: currentDb.settings.micInputMode || 'auto',
           })
           .then((res) => setVoiceConnected(res !== 'failed'));
@@ -2380,8 +2625,8 @@ export function App() {
         .startVoice({
           preferLive: true,
           systemInstruction,
-          voiceName: currentDb.settings.voiceName || 'Zephyr',
-          speechLanguage: currentDb.settings.speechLanguage || 'auto',
+          voiceName: normalizeVoiceName(currentDb.settings.voiceName),
+          speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
           micInputMode: currentDb.settings.micInputMode || 'auto',
         })
         .then((res) => setVoiceConnected(res !== 'failed'));
@@ -2488,10 +2733,13 @@ export function App() {
   const isUserDisabled = Boolean(authUser && !isPrimaryAdmin && profileMatchesAuth && db.profile.disabled);
   const isUserAdmin = Boolean(
     authUser &&
+      cloudSynced &&
       (isPrimaryAdmin ||
         (profileMatchesAuth && db.profile.role === 'admin' && Boolean(db.profile.activated) && !isUserDisabled))
   );
-  const isUserActivated = Boolean(isUserAdmin || (profileMatchesAuth && db.profile.activated));
+  const isUserActivated = Boolean(
+    cloudSynced && (isUserAdmin || (profileMatchesAuth && db.profile.activated))
+  );
 
   // 1. Calm branded loading screen while checking auth & workspace activation
   if (!authReady || (authUser && !cloudLoaded)) {
@@ -2515,6 +2763,40 @@ export function App() {
         authError={authError}
         authNotice={authNotice}
         busy={authBusy}
+      />
+    );
+  }
+
+  // 2B. Guided Firestore Rules setup screen if the manual Firebase database denies reads
+  if (cloudRulesRequired) {
+    return (
+      <FirestoreRulesSetupGate
+        userEmail={authUser.email || db.profile.email || ''}
+        projectId={FIREBASE_PROJECT_ID}
+        databaseId={FIRESTORE_DATABASE_ID}
+        rulesText={firestoreRulesText}
+        retrying={retryingCloud}
+        onRetry={handleRetryCloudConnection}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  // 2C. Full-screen 404 Maintenance Mode for all non-admin users (and Admin live preview)
+  if (cloudSynced && maintenanceMode.enabled && !isUserAdmin) {
+    return (
+      <Maintenance404Screen
+        message={maintenanceMode.message}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+  if (isUserAdmin && previewing404) {
+    return (
+      <Maintenance404Screen
+        message={maintenanceMode.message}
+        isPreview
+        onExitPreview={() => setPreviewing404(false)}
       />
     );
   }
@@ -2672,10 +2954,34 @@ export function App() {
 
       {/* MAIN WORKSPACE CONTENT */}
       <main
-        className={`flex-1 min-w-0 min-h-0 overflow-hidden ${
+        className={`flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ${
           activePage !== 'home' ? 'md:rounded-3xl md:border md:border-sanctuary-mist/15' : ''
         }`}
       >
+        {isUserAdmin && maintenanceMode.enabled && (
+          <div className="shrink-0 mb-2 md:mb-2.5 rounded-2xl bg-rose-950/90 border border-rose-400/40 px-4 py-2 text-xs text-rose-50 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+            <span className="font-semibold">
+              404 Maintenance Mode is LIVE — non-admin users currently see a 404 screen.
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPreviewing404(true)}
+                className="rounded-lg bg-white/12 hover:bg-white/20 border border-white/20 px-2.5 py-1 text-[11px] font-semibold text-white transition cursor-pointer"
+              >
+                Preview 404
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleUpdateMaintenanceMode(false, maintenanceMode.message)}
+                className="rounded-lg bg-rose-500 hover:bg-rose-400 px-2.5 py-1 text-[11px] font-bold text-white transition cursor-pointer"
+              >
+                Turn Off
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="flex-1 min-h-0 overflow-hidden">
         {activePage === 'home' && (
           <CompanionHomePage
             db={db}
@@ -2715,6 +3021,7 @@ export function App() {
             onToggleMicMute={handleToggleMicMute}
             onToggleSpeakResponses={handleToggleSpeakResponses}
             onChangeVoice={handleChangeVoice}
+            onChangeConversationMode={handleChangeConversationMode}
             onInterrupt={handleInterrupt}
             onSendMessage={handleSendMessage}
             onUndoAgenticTask={handleUndoAgenticTask}
@@ -2802,6 +3109,7 @@ export function App() {
                 onUpdateMemory={handleUpdateMemory}
                 onTogglePinMemory={handleTogglePinMemory}
                 onDeleteMemory={handleDeleteMemory}
+                onUpdateUserPersona={handleReplaceUserPersona}
                 onTriggerCrisis={triggerCrisisIntervention}
               />
             </div>
@@ -2863,6 +3171,9 @@ export function App() {
               onCreateActivationCode={handleCreateActivationCode}
               onToggleActivationCode={handleToggleActivationCode}
               onDeleteActivationCode={handleDeleteActivationCode}
+              maintenanceMode={maintenanceMode}
+              onUpdateMaintenanceMode={handleUpdateMaintenanceMode}
+              onPreview404={() => setPreviewing404(true)}
               onUpdateProfile={handleUpdateProfile}
               onUpdateSettings={handleUpdateSettings}
               onChangeVoice={handleChangeVoice}
@@ -2877,7 +3188,7 @@ export function App() {
                 voiceRef.current?.unlockAudio();
                 void voiceRef.current?.speakText(
                   text,
-                  overrideVoiceName || db.settings.voiceName || 'Zephyr',
+                  normalizeVoiceName(overrideVoiceName || db.settings.voiceName),
                   getEffectiveTtsLanguage(db.settings),
                   {
                     rate: db.settings.voiceRate ?? 1.0,
@@ -2906,6 +3217,7 @@ export function App() {
             }}
           />
         )}
+        </div>
       </main>
 
       {/* MOBILE 4-TAB BOTTOM NAVIGATION BAR */}

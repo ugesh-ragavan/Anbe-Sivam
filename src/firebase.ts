@@ -40,14 +40,16 @@ const envApiKey =
 const resolvedApiKey = (runtimeConfig.apiKey || envApiKey || '').trim();
 export const isFirebaseApiKeyConfigured = Boolean(resolvedApiKey);
 
-const FIRESTORE_DATABASE_ID =
+export const FIRESTORE_DATABASE_ID =
   runtimeConfig.firestoreDatabaseId ||
   'ai-studio-anbesivam-22fda578-7a5f-4554-af6c-a878f75bc3dd';
+
+export const FIREBASE_PROJECT_ID = runtimeConfig.projectId || 'anbesivam-9fc48';
 
 const firebaseConfig = {
   apiKey: resolvedApiKey || 'MISSING_FIREBASE_API_KEY',
   authDomain: runtimeConfig.authDomain || 'anbesivam-9fc48.firebaseapp.com',
-  projectId: runtimeConfig.projectId || 'anbesivam-9fc48',
+  projectId: FIREBASE_PROJECT_ID,
   storageBucket: runtimeConfig.storageBucket || 'anbesivam-9fc48.firebasestorage.app',
   messagingSenderId: runtimeConfig.messagingSenderId || '208808822517',
   appId: runtimeConfig.appId || '1:208808822517:web:79917e7e67761be85127bc',

@@ -135,6 +135,15 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSystemStatus(data) {
+      return data.keys().hasAll(['enabled', 'message', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['enabled', 'message', 'updatedBy', 'updatedAt'])
+        && data.enabled is bool
+        && data.message is string && data.message.size() <= 240
+        && data.updatedBy is string && isValidId(data.updatedBy) && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
     function isValidActivationCode(data, codeId) {
       return data.keys().hasAll([
           'code', 'label', 'createdBy', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt'
@@ -271,6 +280,34 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPersonaList(listVal) {
+      return listVal is list
+        && listVal.size() <= 12
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 180));
+    }
+
+    function isValidUserPersona(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'summary', 'situation', 'lifestyle', 'career',
+          'goals', 'insecurities', 'strengths', 'growthEdges', 'values', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'summary', 'situation', 'lifestyle', 'career',
+          'goals', 'insecurities', 'strengths', 'growthEdges', 'values', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.summary is string && data.summary.size() <= 320
+        && isValidPersonaList(data.situation)
+        && isValidPersonaList(data.lifestyle)
+        && isValidPersonaList(data.career)
+        && isValidPersonaList(data.goals)
+        && isValidPersonaList(data.insecurities)
+        && isValidPersonaList(data.strengths)
+        && isValidPersonaList(data.growthEdges)
+        && isValidPersonaList(data.values)
+        && data.updatedAt is timestamp;
+    }
+
     // 0A. Unique Registered Email Registry (Blocks duplicate email registration across UIDs without leaking other emails)
     match /registeredEmails/{emailId} {
       allow get: if isVerifiedUser()
@@ -286,6 +323,21 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() && isValidEmailId(emailId);
+    }
+
+    // 0C. Global App Config (Admin-controlled 404 Maintenance Mode)
+    match /appConfig/{configId} {
+      allow get: if isVerifiedUser() && configId == 'maintenance';
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && configId == 'maintenance'
+        && isValidSystemStatus(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin()
+        && configId == 'maintenance'
+        && isValidSystemStatus(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
 
     // 0B. Admin-Issued Activation Codes (Lookup by exact ID only; Admin manages full list)
@@ -488,6 +540,24 @@ service cloud.firestore {
           && isActiveUserDoc(userId);
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && isActiveUserDoc(userId);
+      }
+
+      // 7. Living User Persona Profile (user_persona)
+      match /userPersona/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && docId == 'profile' && isActiveUserDoc(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
+        allow create: if isOwner(userId)
+          && isValidId(userId) && docId == 'profile'
+          && isValidUserPersona(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && isActiveUserDoc(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId) && docId == 'profile'
+          && isValidUserPersona(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && isActiveUserDoc(userId);
+        allow delete: if isOwner(userId) && isValidId(userId) && docId == 'profile' && isActiveUserDoc(userId);
       }
     }
   }

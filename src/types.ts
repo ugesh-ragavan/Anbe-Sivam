@@ -167,6 +167,13 @@ export interface AdminUserRecord {
   updatedAt: string;
 }
 
+export interface MaintenanceModeState {
+  enabled: boolean;
+  message: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
 export type UiThemeId =
   | 'coastal_calm'
   | 'twilight_lavender'
@@ -451,6 +458,29 @@ export interface NextStepSuggestion {
   updatedAt?: string;
 }
 
+export type UserPersonaSection =
+  | 'situation'
+  | 'lifestyle'
+  | 'career'
+  | 'goals'
+  | 'insecurities'
+  | 'strengths'
+  | 'growthEdges'
+  | 'values';
+
+export interface UserPersonaFile {
+  summary: string;
+  situation: string[];
+  lifestyle: string[];
+  career: string[];
+  goals: string[];
+  insecurities: string[];
+  strengths: string[];
+  growthEdges: string[];
+  values: string[];
+  updatedAt: string;
+}
+
 export interface SivamDatabase {
   profile: UserProfile;
   settings: CompanionSettings;
@@ -459,6 +489,7 @@ export interface SivamDatabase {
   journalEntries: JournalEntry[];
   practiceSessions: PracticeSessionRecord[];
   nextSteps: NextStepSuggestion[];
+  userPersona?: UserPersonaFile;
   pillars?: LifePillar[];
   rhythmTasks?: RhythmTask[];
   dailyAnchors?: DailyAnchor[];

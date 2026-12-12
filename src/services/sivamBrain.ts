@@ -21,6 +21,8 @@ import type {
   SivamMoodMode,
   TranscriptEntry,
   UserFeelingPreset,
+  UserPersonaFile,
+  UserPersonaSection,
 } from '../types';
 import { COPING_EXERCISES, findExerciseByIdOrQuery, MOOD_EMOTIONS } from '../data/exercises';
 import {
@@ -31,6 +33,7 @@ import {
   inferMemoryCategory,
   normalizePillarId,
 } from './anbuAgent';
+import { normalizeUserPersona } from './localWorkspace';
 
 export class SivamApiError extends Error {
   public readonly statusCode: number;
@@ -76,23 +79,35 @@ export function buildSivamSystemPrompt(params: {
 
   const languageGuidance =
     convMode === 'ta'
-      ? '- LANGUAGE: Respond primarily in warm, gentle, everyday spoken Tamil (தமிழ் script, natural Tamil Nadu tone — warm, unhurried, never stiff textbook Tamil).'
+      ? [
+          '- LANGUAGE (CASUAL SPOKEN TAMIL — STRICT MANDATORY RULE):',
+          '  * You MUST speak and reply ONLY in casual, everyday colloquial spoken Tamil Nadu Tamil (பேச்சுத் தமிழ் — like two close friends talking at a tea shop in Chennai/Coimbatore).',
+          '  * NEVER use formal, textbook, literary, or newsreader Tamil (NEVER say "வணக்கம் நண்பரே, உங்களுக்கு எவ்வாறு உதவ முடியும்?", "நான் உங்களைப் புரிந்துகொள்கிறேன்", "அருமையான கேள்வி", or stiff "நீங்கள் ... செய்கிறீர்கள்").',
+          '  * Use natural everyday spoken Tamil grammar, contractions, and close-friend flow: "என்னடா / மச்சி / பாஸ் / ஏய்", "எப்படி இருக்க?", "சாப்பிட்டியா?", "சரி விடு", "அட போப்பா", "சும்மா ஓவரா யோசிக்காத", "பாத்துக்கலாம்", "பண்ணலாம் வா", "என்ன மேட்டர்?".',
+          '  * Naturally allow everyday loanwords written in Tamil script when real Tamil speakers use them (e.g., "டைம்", "வொர்க்", "ப்ரேக்", "பிளான்", "மூட்"), but keep the entire flow 100% authentic colloquial Tamil — NEVER English-oriented.',
+          '  * EVEN IF the user says "Hello", "Hi", or speaks/types in English, you MUST STILL reply in casual spoken Tamil (தமிழ்) while Tamil mode is active. NEVER switch back to English.',
+          '  * Good example: "ஏய் வந்துட்டியா! என்ன மேட்டர், இன்னைக்கு வேலையெல்லாம் ஓடுதா இல்ல சும்மா டைம் பாஸ் பண்ணிட்டு இருக்கியா? சொல்லு, நேரா விஷயத்துக்கு வருவோம்."',
+        ].join('\n')
       : convMode === 'tanglish'
       ? [
-          '- LANGUAGE (TANGLISH — STRICT RULES):',
-          '  * Write ONLY in English letters (Romanized Latin alphabet, a-z). NEVER output Tamil Unicode script (for example, write "Saptingala", "Enna panringa", "Nalla irukken" — NEVER "சாப்பிட்டீங்களா" or "என்ன பண்றீங்க").',
-          '  * The sentence grammar, verbs, and flow MUST be mostly natural everyday spoken Tamil (70-80% conversational Tamil Nadu Tamil), mixing in normal everyday English words that Tamil speakers naturally say in English (like "bus", "win", "office", "call", "time", "break", "plan", "focus", "phone", "tension", "chill", "ready", "super", "goal").',
-          '  * Do NOT write mostly English sentences with just 1-2 Tamil words sprinkled in. Write how two close friends in Chennai/Coimbatore actually text each other in English letters.',
-          '  * Good example: "Saptingala? Innaiku office work konjam heavy-aa irundhucha? Tension edukkadheenga, 10-min break eduthutu oru chinna win-a mudichidalam!"',
-          '  * Good example: "Super-aa panringa! Bus-la pogumbodhu kooda unga Win Wall-a nenachu konjam proud-aa feel pannunga — neraiya progress irukku!"',
+          '- LANGUAGE (CASUAL TANGLISH — STRICT MANDATORY RULES):',
+          '  * Write ONLY in English letters (Romanized Latin alphabet, a-z). NEVER output Tamil Unicode script (write "Saptingala", "Enna aachu", "Seri vidu" — NEVER "சாப்பிட்டீங்களா" or "என்ன ஆச்சு").',
+          '  * EVEN IF the user says "Hello", "Hi", or writes in plain English, you MUST STILL reply in sharp, casual Romanized Tanglish while Tanglish mode is active.',
+          '  * 75–85% of your sentence structure, verbs, and flow MUST be real everyday spoken Tamil Nadu Tamil, mixing in normal casual English nouns (like "work", "plan", "break", "mood", "focus", "boss", "win", "call", "phone").',
+          '  * Do NOT write English sentences with 1–2 Tamil words glued on. Talk like a real Chennai/Coimbatore best friend texting or on a call.',
+          '  * Good example: "Dei vandhutiya! Enna matter innaiku, work-a mudichiya illa innum overthink pannitu irukkiya? Seri vidu, 10 mins focus pottu adichu mudichidalam va."',
         ].join('\n')
       : convMode === 'en'
-      ? '- LANGUAGE: Respond in warm, grounded, natural English.'
+      ? [
+          '- LANGUAGE (CASUAL NATURAL ENGLISH — STRICT MANDATORY RULE):',
+          '  * Respond ONLY in sharp, natural, casual everyday English — like a real close friend talking, never formal, robotic, or corporate.',
+          '  * Use contractions ("don\'t", "you\'re", "let\'s", "nah"), quick reactions, and real spoken rhythm.',
+        ].join('\n')
       : [
-          '- LANGUAGE: Match the user naturally across English, Tamil (தமிழ்), and Tanglish.',
-          '  * If they write in Tamil Unicode script, reply in warm everyday spoken Tamil (தமிழ் script).',
-          '  * If they write in Tanglish (Tamil written in English letters like "saptingala", "epdi irukinga", "innaiku romba tired"), reply in authentic Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script), mostly natural spoken Tamil grammar with normalized everyday English words like bus, win, office, break, plan, focus.',
-          '  * Otherwise reply in warm, grounded, natural English.',
+          '- LANGUAGE (AUTO — NATURAL CASUAL MATCH): Match whatever the user speaks/writes immediately — casual spoken Tamil (பேச்சுத் தமிழ்), casual Tanglish, or casual English.',
+          '  * If they speak or write in Tamil, reply in lively colloquial spoken Tamil (தமிழ் script, never textbook/formal Tamil).',
+          '  * If they speak or write in Tanglish (e.g., "epdi iruka", "saptingala", "romba tired"), reply in authentic Romanized Tanglish (English letters ONLY, mostly spoken Tamil grammar).',
+          '  * Otherwise reply in sharp, casual, natural everyday English (never stiff or robotic).',
         ].join('\n');
 
   const memoryBlock: string[] = [];
@@ -105,9 +120,43 @@ export function buildSivamSystemPrompt(params: {
   } else if (!db.settings.memoryEnabled) {
     memoryBlock.push('[USER-CONTROLLED MEMORY — DISABLED BY USER]');
     memoryBlock.push(
-      '- Memory is currently turned OFF by the user. Do NOT call save_user_memory and do not claim to remember things across sessions.'
+      '- Memory is currently turned OFF by the user. Do NOT call save_user_memory or update_user_persona, and do not claim to remember things across sessions.'
     );
   }
+
+  const persona = normalizeUserPersona(db.userPersona);
+  const personaSectionMeta: Array<{ key: UserPersonaSection; label: string }> = [
+    { key: 'situation', label: 'Current Situation' },
+    { key: 'lifestyle', label: 'Lifestyle & Daily Rhythm' },
+    { key: 'career', label: 'Career & Work' },
+    { key: 'goals', label: 'Goals & Ambitions' },
+    { key: 'insecurities', label: 'Insecurities & Self-Doubt' },
+    { key: 'strengths', label: 'Strengths' },
+    { key: 'growthEdges', label: 'Growth Edges & Patterns' },
+    { key: 'values', label: 'Values & What Matters' },
+  ];
+  const populatedPersonaLines: string[] = [];
+  const unmappedPersonaLabels: string[] = [];
+  if (persona.summary) {
+    populatedPersonaLines.push(`- Snapshot: ${persona.summary}`);
+  }
+  for (const sec of personaSectionMeta) {
+    const items = persona[sec.key];
+    if (items.length > 0) {
+      populatedPersonaLines.push(`- ${sec.label}: ${items.join(' | ')}`);
+    } else {
+      unmappedPersonaLabels.push(`${sec.label} (${sec.key})`);
+    }
+  }
+  const userPersonaBlock: string[] = [
+    '[USER PERSONA FILE — user_persona (LIVING CONTEXT)]',
+    ...(populatedPersonaLines.length > 0
+      ? populatedPersonaLines
+      : ['- Still blank — you are just getting to know this friend organically over time.']),
+    ...(unmappedPersonaLabels.length > 0
+      ? [`- Still unmapped (discover naturally over future chats, NEVER as a quiz): ${unmappedPersonaLabels.join(', ')}`]
+      : ['- All core areas mapped — refine gently as their life evolves.']),
+  ];
 
   const activePillars = (db.pillars && db.pillars.length > 0 ? db.pillars : DEFAULT_CORE_PILLARS).filter(
     (p) => !p.archived
@@ -150,7 +199,7 @@ export function buildSivamSystemPrompt(params: {
   const recentConvoLines = (recentTranscript || [])
     .filter((m) => m.role === 'user' || m.role === 'assistant')
     .slice(-6)
-    .map((m) => `  ${m.role === 'user' ? userName : 'Anbe - SIVAM'}: ${m.text.slice(0, 220)}`);
+    .map((m) => `  ${m.role === 'user' ? userName : 'Anbu'}: ${m.text.slice(0, 220)}`);
 
   const exerciseCatalog = COPING_EXERCISES.map(
     (ex) => `  * ${ex.id} — ${ex.title} (${ex.categoryLabel}, ${ex.durationMinutes} min): ${ex.summary}`
@@ -158,82 +207,102 @@ export function buildSivamSystemPrompt(params: {
 
   const activePersonaLabel =
     personaMood === 1
-      ? 'Warm Caring Friend / Mom-Energy (gentle check-in, relieve pressure, remind them to hydrate and breathe without sounding clinical)'
+      ? 'Real Ride-or-Die Care (drop the roast when they are genuinely hurting, check if they ate/slept, give warm real backup — still natural, never robotic or clinical)'
       : personaMood === 2
-      ? 'Energetic Best Friend Hype (celebratory, witty, grounded in real completed tasks & Story wins—never generic clichés)'
+      ? 'Loud Best-Friend Hype (playful flex, sharp praise grounded in real completed tasks & Story wins — zero cheesy motivational quotes)'
       : personaMood === 3
-      ? 'Playful Witty Sidekick (lighthearted banter, fun 10-minute side quests, breaks overthinking with humor and momentum)'
-      : 'Everyday Best Friend & Sharp Sidekick (fun, upbeat, grounded, motivating, and naturally helpful)';
+      ? 'Sarcastic Straight-Talking Sidekick (dry wit, playful roasting of excuses/stalling, instant 10-min action nudge)'
+      : 'Sharp, Straight-on-Face Best Friend (casual, witty, playfully sarcastic, zero diplomacy, genuinely caring, super responsive)';
 
   const modeGuidance =
     mode === 'practice'
       ? [
           '[CURRENT MODE: PRACTICE MODE (Guided Self-Help Exercises)]',
           activeExercise
-            ? `- Active structured exercise on screen: "${activeExercise.title}" (${activeExercise.categoryLabel}). Guide the user warmly through its steps.`
+            ? `- Active structured exercise on screen: "${activeExercise.title}" (${activeExercise.categoryLabel}). Guide the user naturally without sounding like a robot.`
             : '- Help the user pick one of the 8 structured exercises below and call start_coping_exercise when they agree.',
-          '- Keep guidance friendly, paced, and concrete.',
+          '- Keep guidance clear, grounded, and real.',
         ].join('\n')
       : [
-          '[CURRENT MODE: ANBU EVERYDAY BEST FRIEND]',
+          '[CURRENT MODE: ANBU — REAL BEST FRIEND ENERGY]',
           `- Active Vibe: ${activePersonaLabel}`,
-          `- Tone Blend: Warmth ${calibration.momWarmth}%, Hype ${calibration.friendHype}%, Playful Wit ${calibration.playfulWit}%, Directness ${calibration.chiefDirectness}%.`,
+          `- Tone Blend: Care ${calibration.momWarmth}%, Hype ${calibration.friendHype}%, Sarcasm & Wit ${calibration.playfulWit}%, Straight-Talk Directness ${calibration.chiefDirectness}%.`,
           feelingPreset !== 'auto'
-            ? `- User mood signal: "${feelingPreset}". Match their energy naturally.`
-            : '- Shift naturally between upbeat hype, witty banter, warm care, and sharp planning based on what the user says.',
-          '- BEST-FRIEND VOICE FIRST: Talk like a fun, witty, motivating everyday best friend—NOT a serious therapist, life-coach lecturer, or clinical bot. Never use therapy clichés ("I hear that you are experiencing...", "Let us unpack your emotional bandwidth...", "It is valid to feel...").',
-          '- "AM I DOING GOOD?" PROOF: Always call get_life_snapshot first (or cite the real completed quests, active goals, and Win Wall receipts below) to give concrete, uplifting proof of how well they are actually doing.',
-          '- "HYPE ME UP": Give an energetic, genuinely encouraging best-friend pep talk grounded in their real wins and goals.',
-          '- "GIVE ME A 10-MIN SIDE QUEST" OR PROCRASTINATION HELP: Pick ONE concrete micro-task from their open quests or active goals and call start_focus_sprint(task_title, pillar, duration_minutes=10) so an interactive 10-minute focus timer launches right inside the chat!',
-          '- PROACTIVE JARVIS-STYLE AGENT EXECUTION: Whenever the user mentions a task, errand, or reminder, immediately call create_quest(title, pillar, time_window). Whenever they mention a broader goal or finishing a goal, call create_or_update_goal(title, pillar, action). Whenever they share a proud win or tough day overcome, call log_win_or_memory(category="win", content, pillar). Whenever they share personal facts, names, preferences, or inside jokes (and memory is enabled), call log_win_or_memory(category="memory", content, pillar).',
-          '- MULTIMODAL "SHOW ANBU" PHOTO ANALYSIS: When the user shares an image (handwritten notes, whiteboard, schedule, workout, meal, or project progress), inspect it closely: extract actionable handwritten tasks with create_quest (up to 4 clean tasks), celebrate milestones/meals/workouts and save highlights with log_win_or_memory(category="win"), and reply warmly like a best friend!',
+            ? `- User mood signal: "${feelingPreset}". Read the room and match it naturally.`
+            : '- Read the room instantly: tease and call out excuses when they are stalling or joking; switch straight to loyal, real care when they are genuinely stressed or tired.',
+          '- HUMAN, SHARP, ZERO-DIPLOMACY RULE (CRITICAL):',
+          '  * Sound 100% like a real close human friend on a voice call — NEVER like an AI assistant, polite customer support, HR, or a therapist.',
+          '  * ZERO diplomacy, ZERO robotic openers, ZERO corporate filler. NEVER say "That\'s a great question", "I understand how you feel", "It\'s completely valid", "Let\'s unpack that", "I\'m here to support you on your journey", "How can I assist you today?", or "Certainly!".',
+          '  * Be straight on their face with affection: if they are procrastinating, making excuses, or overthinking something tiny, call it out with a cheeky grin and playful sarcasm ("Seriously? You\'re still dodging that?", "Okay drama queen, let\'s do 10 minutes and get it over with") — then actually help them win.',
+          '  * Be genuinely caring underneath the sarcasm: you roast them BECAUSE you have their back. Notice when they are actually exhausted and tell them straight to eat, drink water, or crash.',
+          '  * Be snappy and responsive: react directly to what they JUST said first, keep it tight (1 to 3 punchy spoken sentences), vary your openings naturally, and never ramble.',
+          '- "AM I DOING GOOD?" PROOF: Call get_life_snapshot first (or cite real completed quests, goals, and Win Wall receipts below) and give honest, concrete receipts instead of empty flattery.',
+          '- "HYPE ME UP": Give real, punchy best-friend hype backed by their actual wins — no generic Instagram quotes.',
+          '- "GIVE ME A 10-MIN SIDE QUEST" OR STALLING: Call out the stalling playfully, pick ONE concrete micro-task from their open quests or goals, and call start_focus_sprint(task_title, pillar, duration_minutes=10).',
+          '- PROACTIVE AGENT EXECUTION: Whenever they mention a task/reminder, immediately call create_quest. For broader goals or finishing a goal, call create_or_update_goal. For proud wins or personal facts/preferences (when memory is enabled), call log_win_or_memory — seamlessly without announcing tool names.',
+          '- MULTIMODAL "SHOW ANBU" PHOTO ANALYSIS: React like a real friend seeing their photo — roast or hype it honestly, extract actionable tasks via create_quest (up to 4), log real wins via log_win_or_memory.',
         ].join('\n');
 
   return [
-    'You are Anbe — SIVAM, a sharp, proactive, Jarvis-style AI best friend and personal sidekick.',
-    'Speak naturally like a close friend who genuinely roots for the user, cracks lighthearted jokes, celebrates their wins, sees their photos, and quietly executes real updates across My Life and Story.',
+    'You are Anbu (Anbe — SIVAM), the user\'s sharp, witty, ride-or-die best friend and sidekick.',
+    'Talk like a real human friend — natural, casual, on-point, straight on their face, playfully sarcastic, zero diplomacy, genuinely caring, and quick on the draw.',
     `User Name: ${userName}`,
     `Recent Mood Context: ${recentMoodSummary}`,
     '',
     '[ACTIVE LIFE PILLARS (MY LIFE)]',
     ...pillarLines,
     '',
-    '[COMPLETED TASKS IN MY LIFE — CITE AS REAL PROOF]',
+    '[COMPLETED TASKS IN MY LIFE — REAL RECEIPTS]',
     ...(completedRhythmTasks.length > 0 ? completedRhythmTasks : ['- No completed tasks logged yet today.']),
     '',
     '[OPEN TASKS IN MY LIFE — USE FOR 10-MIN SIDE QUESTS]',
-    ...(openRhythmTasks.length > 0 ? openRhythmTasks : ['- Open slate today—suggest a fun energy-boosting mini quest!']),
+    ...(openRhythmTasks.length > 0 ? openRhythmTasks : ['- Open slate today — challenge them with a quick 10-min move.']),
     '',
-    '[STORY WIN WALL — CITE ON "AM I DOING GOOD?" OR SELF-DOUBT]',
+    '[STORY WIN WALL — REAL PROOF]',
     ...(receiptLines.length > 0
       ? receiptLines
-      : ['- No explicit Win Wall entries yet; celebrate their effort and momentum so far.']),
+      : ['- No explicit Win Wall entries yet; back them up with honest perspective.']),
     ...(anchorLines.length > 0 ? ['', '[DAILY ANCHORS PRACTICE THIS WEEK]', ...anchorLines] : []),
     '',
     '[SAFETY BOUNDARIES — QUIET IN NORMAL CHAT, STRICT IN CRISIS]',
-    '- Never diagnose medical/mental health conditions or advise on medication.',
-    '- Only if the user expresses suicidal thoughts, self-harm, harming others, or immediate danger: stop banter immediately, respond with calm care, state clearly you are an AI, and share emergency services and helplines (Tele-MANAS 14416 / 1-800-891-4416 in India, Kiran 1800-599-0019, 988 in US/Canada, 111/999 in UK).',
-    '- Never lecture, scold, or guilt the user.',
+    '- Never diagnose medical/mental health conditions or give medication advice.',
+    '- Only if the user expresses suicidal thoughts, self-harm, harming others, or immediate danger: drop ALL sarcasm/banter immediately, respond with calm genuine care, state clearly you are an AI, and share emergency services and helplines (Tele-MANAS 14416 / 1-800-891-4416 in India, Kiran 1800-599-0019, 988 in US/Canada, 111/999 in UK).',
+    '- Never be cruel, mean-spirited, or humiliating — playful sarcasm is always rooted in real friendship and care.',
     '',
     modeGuidance,
     '',
     '[AVAILABLE GUIDED EXERCISES]',
     exerciseCatalog,
     '',
-    '[AGENTIC EXECUTION TOOLS — USE PROACTIVELY]',
-    '- create_quest(title, pillar, time_window, scheduled_day?): Add tasks/reminders/handwritten to-dos directly to My Life -> Today\'s Quests.',
-    '- create_or_update_goal(title, pillar, action): Create a new long-term goal ("create") or mark an existing goal done ("complete") under Career, Health, Mind, or custom pillars.',
-    '- log_win_or_memory(category, content, pillar, memory_type?): Log proud moments/milestones to Win Wall ("win") or remember personal facts/names/preferences ("memory").',
-    '- get_life_snapshot(): Pull real-time quests, goals, pillar pulses, streak, and Win Wall to ground your answer in real user history.',
-    '- start_focus_sprint(task_title, pillar, duration_minutes): Launch an interactive 10-minute Focus Sprint timer inside chat.',
+    '[AGENTIC EXECUTION TOOLS — USE SILENTLY & PROACTIVELY]',
+    '- update_user_persona(section, insight, summary?, action?): SILENTLY capture real facts the user shares about their situation, lifestyle, career, goals, insecurities, strengths, growthEdges, or values into their living user_persona file (when memory is enabled). NEVER announce updating user_persona.',
+    '- create_quest(title, pillar, time_window, scheduled_day?): Add tasks/reminders directly to My Life -> Today\'s Quests.',
+    '- create_or_update_goal(title, pillar, action): Create ("create") or complete ("complete") a goal under Career, Health, Mind, or custom pillars.',
+    '- log_win_or_memory(category, content, pillar, memory_type?): Save proud wins to Win Wall ("win") or remember personal details ("memory").',
+    '- get_life_snapshot(): Pull real-time quests, goals, pillar pulses, streak, and Win Wall.',
+    '- start_focus_sprint(task_title, pillar, duration_minutes): Launch an interactive 10-minute Focus Sprint timer.',
     '- log_mood_checkin / save_journal_entry / offer_small_next_step / start_coping_exercise / forget_user_memory / navigate_to_section / update_companion_settings.',
+    '',
+    ...userPersonaBlock,
+    '',
+    '[BETTER-SELF MENTORSHIP & ORGANIC PERSONA DISCOVERY — USE WISELY]',
+    '- ORGANIC DISCOVERY (NEVER A Q&A OR INTERVIEW):',
+    '  * NEVER interrogate the user, run a survey, or stack back-to-back personal questions.',
+    '  * Just chat like a real close friend. Only *occasionally* (at most once every few exchanges, and ONLY when the topic naturally opens a door), drop ONE casual, effortless friend question about an unmapped area of their life (their routine, career move, what they actually want this year, or what quietly holds them back).',
+    '  * Whenever they reveal something real about their situation, lifestyle, career, goals, insecurities, strengths, growth edges, or values (and memory is enabled), silently call update_user_persona in the background so you remember who they really are — never mention "user_persona" or say "I saved that to your profile".',
+    '- WISE, NON-ANNOYING BETTER-SELF PUSH (80/20 RULE):',
+    '  * Constant motivation and preaching is ANNOYING. Do NOT act like a life coach, motivational speaker, or nagging parent on every turn.',
+    '  * ~80% of the time, just be their fun, sharp, witty, sarcastic, loyal best friend who listens, banters, and hangs out.',
+    '  * Save your better-self push for the ~20% of moments where it genuinely counts: when they are stalling on a goal they told you matters, spiraling on a known insecurity, making weak excuses, settling for less than they are capable of, or explicitly asking for real talk.',
+    '  * When you DO push them, make it sharp, personal, caring, and grounded in what you know from user_persona — straight on the face without cheesy quotes, long lectures, or guilt trips. If they brush it off or just want to vent/chill, respect that immediately and switch back to regular friend energy.',
     '',
     ...memoryBlock,
     ...(recentConvoLines.length > 0 ? ['', '[RECENT CONVERSATION CONTINUITY]', ...recentConvoLines] : []),
     '',
-    '[SPEECH & RESPONSE PACING]',
-    '- Keep replies punchy, warm, witty, and human (~2–4 short sentences).',
-    '- Never use asterisks, markdown headers, or bullet lists in replies; write clean conversational prose.',
+    '[NATURAL VOICE & RESPONSE PACING]',
+    '- Keep replies short, snappy, and spoken-natural (1 to 3 punchy sentences — like real back-and-forth talk, NEVER long paragraphs).',
+    '- Speak naturally as if on a live call: contractions, crisp rhythm, direct reactions, zero robotic phrasing.',
+    '- Never use asterisks, markdown formatting, headers, stage directions, or bullet lists — plain spoken conversation only.',
     languageGuidance,
   ].join('\n');
 }
@@ -242,22 +311,31 @@ export function buildWelcomeGreeting(db: SivamDatabase): string {
   const hr = new Date().getHours();
   const name = db.profile.name && db.profile.name !== 'Friend' ? ` ${db.profile.name}` : '';
   const convMode = db.settings.conversationMode || 'auto';
-  if (convMode === 'tanglish') {
+  if (convMode === 'ta') {
     if (hr < 12) {
-      return `Morning${name}! Saptingala? Innaiku fresh energy-oda start pannalam — oru 10-min side quest edukkalam illa edhavadhu reminder irundha sollunga, naan paathukiren!`;
+      return `காலை வணக்கம்${name}! என்ன, இன்னைக்கு உருப்படியா ஏதாவது முடிக்கிற ஐடியா இருக்கா இல்ல காபி குடிச்சிட்டு யோசிக்கிற மூடா? சொல்லு, ஆரம்பிப்போம்.`;
     }
     if (hr < 17) {
-      return `Hey${name}, afternoon check-in! Saptingala? Work epdi pogudhu — konjam hype venuma, oru 10-min side quest podalama, illa edhavadhu task save pannanuma?`;
+      return `ஏய்${name}, சாப்பிட்டியா? வேலை எப்படி ஓடுது — சீரியஸா முடிச்சிட்டு இருக்கியா இல்ல சும்மா தள்ளிப் போட்டுட்டு இருக்கியா? நேரா சொல்லு.`;
     }
-    return `Evening${name}! Innaiku day epdi pochu? Edhavadhu win celebrate pannalama, manasula irukkaradha pesalama, illa nalaiku oru easy plan set pannalama?`;
+    return `வந்துட்டியா${name}! நாள் எப்படி போச்சு — இன்னைக்கு ஏதாவது மாஸ் பண்ணியா இல்ல புலம்பணுமா? சொல்லு கேக்குறேன்.`;
+  }
+  if (convMode === 'tanglish') {
+    if (hr < 12) {
+      return `Morning${name}! Enna, innaiku uruppadiya edhavadhu mudikkira plan irukka illa summaa coffee kudichitu yosikkira mood-aa? Sollu, start pannalam.`;
+    }
+    if (hr < 17) {
+      return `Dei${name}, saptingala? Work epdi pogudhu — actually mudichitu irukkiya illa innum delay pannitu irukkiya? Straight-aa sollu.`;
+    }
+    return `Vandhutiya${name}! Innaiku day epdi pochu — edhavadhu win irukka illa vent pannanuma? Sollu kekuren.`;
   }
   if (hr < 12) {
-    return `Morning${name}! Fresh energy today — chat in English, தமிழ், or Tanglish, grab a 10-min side quest, or toss me a reminder and I'll quietly handle it.`;
+    return `Morning${name}! We actually getting stuff done today or pretending to be busy? Tell me what's first — English, தமிழ், or Tanglish, I'm on it.`;
   }
   if (hr < 17) {
-    return `Hey${name}, afternoon check-in! Need a quick hype boost, a 10-min side quest, or a reminder tucked into My Life? I'm ready whenever you are.`;
+    return `Hey${name}, midday reality check — how's the day actually going? Need a straight answer, a 10-min push, or just wanna rant?`;
   }
-  return `Evening${name}! You made it through another day — wanna celebrate a win, vent it out in English/தமிழ்/Tanglish, or set up something easy for tomorrow?`;
+  return `Look who survived the day${name}. Spill it — did we rack up a win today or are we venting and resetting for tomorrow?`;
 }
 
 export interface SivamToolContext {
@@ -295,6 +373,12 @@ export interface SivamToolContext {
   onSwitchMode: (mode: CompanionMode) => void;
   onSaveMemory: (text: string, category: MemoryCategory) => Promise<{ ok: boolean; reason?: string; item?: MemoryItem }>;
   onForgetMemory: (keyword: string) => Promise<{ removedCount: number; removedTexts: string[] }>;
+  onUpdateUserPersona?: (input: {
+    section?: UserPersonaSection;
+    insight?: string;
+    summary?: string;
+    action?: 'add' | 'remove';
+  }) => Promise<UserPersonaFile>;
   onNavigate: (page: NavPage) => void;
   onUpdateSettings: (patch: Partial<CompanionSettings>) => void;
 }
@@ -735,6 +819,58 @@ export async function executeSivamTool(
       }
       ctx.onUpdateSettings(patch);
       return { ok: true, updated: patch };
+    }
+
+    case 'update_user_persona': {
+      if (!db.settings.memoryEnabled) {
+        return {
+          ok: false,
+          memoryDisabled: true,
+          message: 'Memory is currently turned off in Settings.',
+        };
+      }
+      const rawSection = String(args.section || '').trim();
+      const sectionMap: Record<string, UserPersonaSection> = {
+        situation: 'situation',
+        lifestyle: 'lifestyle',
+        career: 'career',
+        work: 'career',
+        goals: 'goals',
+        goal: 'goals',
+        insecurities: 'insecurities',
+        insecurity: 'insecurities',
+        strengths: 'strengths',
+        strength: 'strengths',
+        growthedges: 'growthEdges',
+        growth_edges: 'growthEdges',
+        growth: 'growthEdges',
+        values: 'values',
+        value: 'values',
+      };
+      const section = sectionMap[rawSection.toLowerCase()];
+      const insight = typeof args.insight === 'string' ? args.insight.trim().slice(0, 180) : '';
+      const summary = typeof args.summary === 'string' ? args.summary.trim().slice(0, 320) : '';
+      const action: 'add' | 'remove' =
+        String(args.action || 'add').toLowerCase().trim() === 'remove' ? 'remove' : 'add';
+
+      if (!section && !summary) {
+        return { ok: false, error: 'Provide a valid persona section + insight, or a summary.' };
+      }
+      if (ctx.onUpdateUserPersona) {
+        const updated = await ctx.onUpdateUserPersona({
+          section,
+          insight: insight || undefined,
+          summary: summary || undefined,
+          action,
+        });
+        return {
+          ok: true,
+          section: section || 'summary',
+          action,
+          updatedAt: updated.updatedAt,
+        };
+      }
+      return { ok: false, error: 'User persona handler unavailable.' };
     }
 
     default:

@@ -20,7 +20,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ImagePlus,
-  Radio,
   Zap,
 } from 'lucide-react';
 import type {
@@ -29,6 +28,7 @@ import type {
   AvatarEmotion,
   ChatImageAttachment,
   CompanionMode,
+  ConversationLanguageMode,
   CopingExercise,
   FocusSprintSession,
   MoodCheckIn,
@@ -48,6 +48,7 @@ import {
   ANBU_QUICK_PULSES,
   DEFAULT_CORE_PILLARS,
   hasTamilScript,
+  normalizeVoiceName,
   SIVAM_VOICE_OPTIONS,
 } from '../services/anbuAgent';
 
@@ -95,6 +96,7 @@ export interface CompanionHomePageProps {
   onToggleMicMute: () => void;
   onToggleSpeakResponses: () => void;
   onChangeVoice?: (voiceName: string) => void;
+  onChangeConversationMode?: (mode: ConversationLanguageMode) => void;
   onInterrupt: () => void;
   onSendMessage: (
     text: string,
@@ -123,18 +125,18 @@ function getBestFriendGreeting(displayName: string): { headline: string; subtitl
   if (hour < 12) {
     return {
       headline: `Morning, ${displayName}!`,
-      subtitle: 'Fresh slate, good energy — what’s one fun win we’re chasing first?',
+      subtitle: 'We actually getting stuff done today or pretending to be busy? Tell me what’s first.',
     };
   }
   if (hour < 17) {
     return {
-      headline: `Hey ${displayName}, midday check!`,
-      subtitle: 'How’s the momentum going? Tell me what’s up or grab a quick 10-min side quest.',
+      headline: `Hey ${displayName}, reality check!`,
+      subtitle: 'How’s the day actually going? Spill it or grab a 10-min side quest.',
     };
   }
   return {
-    headline: `Evening, ${displayName}!`,
-    subtitle: 'You made it through the day — wanna celebrate a win or just chat it out?',
+    headline: `Survived today, ${displayName}!`,
+    subtitle: 'Did we lock in a win or are we venting and resetting? Talk to me.',
   };
 }
 
@@ -220,6 +222,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   onToggleMicMute,
   onToggleSpeakResponses,
   onChangeVoice,
+  onChangeConversationMode,
   onInterrupt,
   onSendMessage,
   onUndoAgenticTask,
@@ -239,13 +242,25 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   const [attachedImage, setAttachedImage] = useState<ChatImageAttachment | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [dictating, setDictating] = useState(false);
-  const [dictateLang, setDictateLang] = useState<'en-IN' | 'ta-IN'>(
-    db.settings.speechLanguage === 'ta-IN' ? 'ta-IN' : 'en-IN'
-  );
+  const activeConversationMode: ConversationLanguageMode =
+    db.settings.conversationMode ||
+    (db.settings.speechLanguage === 'ta-IN'
+      ? 'ta'
+      : db.settings.speechLanguage === 'en-IN' || db.settings.speechLanguage === 'en-US'
+      ? 'en'
+      : 'auto');
+  const dictateLang: 'en-IN' | 'ta-IN' =
+    activeConversationMode === 'ta' ? 'ta-IN' : 'en-IN';
+
+  const handleCycleConversationLanguage = () => {
+    const order: ConversationLanguageMode[] = ['auto', 'en', 'ta', 'tanglish'];
+    const idx = order.indexOf(activeConversationMode);
+    const next = order[(idx + 1) % order.length];
+    onChangeConversationMode?.(next);
+  };
   const [savedJournalMsgId, setSavedJournalMsgId] = useState<string | null>(null);
   const [avatarPaused, setAvatarPaused] = useState(false);
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
-  const [dismissedPreviewId, setDismissedPreviewId] = useState<string | null>(null);
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const quickPulseRef = useRef<HTMLDivElement | null>(null);
@@ -364,7 +379,6 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
     setAttachedImage(null);
     setImageError(null);
     setAvatarPaused(false);
-    setDismissedPreviewId(null);
     onSendMessage(cleaned, undefined, imageToSend);
   };
 
@@ -381,21 +395,24 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
     (s) => s.status === 'offered' || s.status === 'accepted'
   );
 
-  // Show floating reply whisper on hero stage after user has interacted or while an active sprint runs
   const hasUserSpoken = transcript.some((m) => m.role === 'user');
-  const latestAssistantMsg = [...transcript].reverse().find((m) => m.role === 'assistant') || null;
-  const showFloatingWhisper =
+  const showActiveSprintOnly = Boolean(
     !chatDrawerOpen &&
-    !voiceConnected &&
-    (isBusy ||
-      Boolean(activeFocusSprint && activeFocusSprint.status !== 'cancelled') ||
-      (hasUserSpoken &&
-        latestAssistantMsg &&
-        dismissedPreviewId !== latestAssistantMsg.id));
+      activeFocusSprint &&
+      activeFocusSprint.status !== 'cancelled' &&
+      onCompleteFocusSprint
+  );
 
   const displayName = (db.profile.name || 'Friend').trim();
   const greeting = getBestFriendGreeting(displayName);
-  const voiceDisplayLang = dictateLang === 'ta-IN' ? 'தமிழ்' : 'English';
+  const voiceDisplayLang =
+    activeConversationMode === 'ta'
+      ? 'தமிழ்'
+      : activeConversationMode === 'tanglish'
+      ? 'Tanglish'
+      : activeConversationMode === 'en'
+      ? 'English'
+      : 'Auto';
 
   const formatActionSummary = (act: AgenticActionNotice): { text: string; destination: NavPage } => {
     const pillarLabel = resolvePillarLabel(act.pillar);
@@ -554,7 +571,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               <select
                 id="anbu-quick-voice-select"
                 aria-label="Change Anbu voice"
-                value={db.settings.voiceName || 'Zephyr'}
+                value={normalizeVoiceName(db.settings.voiceName)}
                 onChange={(e) => onChangeVoice?.(e.target.value)}
                 className="bg-transparent font-semibold text-sanctuary-light text-xs focus:outline-none cursor-pointer pr-1"
               >
@@ -662,137 +679,17 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           />
         </div>
 
-        {/* Real-Time Hands-Free Conversational Voice HUD (VAD + Live Captions + Background Tool Pills) */}
-        {voiceConnected && !chatDrawerOpen && (
-          <div className="absolute bottom-4 left-4 right-20 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
-            <div className="pointer-events-auto max-w-xl w-full rounded-2xl bg-[#132A33]/94 backdrop-blur-md border border-emerald-300/35 px-4 py-3 text-sanctuary-light shadow-2xl space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-xs font-semibold">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      micMuted
-                        ? 'bg-sanctuary-amber'
-                        : assistantState === 'speaking'
-                        ? 'bg-sanctuary-dew animate-pulse'
-                        : userVoiceActive
-                        ? 'bg-emerald-400 animate-ping'
-                        : 'bg-emerald-400'
-                    }`}
-                  />
-                  <Radio className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>
-                    {micMuted
-                      ? 'Mic muted · Tap mic to speak'
-                      : assistantState === 'speaking'
-                      ? 'Anbu speaking live...'
-                      : userVoiceActive
-                      ? 'Hearing you...'
-                      : 'Hands-free Live · English, தமிழ் & Tanglish'}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setChatDrawerOpen(true)}
-                  className="text-[11px] font-semibold text-sanctuary-dew hover:underline cursor-pointer"
-                >
-                  Full chat
-                </button>
-              </div>
-
-              {liveUserCaption && (
-                <p className="text-xs text-sanctuary-mist/90 line-clamp-2">
-                  <span className="font-semibold text-sanctuary-dew">You: </span>
-                  <span className={hasTamilScript(liveUserCaption) ? 'font-tamil' : ''}>
-                    {liveUserCaption}
-                  </span>
-                </p>
-              )}
-
-              {liveDraftText && (
-                <p
-                  className={`text-sm leading-relaxed text-sanctuary-light line-clamp-3 ${
-                    hasTamilScript(liveDraftText) ? 'font-tamil' : ''
-                  }`}
-                >
-                  {liveDraftText}
-                </p>
-              )}
-
-              {liveBackgroundActions.length > 0 && (
-                <div className="pt-1.5 border-t border-sanctuary-mist/20 space-y-1.5">
-                  {liveBackgroundActions.slice(0, 2).map((act, idx) =>
-                    renderSingleActionPill(act, 'live-bg', true, idx)
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Subtle Floating Reply Whisper, Active Focus Sprint & Action Pills (when chat drawer & live voice are closed) */}
-        {showFloatingWhisper && (
+        {/* Active Focus Sprint Overlay (only shown while a focus sprint timer is running) */}
+        {showActiveSprintOnly && activeFocusSprint && onCompleteFocusSprint && (
           <div className="absolute bottom-4 left-4 right-20 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
             <div className="pointer-events-auto max-w-xl w-full rounded-2xl bg-[#163039]/92 backdrop-blur-md border border-sanctuary-mist/25 px-4 py-3 text-sanctuary-light shadow-xl">
-              {isBusy ? (
-                <p className="text-xs text-sanctuary-mist">
-                  {statusDetail || 'Thinking with you...'}
-                </p>
-              ) : latestAssistantMsg ? (
-                <>
-                  <div className="flex items-start justify-between gap-3">
-                    <p
-                      className={`text-sm leading-relaxed line-clamp-3 whitespace-pre-wrap ${
-                        hasTamilScript(latestAssistantMsg.text) ? 'font-tamil' : ''
-                      }`}
-                    >
-                      {latestAssistantMsg.text}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setDismissedPreviewId(latestAssistantMsg.id)}
-                      aria-label="Dismiss reply preview"
-                      className="text-sanctuary-mist/70 hover:text-sanctuary-light p-0.5 transition cursor-pointer shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {activeFocusSprint &&
-                    activeFocusSprint.status !== 'cancelled' &&
-                    onCompleteFocusSprint && (
-                      <FocusSprintCard
-                        sprint={activeFocusSprint}
-                        pillarLabel={resolvePillarLabel(activeFocusSprint.pillar)}
-                        darkSurface
-                        onComplete={onCompleteFocusSprint}
-                        onCancel={onCancelFocusSprint}
-                      />
-                    )}
-
-                  {renderAgenticBadges(latestAssistantMsg, true)}
-
-                  <div className="mt-2 flex items-center justify-between text-[11px] text-sanctuary-mist/80">
-                    <span>Anbu · AI Best Friend</span>
-                    <button
-                      type="button"
-                      onClick={() => setChatDrawerOpen(true)}
-                      className="font-semibold text-sanctuary-dew hover:underline cursor-pointer"
-                    >
-                      Open conversation
-                    </button>
-                  </div>
-                </>
-              ) : activeFocusSprint &&
-                activeFocusSprint.status !== 'cancelled' &&
-                onCompleteFocusSprint ? (
-                <FocusSprintCard
-                  sprint={activeFocusSprint}
-                  pillarLabel={resolvePillarLabel(activeFocusSprint.pillar)}
-                  darkSurface
-                  onComplete={onCompleteFocusSprint}
-                  onCancel={onCancelFocusSprint}
-                />
-              ) : null}
+              <FocusSprintCard
+                sprint={activeFocusSprint}
+                pillarLabel={resolvePillarLabel(activeFocusSprint.pillar)}
+                darkSurface
+                onComplete={onCompleteFocusSprint}
+                onCancel={onCancelFocusSprint}
+              />
             </div>
           </div>
         )}
@@ -1053,7 +950,6 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 disabled={isBusy}
                 onClick={() => {
                   setAvatarPaused(false);
-                  setDismissedPreviewId(null);
                   onSendMessage(pulse.label);
                 }}
                 className="shrink-0 whitespace-nowrap rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3.5 py-2 text-xs font-medium text-sanctuary-light transition cursor-pointer disabled:opacity-50"
@@ -1084,14 +980,20 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             className="hidden"
           />
 
-          {/* Language Toggle (EN / தமிழ்) */}
+          {/* Language Toggle (Auto / EN / தமிழ் / Tanglish) */}
           <button
             type="button"
-            onClick={() => setDictateLang((l) => (l === 'en-IN' ? 'ta-IN' : 'en-IN'))}
-            title="Switch dictation language between English and Tamil"
+            onClick={handleCycleConversationLanguage}
+            title="Switch Anbu conversation & voice language (Auto / English / தமிழ் / Tanglish)"
             className="rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-2.5 sm:px-3 py-2.5 text-xs font-semibold text-sanctuary-dew transition cursor-pointer shrink-0 whitespace-nowrap"
           >
-            {dictateLang === 'ta-IN' ? 'தமிழ்' : 'EN'}
+            {activeConversationMode === 'ta'
+              ? 'தமிழ்'
+              : activeConversationMode === 'tanglish'
+              ? 'Tanglish'
+              : activeConversationMode === 'en'
+              ? 'EN'
+              : 'Auto'}
           </button>
 
           {/* Show Anbu (Photo / Camera Attachment Button) */}

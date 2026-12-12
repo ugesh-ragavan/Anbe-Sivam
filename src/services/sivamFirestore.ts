@@ -31,6 +31,7 @@ import type {
   PracticeSessionRecord,
   SivamDatabase,
   TranscriptEntry,
+  UserPersonaFile,
   UserProfile,
 } from '../types';
 import { detectDefaultCountryCode } from './crisisController';
@@ -90,6 +91,77 @@ function tsToIso(ts: unknown, fallback = new Date().toISOString()): string {
   if (ts instanceof Timestamp) return ts.toDate().toISOString();
   if (typeof ts === 'string' && ts.trim()) return ts;
   return fallback;
+}
+
+function clampPersonaList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = clampStr(item, 180);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+export async function loadUserPersonaCloud(uid: string): Promise<UserPersonaFile | null> {
+  try {
+    const snap = await getDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    return {
+      summary: clampStr(data.summary, 320),
+      situation: clampPersonaList(data.situation),
+      lifestyle: clampPersonaList(data.lifestyle),
+      career: clampPersonaList(data.career),
+      goals: clampPersonaList(data.goals),
+      insecurities: clampPersonaList(data.insecurities),
+      strengths: clampPersonaList(data.strengths),
+      growthEdges: clampPersonaList(data.growthEdges),
+      values: clampPersonaList(data.values),
+      updatedAt: tsToIso(data.updatedAt, ''),
+    };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied') {
+      // Soft fallback until updated firestore.rules are published to manual Firebase project
+      return null;
+    }
+    console.warn('[SIVAM] loadUserPersonaCloud warning:', err);
+    return null;
+  }
+}
+
+export async function saveUserPersonaCloud(uid: string, persona: UserPersonaFile): Promise<boolean> {
+  try {
+    await setDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'), {
+      ownerId: uid,
+      summary: clampStr(persona.summary, 320),
+      situation: clampPersonaList(persona.situation),
+      lifestyle: clampPersonaList(persona.lifestyle),
+      career: clampPersonaList(persona.career),
+      goals: clampPersonaList(persona.goals),
+      insecurities: clampPersonaList(persona.insecurities),
+      strengths: clampPersonaList(persona.strengths),
+      growthEdges: clampPersonaList(persona.growthEdges),
+      values: clampPersonaList(persona.values),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied') {
+      // Gracefully keep local user_persona working until updated firestore.rules are published
+      return false;
+    }
+    console.warn('[SIVAM] saveUserPersonaCloud warning:', err);
+    return false;
+  }
 }
 
 export function normalizeEmail(raw?: string | null): string {
@@ -374,12 +446,13 @@ export async function loadSivamWorkspaceCloud(params: {
     }
   };
 
-  const [memDocs, moodDocs, journalDocs, practiceDocs, msgDocs] = await Promise.all([
+  const [memDocs, moodDocs, journalDocs, practiceDocs, msgDocs, cloudPersona] = await Promise.all([
     loadSubcollection('memories', 100),
     loadSubcollection('moodCheckIns', 150),
     loadSubcollection('journalEntries', 150),
     loadSubcollection('practiceSessions', 150),
     loadSubcollection('messages', MAX_CLOUD_MESSAGES),
+    loadUserPersonaCloud(uid),
   ]);
 
   const memories: MemoryItem[] = memDocs
@@ -460,6 +533,7 @@ export async function loadSivamWorkspaceCloud(params: {
     journalEntries,
     practiceSessions,
     nextSteps: [],
+    userPersona: cloudPersona ?? undefined,
     messages,
   };
 }
@@ -704,6 +778,11 @@ export async function deleteAllUserDataCloud(uid: string): Promise<void> {
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, colPath);
     }
+  }
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'));
+  } catch {
+    // Ignore if doc does not exist or rules not yet updated
   }
 }
 
@@ -1023,4 +1102,82 @@ export function subscribeUserAccessCloud(
       console.warn('[SIVAM] user access listener warning:', err);
     }
   );
+}
+
+export const DEFAULT_MAINTENANCE_MESSAGE =
+  "The page you're looking for doesn't exist or is temporarily unavailable.";
+
+/**
+ * Subscribes in real time to /appConfig/maintenance so when an Admin turns on 404 Maintenance Mode
+ * during development, every non-admin user's screen immediately switches to a 404 screen (and restores
+ * automatically once turned off).
+ */
+export function subscribeMaintenanceModeCloud(
+  onChange: (state: { enabled: boolean; message: string; updatedBy: string; updatedAt: string }) => void
+): () => void {
+  const ref = doc(firestoreDb, 'appConfig', 'maintenance');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onChange({
+          enabled: false,
+          message: DEFAULT_MAINTENANCE_MESSAGE,
+          updatedBy: '',
+          updatedAt: '',
+        });
+        return;
+      }
+      const data = snap.data() as Record<string, unknown>;
+      onChange({
+        enabled: data.enabled === true,
+        message: clampStr(data.message || DEFAULT_MAINTENANCE_MESSAGE, 240) || DEFAULT_MAINTENANCE_MESSAGE,
+        updatedBy: clampStr(data.updatedBy || '', 128),
+        updatedAt: tsToIso(data.updatedAt, ''),
+      });
+    },
+    () => {
+      // Fail open to normal app if /appConfig/maintenance rule has not yet been published
+      onChange({
+        enabled: false,
+        message: DEFAULT_MAINTENANCE_MESSAGE,
+        updatedBy: '',
+        updatedAt: '',
+      });
+    }
+  );
+}
+
+/**
+ * Admin-only: toggles global 404 Maintenance Mode for all non-admin users.
+ */
+export async function updateMaintenanceModeCloud(params: {
+  adminUid: string;
+  enabled: boolean;
+  message?: string;
+}): Promise<{ enabled: boolean; message: string; updatedBy: string; updatedAt: string }> {
+  const path = 'appConfig/maintenance';
+  const cleanMsg = clampStr(params.message ?? DEFAULT_MAINTENANCE_MESSAGE, 240);
+  try {
+    await setDoc(doc(firestoreDb, 'appConfig', 'maintenance'), {
+      enabled: Boolean(params.enabled),
+      message: cleanMsg || DEFAULT_MAINTENANCE_MESSAGE,
+      updatedBy: safeId(params.adminUid, 'admin'),
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      enabled: Boolean(params.enabled),
+      message: cleanMsg || DEFAULT_MAINTENANCE_MESSAGE,
+      updatedBy: safeId(params.adminUid, 'admin'),
+      updatedAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied') {
+      throw new Error(
+        'Firestore denied writing /appConfig/maintenance. Please publish the updated firestore.rules in Firebase Console → Security tab first.'
+      );
+    }
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
 }

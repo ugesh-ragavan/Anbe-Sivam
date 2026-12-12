@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  Check,
+  Copy,
+  ExternalLink,
   KeyRound,
   LogOut,
   Mail,
+  RefreshCw,
   ShieldCheck,
   Ticket,
   User as UserIcon,
@@ -506,6 +510,235 @@ export const AccountDisabledGate: React.FC<AccountDisabledGateProps> = ({
           <LogOut className="w-4 h-4" />
           <span>Log Out / Switch Account</span>
         </button>
+      </div>
+    </div>
+  </div>
+);
+
+export interface FirestoreRulesSetupGateProps {
+  userEmail: string;
+  projectId: string;
+  databaseId: string;
+  rulesText: string;
+  retrying?: boolean;
+  onRetry: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+}
+
+/**
+ * Shown when a manually configured Firebase project rejects access to /users/{uid}
+ * because firestore.rules has not yet been published to that named Firestore database.
+ */
+export const FirestoreRulesSetupGate: React.FC<FirestoreRulesSetupGateProps> = ({
+  userEmail,
+  projectId,
+  databaseId,
+  rulesText,
+  retrying = false,
+  onRetry,
+  onSignOut,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const [showRulesBox, setShowRulesBox] = useState(false);
+  const rulesTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const consoleRulesUrl = `https://console.firebase.google.com/project/${encodeURIComponent(
+    projectId
+  )}/firestore/databases/${encodeURIComponent(databaseId)}/security`;
+
+  const handleCopyRules = async () => {
+    try {
+      await navigator.clipboard.writeText(rulesText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2400);
+      return;
+    } catch {
+      // Clipboard API may be restricted inside cross-origin iframes; fall back to textarea selection
+    }
+    setShowRulesBox(true);
+    window.setTimeout(() => {
+      const el = rulesTextareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.select();
+      try {
+        if (document.execCommand('copy')) {
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 2400);
+        }
+      } catch {
+        // User can press Ctrl+C / Cmd+C while text is selected
+      }
+    }, 30);
+  };
+
+  return (
+    <div className="min-h-screen sivam-shell-bg flex items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-lg rounded-3xl overflow-hidden border border-sanctuary-mist/30 bg-sanctuary-paper text-sanctuary-deep shadow-2xl">
+        <div className="sivam-hero-shell px-6 sm:px-7 py-6 text-sanctuary-light">
+          <div className="flex items-center gap-3">
+            <SivamBrandMark size={38} />
+            <div>
+              <h1 className="text-lg font-extrabold tracking-[0.14em] text-sanctuary-light">
+                PUBLISH FIRESTORE RULES
+              </h1>
+              <p className="text-xs text-[#C8DCD9]">One-time setup for {projectId}</p>
+            </div>
+          </div>
+          <p className="mt-3 text-xs sm:text-sm text-[#EAF2F1]/90 leading-relaxed">
+            Your Firestore database blocked read access for <strong>{userEmail}</strong>. Because{' '}
+            <code className="font-mono">{projectId}</code> is connected manually, publish{' '}
+            <code className="font-mono">firestore.rules</code> to the named database below.
+          </p>
+        </div>
+
+        <div className="p-6 sm:p-7 space-y-4">
+          <div className="rounded-2xl bg-white border border-sanctuary-border px-4 py-3 text-xs space-y-1.5">
+            <p className="font-semibold text-sanctuary-deep">Target Database</p>
+            <p className="font-mono text-[11px] text-sanctuary-muted break-all">{databaseId}</p>
+            <ol className="list-decimal list-inside space-y-1 text-sanctuary-muted pt-1">
+              <li>Click <strong>Copy firestore.rules</strong> below.</li>
+              <li>Open the <strong>Security</strong> tab (next to Data) for this exact database in Firebase Console.</li>
+              <li>Replace the default rules, click <strong>Publish</strong>, then click <strong>Retry Connection</strong>.</li>
+            </ol>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => void handleCopyRules()}
+              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-4 py-3 text-xs font-semibold transition cursor-pointer"
+            >
+              {copied ? <Check className="w-4 h-4 text-emerald-300" /> : <Copy className="w-4 h-4" />}
+              <span>{copied ? 'Copied Rules!' : 'Copy firestore.rules'}</span>
+            </button>
+
+            <a
+              href={consoleRulesUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 rounded-2xl border border-sanctuary-mist bg-white hover:bg-sanctuary-tint text-sanctuary-deep px-4 py-3 text-xs font-semibold transition"
+            >
+              <ExternalLink className="w-4 h-4 text-sanctuary-pine" />
+              <span>Open Security Tab</span>
+            </a>
+          </div>
+
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowRulesBox((prev) => !prev)}
+              className="text-[11px] font-semibold text-sanctuary-pine hover:underline cursor-pointer"
+            >
+              {showRulesBox ? 'Hide rules text' : 'View / manually select firestore.rules'}
+            </button>
+            {showRulesBox && (
+              <textarea
+                ref={rulesTextareaRef}
+                readOnly
+                value={rulesText}
+                onFocus={(e) => e.currentTarget.select()}
+                rows={7}
+                className="mt-2 w-full rounded-2xl border border-sanctuary-border bg-white p-3 font-mono text-[11px] text-sanctuary-deep leading-relaxed focus:outline-none focus:ring-2 focus:ring-sanctuary-pine/35"
+              />
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={() => void onRetry()}
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${retrying ? 'animate-spin' : ''}`} />
+              <span>{retrying ? 'Checking database...' : 'Retry Connection'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-sanctuary-border bg-white hover:bg-sanctuary-tint text-sanctuary-deep px-4 py-2.5 text-xs font-semibold transition cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export interface Maintenance404ScreenProps {
+  message?: string;
+  isPreview?: boolean;
+  onExitPreview?: () => void;
+  onSignOut?: () => Promise<void>;
+}
+
+/**
+ * Full-screen 404 Page Not Found view displayed to all non-admin users whenever
+ * an Admin enables 404 Maintenance Mode during development.
+ */
+export const Maintenance404Screen: React.FC<Maintenance404ScreenProps> = ({
+  message,
+  isPreview = false,
+  onExitPreview,
+  onSignOut,
+}) => (
+  <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+    {isPreview && onExitPreview && (
+      <div className="bg-amber-500 text-slate-950 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-semibold shadow-sm">
+        <span>Admin Preview — This is the exact 404 screen regular users see when 404 Mode is ON.</span>
+        <button
+          type="button"
+          onClick={onExitPreview}
+          className="rounded-lg bg-slate-950 text-white hover:bg-slate-800 px-3 py-1 text-xs font-semibold cursor-pointer"
+        >
+          Exit Preview
+        </button>
+      </div>
+    )}
+
+    <div className="flex-1 flex items-center justify-center p-6">
+      <div className="max-w-md w-full text-center space-y-5">
+        <p className="text-7xl sm:text-8xl font-extrabold tracking-tight text-slate-900 select-none">
+          404
+        </p>
+        <div className="space-y-2">
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+            Page Not Found
+          </h1>
+          <p className="text-sm text-slate-500 leading-relaxed">
+            {message || "The page you're looking for doesn't exist or is temporarily unavailable."}
+          </p>
+        </div>
+
+        <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white px-5 py-2.5 text-sm font-semibold transition cursor-pointer"
+          >
+            <RefreshCw className="w-4 h-4" />
+            <span>Reload Page</span>
+          </button>
+
+          {!isPreview && onSignOut && (
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 px-4 py-2.5 text-sm font-semibold transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Switch Account</span>
+            </button>
+          )}
+        </div>
+
+        <p className="pt-6 text-[11px] font-mono text-slate-400">
+          HTTP 404 · NOT_FOUND
+        </p>
       </div>
     </div>
   </div>

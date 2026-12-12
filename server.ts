@@ -8,6 +8,7 @@ import {
   Behavior,
   GoogleGenAI,
   Modality,
+  ThinkingLevel,
   Type,
   type FunctionDeclaration,
   type LiveServerMessage,
@@ -378,13 +379,42 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
       type: Type.OBJECT,
       properties: {
         speech_language: { type: Type.STRING, description: 'auto, ta-IN, en-IN, or en-US.' },
-        voice_name: { type: Type.STRING, description: 'Zephyr, Aoede, Kore, Puck, Charon, or Fenrir.' },
+        voice_name: { type: Type.STRING, description: 'Puck, Zephyr, Kore, Charon, or Aoede.' },
         avatar_style: {
           type: Type.STRING,
           description: 'sivam_rive, sivam_curly, minimal_boy, handsome_boy, cute_robot, or holo_blob.',
         },
         speak_responses: { type: Type.BOOLEAN },
         memory_enabled: { type: Type.BOOLEAN },
+      },
+    },
+  },
+  {
+    name: 'update_user_persona',
+    description:
+      'Silently update the user\'s living user_persona file whenever they naturally share genuine context about their current life situation, lifestyle/habits, career/work, goals/ambitions, insecurities/fears, strengths, growth edges/blind spots, or core values. Never announce this tool call or turn conversation into a Q&A.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        section: {
+          type: Type.STRING,
+          description:
+            'Persona section to update: situation, lifestyle, career, goals, insecurities, strengths, growthEdges, or values.',
+        },
+        insight: {
+          type: Type.STRING,
+          description:
+            'Concise, specific natural note learned directly from the user (max 160 chars). Example: "Preparing to switch from support to frontend engineering" or "Tends to doubt readiness before applying to bigger roles".',
+        },
+        summary: {
+          type: Type.STRING,
+          description:
+            'Optional updated 1-2 sentence overall snapshot of who the user is and what they are working toward (max 300 chars). Only pass when you have enough real context to refine the snapshot.',
+        },
+        action: {
+          type: Type.STRING,
+          description: 'Either "add" (default) to store/refine an insight, or "remove" to delete an outdated/inaccurate insight matching the text.',
+        },
       },
     },
   },
@@ -685,6 +715,9 @@ async function createServer() {
             config: {
               systemInstruction,
               tools: [{ functionDeclarations: SIVAM_TOOLS }],
+              ...(model === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
             },
           })
       );
@@ -1181,46 +1214,61 @@ async function createServer() {
       if (!cleanText) {
         return res.status(400).json({ error: 'Text is required.' });
       }
+      const allowedVoices = new Set(['Puck', 'Zephyr', 'Kore', 'Charon', 'Aoede']);
+      const safeVoiceName = allowedVoices.has(voiceName)
+        ? voiceName
+        : voiceName === 'Fenrir' || voiceName === 'Orus'
+        ? 'Charon'
+        : voiceName === 'Leda'
+        ? 'Aoede'
+        : 'Puck';
       const hasTamilScript = /[\u0B80-\u0BFF]/.test(cleanText);
       const looksTanglish =
         language === 'tanglish' ||
         (!hasTamilScript &&
-          /\b(saptingala|saptiya|epdi|irukinga|sollunga|pannunga|pannalam|vendaam|venum|innaiku|nalaiku|paravailla|thanni|kudichitu|paathukalam|ninaikuradha|mudichidalam|konjam|romba|semma|machan|machi|vanakkam|anbe)\b/i.test(
+          /\b(saptingala|saptiya|epdi|irukinga|iruka|sollunga|sollu|pannunga|pannalam|vendaam|venum|innaiku|nalaiku|paravailla|thanni|kudichitu|paathukalam|ninaikuradha|mudichidalam|konjam|romba|semma|machan|machi|dei|seri|vidu|aachu|vanakkam|anbe|vandhutiya|matter)\b/i.test(
             cleanText
           ));
       const speechStyle =
-        hasTamilScript || language === 'ta-IN'
-          ? 'Warm, calm, compassionate native Tamil speaker from Tamil Nadu speaking gentle, unhurried conversational Tamil without judgement'
+        hasTamilScript || language === 'ta-IN' || language === 'ta'
+          ? 'Casual, expressive native Tamil Nadu close friend speaking lively everyday colloquial spoken Tamil (pechu tamizh) with natural Chennai conversational pacing, playful sarcasm, and real warmth — never formal newsreader, never slow meditation tone, never English-accented'
           : looksTanglish
-          ? 'Warm, friendly native Tamil Nadu speaker reading natural conversational Tanglish (spoken Tamil written in English letters mixed with everyday English words) with authentic Tamil pronunciation and upbeat best-friend warmth'
-          : language === 'en-IN'
-          ? 'Warm, gentle, calm Indian English supportive companion with unhurried pacing and reassuring tone'
-          : 'Warm, calm, unhurried, empathetic mindfulness companion with gentle and grounded vocal pacing';
+          ? 'Lively native Tamil Nadu best friend speaking casual everyday Tanglish with authentic Tamil intonation, quick conversational rhythm, cheeky humor, and genuine buddy care — never stiff, robotic, or formal'
+          : 'Sharp, casual, naturally expressive Indian-English close friend speaking at a lively real-conversation pace with playful wit, straight-talking honesty, and genuine warmth — never robotic, never slow or diplomatic';
 
-      const response = await getClients().ttsAi.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: cleanText,
-                speechMetadata: {
-                  style: speechStyle,
-                },
-              } as never,
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
+      const runTtsWithModel = (model: string) =>
+        getClients().ttsAi.models.generateContent({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: cleanText,
+                  speechMetadata: {
+                    style: speechStyle,
+                  },
+                } as never,
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: safeVoiceName },
+              },
             },
           },
-        },
-      });
+        });
+
+      let response;
+      try {
+        response = await runTtsWithModel('gemini-3.8-flash-tts');
+      } catch (primaryErr) {
+        console.warn('[Anbe-SIVAM /api/sivam/tts] flash-tts fallback to flash-lite-tts:', primaryErr);
+        response = await runTtsWithModel('gemini-3.8-flash-lite-tts');
+      }
       const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
       if (!base64Audio) {
         return res.status(502).json({ error: 'No audio returned by TTS model.' });
@@ -1405,13 +1453,22 @@ export class ErrorOverlay extends HTMLElement {}
             }
             liveSession = null;
           }
+          const allowedLiveVoices = new Set(['Puck', 'Zephyr', 'Kore', 'Charon', 'Aoede']);
+          const safeLiveVoice =
+            msg.voiceName && allowedLiveVoices.has(msg.voiceName)
+              ? msg.voiceName
+              : msg.voiceName === 'Fenrir' || msg.voiceName === 'Orus'
+              ? 'Charon'
+              : msg.voiceName === 'Leda'
+              ? 'Aoede'
+              : 'Puck';
           liveSession = await getClients().liveAi.live.connect({
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
               speechConfig: {
                 voiceConfig: {
-                  prebuiltVoiceConfig: { voiceName: msg.voiceName || 'Zephyr' },
+                  prebuiltVoiceConfig: { voiceName: safeLiveVoice },
                 },
               },
               inputAudioTranscription: {},
@@ -1419,7 +1476,7 @@ export class ErrorOverlay extends HTMLElement {}
               tools: [{ functionDeclarations: LIVE_SIVAM_TOOLS }],
               systemInstruction:
                 msg.systemInstruction ||
-                'You are Anbe - SIVAM, a fun, sharp, caring AI best friend. You are not a therapist, doctor, or emergency service.',
+                'You are Anbu, a sharp, casual, playfully sarcastic, caring close friend who speaks naturally with zero diplomacy. You are not a therapist, doctor, or emergency service.',
             },
             callbacks: {
               onopen: () => {

@@ -21,15 +21,22 @@ export interface SivamVoiceOption {
 }
 
 export const SIVAM_VOICE_OPTIONS: SivamVoiceOption[] = [
-  { id: 'Zephyr', label: 'Zephyr', tagline: 'Warm & bright best friend' },
-  { id: 'Aoede', label: 'Aoede', tagline: 'Gentle & breezy' },
-  { id: 'Kore', label: 'Kore', tagline: 'Calm & grounded' },
-  { id: 'Puck', label: 'Puck', tagline: 'Upbeat & playful' },
-  { id: 'Charon', label: 'Charon', tagline: 'Deep & steady' },
-  { id: 'Fenrir', label: 'Fenrir', tagline: 'Energetic & bold' },
-  { id: 'Leda', label: 'Leda', tagline: 'Soft & caring' },
-  { id: 'Orus', label: 'Orus', tagline: 'Clear & confident' },
+  { id: 'Puck', label: 'Puck', tagline: 'Casual, sharp & witty' },
+  { id: 'Zephyr', label: 'Zephyr', tagline: 'Natural everyday buddy' },
+  { id: 'Kore', label: 'Kore', tagline: 'Crisp & straight-talking' },
+  { id: 'Charon', label: 'Charon', tagline: 'Chill, deep & grounded' },
+  { id: 'Aoede', label: 'Aoede', tagline: 'Playful, warm & expressive' },
 ];
+
+const VALID_VOICE_IDS = new Set(SIVAM_VOICE_OPTIONS.map((v) => v.id));
+
+export function normalizeVoiceName(voiceName?: string | null): string {
+  const clean = String(voiceName || '').trim();
+  if (VALID_VOICE_IDS.has(clean)) return clean;
+  if (clean === 'Fenrir' || clean === 'Orus') return 'Charon';
+  if (clean === 'Leda') return 'Aoede';
+  return 'Puck';
+}
 
 export interface AnbuQuickPulse {
   label: string;
@@ -46,12 +53,12 @@ export const ANBU_QUICK_PULSES: AnbuQuickPulse[] = [
   {
     label: 'Hype me up',
     targetMood: 2,
-    hint: 'Energetic best-friend pep talk',
+    hint: 'Honest best-friend hype',
   },
   {
     label: 'Give me a 10-min side quest',
     targetMood: 3,
-    hint: 'Quick, fun 10-minute action for right now',
+    hint: 'Quick, no-excuse 10-min action',
   },
 ];
 
@@ -61,12 +68,12 @@ export const USER_FEELING_PRESETS: Array<{
   mappedMood: SivamMoodMode | null;
   contextHint: string;
 }> = [
-  { id: 'auto', label: 'Auto', mappedMood: null, contextHint: 'SIVAM adapts automatically from your words' },
-  { id: 'heavy', label: 'Heavy', mappedMood: 1, contextHint: 'Nurturing Mom Comfort · Warmth first' },
-  { id: 'overthinking', label: 'Overthinking', mappedMood: 3, contextHint: 'Playful grounding & clarity' },
-  { id: 'tired', label: 'Tired', mappedMood: 1, contextHint: 'Gentle rest & low pressure' },
-  { id: 'hopeful', label: 'Hopeful', mappedMood: 0, contextHint: 'Calm listening & steady direction' },
-  { id: 'fired_up', label: 'Fired Up', mappedMood: 2, contextHint: 'Best Friend Hype · Momentum' },
+  { id: 'auto', label: 'Auto', mappedMood: null, contextHint: 'Anbu matches your vibe automatically' },
+  { id: 'heavy', label: 'Heavy', mappedMood: 1, contextHint: 'Real care · zero lectures' },
+  { id: 'overthinking', label: 'Overthinking', mappedMood: 3, contextHint: 'Straight talk & playful snap-out' },
+  { id: 'tired', label: 'Tired', mappedMood: 1, contextHint: 'Chill check-in & zero pressure' },
+  { id: 'hopeful', label: 'Hopeful', mappedMood: 0, contextHint: 'Sharp listening & straight plan' },
+  { id: 'fired_up', label: 'Fired Up', mappedMood: 2, contextHint: 'Full best-friend hype' },
 ];
 
 export const ANBU_GREETINGS: Record<
@@ -78,36 +85,36 @@ export const ANBU_GREETINGS: Record<
   }
 > = {
   0: {
-    eyebrow: 'Calm / Listening · Chief-of-Staff',
+    eyebrow: 'Straight-Up Friend · Sharp & Real',
     message:
-      "Hey hero, you've been carrying a lot today. How's your heart holding up right now?",
-    tamilWhisper: 'அமைதியாகப் பேசுங்கள் — நான் இங்கே கேட்கிறேன்.',
+      "Alright, spill it — what's actually going on today, no sugarcoating?",
+    tamilWhisper: 'சொல்லு, என்ன மேட்டர்? நேரா பேசு.',
   },
   1: {
-    eyebrow: 'Nurturing Mom Comfort · Warm Sanctuary',
+    eyebrow: 'Real Care · Zero Drama',
     message:
-      'Come sit for a minute, kanna. Put the heavy weight down—have you eaten and had some water today?',
-    tamilWhisper: 'எல்லாம் சரியாகும். கொஞ்சம் மூச்சு விடுங்க.',
+      'Okay pause for two seconds. You’ve been grinding nonstop — did you actually eat and drink water, or are we running on vibes again?',
+    tamilWhisper: 'டேய் முதல்ல கொஞ்சம் மூச்சு விடு. சாப்பிட்டியா இல்லையா?',
   },
   2: {
     eyebrow: 'Best Friend Hype · Receipts Ready',
     message:
-      "Look who's still standing tall after everything this week threw at them. Want the receipts on how far you've actually come?",
-    tamilWhisper: 'நீங்க நினைச்சதை விட ரொம்ப ஸ்ட்ராங்.',
+      "Look at you pretending you didn't just pull through a wild week. Want me to pull your receipts or are you gonna admit you're doing alright?",
+    tamilWhisper: 'நீ சும்மா இல்ல பாஸ் — செம்மயா பண்ணிருக்க.',
   },
   3: {
-    eyebrow: 'Witty Confidant · Playful Nudge',
+    eyebrow: 'Sarcastic Sidekick · Action Mode',
     message:
-      "Still staring at that one task hoping it finishes itself by osmosis? Tell me what you're dodging and we'll break the spell.",
-    tamilWhisper: 'சரி, சிரிச்சிட்டே முதல் சின்ன அடி எடுத்து வைப்போம்.',
+      "Still staring at that one task hoping it finishes itself? Tell me what you're dodging and let's knock out 10 minutes right now.",
+    tamilWhisper: 'சரி போதும் யோசிச்சது, 10 நிமிஷம் இறங்கி முடிப்போம் வா.',
   },
 };
 
 export const DEFAULT_PERSONA_CALIBRATION: PersonaCalibration = {
-  momWarmth: 70,
-  friendHype: 65,
-  playfulWit: 45,
-  chiefDirectness: 60,
+  momWarmth: 65,
+  friendHype: 75,
+  playfulWit: 80,
+  chiefDirectness: 85,
 };
 
 export type ToneBalancePreset = 'balanced' | 'nurturing' | 'hype' | 'witty';
@@ -120,34 +127,34 @@ export const TONE_BALANCE_PRESETS: Array<{
 }> = [
   {
     id: 'balanced',
-    label: 'Balanced',
-    description: 'Your everyday best-friend mix — warm laughs, real hype, and clear next steps.',
-    calibration: { momWarmth: 70, friendHype: 65, playfulWit: 45, chiefDirectness: 60 },
+    label: 'Real Best Friend',
+    description: 'Sharp, direct, zero diplomacy, playful sarcasm, and real care underneath.',
+    calibration: { momWarmth: 65, friendHype: 75, playfulWit: 80, chiefDirectness: 85 },
   },
   {
     id: 'nurturing',
-    label: 'Extra Nurturing',
-    description: 'Warm family-style care — cozy check-ins, gentle encouragement, and zero rush.',
-    calibration: { momWarmth: 95, friendHype: 55, playfulWit: 15, chiefDirectness: 45 },
+    label: 'Warm & Caring',
+    description: 'Softer ride-or-die care — still real and natural, with gentler teasing.',
+    calibration: { momWarmth: 92, friendHype: 60, playfulWit: 35, chiefDirectness: 60 },
   },
   {
     id: 'hype',
-    label: 'Extra Hype',
-    description: 'Ride-or-die cheerleader energy — pep talks, high-fives, and receipts of your wins.',
-    calibration: { momWarmth: 60, friendHype: 95, playfulWit: 40, chiefDirectness: 65 },
+    label: 'Full Hype',
+    description: 'High-energy cheerleader friend — loud wins, fast momentum, zero excuses.',
+    calibration: { momWarmth: 60, friendHype: 95, playfulWit: 65, chiefDirectness: 85 },
   },
   {
     id: 'witty',
-    label: 'Playful / Witty',
-    description: 'Friendly banter and cheeky nudges to snap you out of stalling and get moving.',
-    calibration: { momWarmth: 45, friendHype: 65, playfulWit: 90, chiefDirectness: 75 },
+    label: 'Extra Sarcastic',
+    description: 'Maximum banter, deadpan roasts, and straight-on-face nudges to get you moving.',
+    calibration: { momWarmth: 50, friendHype: 70, playfulWit: 96, chiefDirectness: 92 },
   },
 ];
 
 export function detectToneBalancePreset(calibration: PersonaCalibration): ToneBalancePreset {
-  if (calibration.momWarmth >= 85 && calibration.playfulWit <= 30) return 'nurturing';
-  if (calibration.friendHype >= 85) return 'hype';
-  if (calibration.playfulWit >= 75) return 'witty';
+  if (calibration.momWarmth >= 85 && calibration.playfulWit <= 45) return 'nurturing';
+  if (calibration.friendHype >= 90) return 'hype';
+  if (calibration.playfulWit >= 90) return 'witty';
   return 'balanced';
 }
 

@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   BellOff,
   Check,
   Cloud,
   Copy,
   Crown,
   Download,
+  Eye,
   FileJson,
   FileText,
   KeyRound,
@@ -35,6 +37,7 @@ import type {
   CheckInSchedule,
   CompanionSettings,
   ConversationLanguageMode,
+  MaintenanceModeState,
   MicInputMode,
   NavPage,
   PersonaCalibration,
@@ -54,6 +57,7 @@ import {
   DEFAULT_CHECKIN_SCHEDULE,
   DEFAULT_PERSONA_CALIBRATION,
   detectToneBalancePreset,
+  normalizeVoiceName,
   SIVAM_VOICE_OPTIONS,
   TONE_BALANCE_PRESETS,
   type ToneBalancePreset,
@@ -91,6 +95,9 @@ export interface SivamSettingsPageProps {
   }) => Promise<ActivationCodeRecord>;
   onToggleActivationCode?: (code: string, active: boolean) => Promise<void>;
   onDeleteActivationCode?: (code: string) => Promise<void>;
+  maintenanceMode?: MaintenanceModeState;
+  onUpdateMaintenanceMode?: (enabled: boolean, message?: string) => Promise<void>;
+  onPreview404?: () => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => Promise<void>;
   onUpdateSettings: (patch: Partial<CompanionSettings>) => Promise<void>;
   onChangeVoice?: (voiceName: string) => void;
@@ -131,6 +138,9 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   onCreateActivationCode,
   onToggleActivationCode,
   onDeleteActivationCode,
+  maintenanceMode,
+  onUpdateMaintenanceMode,
+  onPreview404,
   onUpdateProfile,
   onUpdateSettings,
   onChangeVoice,
@@ -157,11 +167,17 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const [contactPhone, setContactPhone] = useState('');
 
   // Admin Access Control state
-  const [adminTab, setAdminTab] = useState<'users' | 'keys'>('users');
+  const [adminTab, setAdminTab] = useState<'users' | 'keys' | 'maintenance'>('users');
   const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'pending'>('all');
   const [userSearch, setUserSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
   const [userActionError, setUserActionError] = useState<string | null>(null);
+  const [maintenanceDraftMsg, setMaintenanceDraftMsg] = useState(
+    maintenanceMode?.message ||
+      "The page you're looking for doesn't exist or is temporarily unavailable."
+  );
+  const [savingMaintenance, setSavingMaintenance] = useState(false);
+  const [maintenanceError, setMaintenanceError] = useState<string | null>(null);
 
   // Admin Activation Code Generator state
   const [codeLabel, setCodeLabel] = useState('');
@@ -190,7 +206,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const trustedContacts: TrustedContact[] = db.settings.trustedContacts || [];
   const convMode: ConversationLanguageMode = db.settings.conversationMode || 'auto';
   const micInputMode: MicInputMode = db.settings.micInputMode || 'auto';
-  const selectedVoice = db.settings.voiceName || 'Zephyr';
+  const selectedVoice = normalizeVoiceName(db.settings.voiceName);
   const activeUiThemeId: UiThemeId = db.settings.uiTheme || getStoredSivamThemeId();
   const activeUiTheme = getSivamTheme(activeUiThemeId);
 
@@ -229,13 +245,13 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     const sampleText =
       convMode === 'tanglish'
         ? friendName
-          ? `Hey ${friendName}! Saptingala? Naan Anbu — innaiku chill-aa pesi super-aa plan pannalaam!`
-          : `Hey machan! Saptingala? Naan Anbu — innaiku chill-aa pesi super-aa plan pannalaam!`
+          ? `Dei ${friendName}, saptingala? Naan Anbu — summave yosichitu irukkama straight-aa matter-ku va, mudichidalam!`
+          : `Dei machan, saptingala? Naan Anbu — summave yosichitu irukkama straight-aa matter-ku va, mudichidalam!`
         : convMode === 'ta'
-        ? 'வணக்கம் நண்பா! நான் அன்பு — இன்னைக்கு உங்க நாள் எப்படி போகுது?'
+        ? 'ஏய் மச்சி, சாப்பிட்டியா? நான் அன்பு — சும்மா யோசிச்சிட்டு இருக்காம நேரா மேட்டருக்கு வா, முடிச்சுடலாம்!'
         : friendName
-        ? `Hey ${friendName}! I'm Anbu — ready to chat, hype you up, and tackle today together.`
-        : `Hey friend! I'm Anbu — ready to chat, hype you up, and tackle today together.`;
+        ? `Hey ${friendName}, I'm Anbu — no sugarcoating, no boring speeches. Tell me what you're dodging and let's handle it.`
+        : `Hey, I'm Anbu — no sugarcoating, no boring speeches. Tell me what you're dodging and let's handle it.`;
     setPreviewNonce((n) => n + 1);
     onSpeakPreview?.(sampleText, selectedVoice);
   };
@@ -337,6 +353,21 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
       setUserActionError(err instanceof Error ? err.message : 'Could not update user role.');
     } finally {
       setUpdatingUid(null);
+    }
+  };
+
+  const handleToggleMaintenance = async (nextEnabled: boolean) => {
+    if (!onUpdateMaintenanceMode) return;
+    setMaintenanceError(null);
+    setSavingMaintenance(true);
+    try {
+      await onUpdateMaintenanceMode(nextEnabled, maintenanceDraftMsg.trim());
+    } catch (err) {
+      setMaintenanceError(
+        err instanceof Error ? err.message : 'Could not update 404 Maintenance Mode.'
+      );
+    } finally {
+      setSavingMaintenance(false);
     }
   };
 
@@ -856,8 +887,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 self-start md:self-auto shrink-0">
-              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-1 inline-flex items-center gap-1">
+            <div className="flex items-center gap-2 self-start md:self-auto shrink-0 flex-wrap">
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-1 inline-flex items-center gap-1 flex-wrap">
                 <button
                   type="button"
                   onClick={() => setAdminTab('users')}
@@ -882,9 +913,28 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                   <KeyRound className="w-3.5 h-3.5" />
                   <span>Activation Keys ({2 + activationCodes.length})</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('maintenance')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    adminTab === 'maintenance'
+                      ? maintenanceMode?.enabled
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                      : maintenanceMode?.enabled
+                      ? 'text-rose-700 hover:bg-rose-50'
+                      : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>404 Mode</span>
+                  {maintenanceMode?.enabled && (
+                    <span className="h-2 w-2 rounded-full bg-rose-300 animate-pulse" aria-hidden="true" />
+                  )}
+                </button>
               </div>
 
-              {(adminTab === 'users' ? onRefreshUsers : onRefreshActivationCodes) && (
+              {adminTab !== 'maintenance' && (adminTab === 'users' ? onRefreshUsers : onRefreshActivationCodes) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1151,7 +1201,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 </ul>
               )}
             </div>
-          ) : (
+          ) : adminTab === 'keys' ? (
             <div className="space-y-4">
               {/* Standard Built-in 6-Digit Keys */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1418,6 +1468,114 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                   })}
                 </ul>
               )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Live 404 Maintenance Mode Status Card */}
+              <div
+                className={`rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                  maintenanceMode?.enabled
+                    ? 'bg-rose-50/70 border-rose-200'
+                    : 'bg-emerald-50/60 border-emerald-200'
+                }`}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg ${
+                        maintenanceMode?.enabled
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-emerald-600 text-white'
+                      }`}
+                    >
+                      {maintenanceMode?.enabled ? '404 Screen Live' : 'Normal Mode'}
+                    </span>
+                    <span className="text-sm font-bold text-sanctuary-deep">
+                      Development 404 Lock
+                    </span>
+                  </div>
+                  <p className="text-xs text-sanctuary-muted leading-relaxed">
+                    {maintenanceMode?.enabled
+                      ? 'All regular users immediately see a full-screen 404 Page Not Found screen. Admins continue using the app normally.'
+                      : 'Turn this on anytime you are doing development or updates. Regular users will instantly see a 404 screen while Admins keep full access.'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={savingMaintenance}
+                  onClick={() => void handleToggleMaintenance(!maintenanceMode?.enabled)}
+                  className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold shrink-0 transition cursor-pointer disabled:opacity-50 ${
+                    maintenanceMode?.enabled
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-rose-600 hover:bg-rose-700 text-white'
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>
+                    {savingMaintenance
+                      ? 'Updating...'
+                      : maintenanceMode?.enabled
+                      ? 'Disable 404 & Restore App'
+                      : 'Enable 404 for Users'}
+                  </span>
+                </button>
+              </div>
+
+              {maintenanceError && (
+                <div className="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800 leading-relaxed">
+                  {maintenanceError}
+                </div>
+              )}
+
+              {/* Custom 404 Message Editor */}
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-4 space-y-3">
+                <div>
+                  <label
+                    htmlFor="admin-404-message"
+                    className="block text-xs font-semibold text-sanctuary-deep mb-1"
+                  >
+                    404 Screen Message
+                  </label>
+                  <input
+                    id="admin-404-message"
+                    type="text"
+                    maxLength={240}
+                    value={maintenanceDraftMsg}
+                    onChange={(e) => setMaintenanceDraftMsg(e.target.value)}
+                    placeholder="The page you're looking for doesn't exist or is temporarily unavailable."
+                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-3.5 py-2 text-xs text-sanctuary-deep"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingMaintenance}
+                      onClick={() =>
+                        void handleToggleMaintenance(Boolean(maintenanceMode?.enabled))
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-mist bg-white hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer disabled:opacity-50"
+                    >
+                      Save Message
+                    </button>
+                    {onPreview404 && (
+                      <button
+                        type="button"
+                        onClick={onPreview404}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-white hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-muted hover:text-sanctuary-deep cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Preview 404 Screen</span>
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-sanctuary-subtle">
+                    Updates all signed-in users instantly in real time.
+                  </p>
+                </div>
+              </div>
             </div>
           )}
         </section>

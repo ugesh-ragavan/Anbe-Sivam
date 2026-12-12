@@ -5,6 +5,8 @@ import type {
   PersonaCalibration,
   ResilienceReceipt,
   SivamDatabase,
+  UserPersonaFile,
+  UserPersonaSection,
 } from '../types';
 import { createEmptySivamDb } from './sivamFirestore';
 import {
@@ -19,6 +21,71 @@ import {
 
 const LOCAL_STORAGE_KEY = 'sivam_local_workspace_v1';
 const AVATAR_RIVE_MIGRATED_KEY = 'sivam_avatar_rive_default_v1';
+
+export const USER_PERSONA_SECTIONS: UserPersonaSection[] = [
+  'situation',
+  'lifestyle',
+  'career',
+  'goals',
+  'insecurities',
+  'strengths',
+  'growthEdges',
+  'values',
+];
+
+export function createEmptyUserPersona(): UserPersonaFile {
+  return {
+    summary: '',
+    situation: [],
+    lifestyle: [],
+    career: [],
+    goals: [],
+    insecurities: [],
+    strengths: [],
+    growthEdges: [],
+    values: [],
+    updatedAt: '',
+  };
+}
+
+function sanitizePersonaList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = String(item ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+export function normalizeUserPersona(raw?: Partial<UserPersonaFile> | null): UserPersonaFile {
+  const base = createEmptyUserPersona();
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    summary: typeof raw.summary === 'string' ? raw.summary.replace(/\s+/g, ' ').trim().slice(0, 320) : '',
+    situation: sanitizePersonaList(raw.situation),
+    lifestyle: sanitizePersonaList(raw.lifestyle),
+    career: sanitizePersonaList(raw.career),
+    goals: sanitizePersonaList(raw.goals),
+    insecurities: sanitizePersonaList(raw.insecurities),
+    strengths: sanitizePersonaList(raw.strengths),
+    growthEdges: sanitizePersonaList(raw.growthEdges),
+    values: sanitizePersonaList(raw.values),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt.slice(0, 40) : '',
+  };
+}
+
+export function hasUserPersonaContent(persona?: UserPersonaFile | null): boolean {
+  if (!persona) return false;
+  if (persona.summary.trim()) return true;
+  return USER_PERSONA_SECTIONS.some((sec) => persona[sec].length > 0);
+}
 
 function mergeCorePillars(existing?: LifePillar[]): LifePillar[] {
   const list = Array.isArray(existing) ? existing : [];
@@ -72,6 +139,7 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
   fallback.dailyAnchors = DEFAULT_DAILY_ANCHORS;
   fallback.resilienceReceipts = INITIAL_RESILIENCE_RECEIPTS;
   fallback.pillarFocuses = [];
+  fallback.userPersona = createEmptyUserPersona();
 
   if (typeof window === 'undefined') return fallback;
   try {
@@ -153,6 +221,7 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
       journalEntries: Array.isArray(parsed.journalEntries) ? parsed.journalEntries : [],
       practiceSessions: Array.isArray(parsed.practiceSessions) ? parsed.practiceSessions : [],
       nextSteps: Array.isArray(parsed.nextSteps) ? parsed.nextSteps : [],
+      userPersona: normalizeUserPersona(parsed.userPersona),
       pillars,
       rhythmTasks: migratedTasks,
       dailyAnchors: anchors,
@@ -182,6 +251,7 @@ export function clearLocalSivamEntries(current: SivamDatabase): SivamDatabase {
     journalEntries: [],
     practiceSessions: [],
     nextSteps: [],
+    userPersona: createEmptyUserPersona(),
     pillars: mergeCorePillars(),
     rhythmTasks: [],
     dailyAnchors: DEFAULT_DAILY_ANCHORS.map((a) => ({ ...a, completedDates: [] })),
