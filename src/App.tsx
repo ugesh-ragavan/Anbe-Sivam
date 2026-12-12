@@ -35,6 +35,8 @@ import type {
   AdminUserRecord,
   AgenticActionNotice,
   AssistantState,
+  AvatarEmoteEvent,
+  AvatarEmoteType,
   AvatarEmotion,
   ChatImageAttachment,
   CompanionMode,
@@ -45,7 +47,10 @@ import type {
   CrisisAssessment,
   DailyAnchor,
   FocusSprintSession,
+  GameTimePresetId,
+  GameTimeSession,
   JournalEntry,
+  LectureSession,
   LifePillar,
   MaintenanceModeState,
   MemoryCategory,
@@ -70,6 +75,8 @@ import type {
 } from './types';
 import {
   appendMessageCloud,
+  clearAllMemoriesCloud,
+  clearMessagesCloud,
   createActivationCodeCloud,
   createJournalEntryCloud,
   createMemoryCloud,
@@ -103,6 +110,8 @@ import {
 } from './services/sivamFirestore';
 import {
   clearLocalSivamEntries,
+  createBlankCorePillars,
+  createEmptyUserPersona,
   hasUserPersonaContent,
   loadLocalSivamWorkspace,
   normalizeUserPersona,
@@ -112,6 +121,7 @@ import {
   askSivamBrain,
   buildSivamSystemPrompt,
   executeSivamTool,
+  generateAnbuLecture,
   type SivamToolContext,
 } from './services/sivamBrain';
 import {
@@ -134,6 +144,7 @@ import {
 } from './services/crisisController';
 import { HerbaVoiceEngine } from './services/voiceEngine';
 import { inferEmotion, SivamBrandMark } from './components/HerbaAvatar';
+import { AVATAR_EMOTE_DURATIONS_MS, inferAvatarEmote } from './components/avatarEmotes';
 import {
   AccountDisabledGate,
   ActivationCodeGate,
@@ -274,6 +285,7 @@ export function App() {
   const [assistantState, setAssistantState] = useState<AssistantState>('idle');
   const [statusDetail, setStatusDetail] = useState('');
   const [avatarEmotion, setAvatarEmotion] = useState<AvatarEmotion>('calm');
+  const [activeEmote, setActiveEmote] = useState<AvatarEmoteEvent | null>(null);
   const [selectedMoodMode, setSelectedMoodMode] = useState<SivamMoodMode>(0);
   const [selectedFeelingPreset, setSelectedFeelingPreset] = useState<UserFeelingPreset>('auto');
   const [lipSyncNonce, setLipSyncNonce] = useState<number>(0);
@@ -287,10 +299,26 @@ export function App() {
   const [dismissedNudgeIds, setDismissedNudgeIds] = useState<string[]>([]);
   const [activeFocusSprint, setActiveFocusSprint] = useState<FocusSprintSession | null>(null);
 
+  // Herba-style Lecture Mode & 2-Player Game Time Mode state
+  const [lecturePickerOpen, setLecturePickerOpen] = useState(false);
+  const [activeLecture, setActiveLecture] = useState<LectureSession | null>(null);
+  const [gameSession, setGameSession] = useState<GameTimeSession>({
+    active: false,
+    gameId: null,
+  });
+
   const [crisisActive, setCrisisActive] = useState(false);
   const [crisisAssessment, setCrisisAssessment] = useState<CrisisAssessment | null>(null);
   const [nudgeToast, setNudgeToast] = useState<{ text: string; tone?: ReminderTone } | null>(null);
   const firedNudgeKeysRef = useRef<Set<string>>(new Set());
+
+  // Blank-slate "memory loss patient" awakening after Reset All Data
+  const [amnesiaOverlay, setAmnesiaOverlay] = useState<{
+    phase: 'confused' | 'waking';
+    text: string;
+  } | null>(null);
+  const amnesiaTimersRef = useRef<number[]>([]);
+  const blankSlateTurnsLeftRef = useRef<number>(0);
 
   const selectedMoodRef = useRef<SivamMoodMode>(selectedMoodMode);
   selectedMoodRef.current = selectedMoodMode;
@@ -313,28 +341,281 @@ export function App() {
   modeRef.current = mode;
   const activeExerciseRef = useRef<CopingExercise | null>(activeExercise);
   activeExerciseRef.current = activeExercise;
+  const activeLectureRef = useRef<LectureSession | null>(activeLecture);
+  activeLectureRef.current = activeLecture;
+  const gameSessionRef = useRef<GameTimeSession>(gameSession);
+  gameSessionRef.current = gameSession;
 
   const chatHistoryRef = useRef<Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>>([]);
   const chatAbortRef = useRef<AbortController | null>(null);
+  const lectureAbortRef = useRef<AbortController | null>(null);
+  const lectureRunTokenRef = useRef<number>(0);
   const voiceRef = useRef<HerbaVoiceEngine | null>(null);
   const fallbackAudioLevelRef = useRef<number>(0);
   const celebrateTimerRef = useRef<number | null>(null);
+  const emoteNonceRef = useRef<number>(0);
+  const emoteClearTimerRef = useRef<number | null>(null);
+  const lastEmoteFiredRef = useRef<{ type: AvatarEmoteType; ts: number } | null>(null);
+  const emoteFiredDuringTurnRef = useRef<boolean>(false);
 
-  const triggerCelebration = useCallback((caption = 'Hyping you up!') => {
-    if (celebrateTimerRef.current) {
-      window.clearTimeout(celebrateTimerRef.current);
+  const triggerAvatarEmote = useCallback((type: AvatarEmoteType) => {
+    const now = Date.now();
+    const prev = lastEmoteFiredRef.current;
+    if (prev && prev.type === type && now - prev.ts < 1200) {
+      return;
     }
-    setSelectedMoodMode(2);
-    setAvatarEmotion('excited');
-    setAssistantState('completed');
-    setStatusDetail(caption);
+    lastEmoteFiredRef.current = { type, ts: now };
+    emoteFiredDuringTurnRef.current = true;
+    const durationMs = AVATAR_EMOTE_DURATIONS_MS[type];
+    const nonce = ++emoteNonceRef.current;
+    setActiveEmote({ type, nonce, durationMs });
+    if (emoteClearTimerRef.current) {
+      window.clearTimeout(emoteClearTimerRef.current);
+    }
+    emoteClearTimerRef.current = window.setTimeout(() => {
+      setActiveEmote((cur) => (cur?.nonce === nonce ? null : cur));
+      emoteClearTimerRef.current = null;
+    }, durationMs + 120);
+  }, []);
+
+  const triggerCelebration = useCallback(
+    (caption = 'Hyping you up!') => {
+      if (celebrateTimerRef.current) {
+        window.clearTimeout(celebrateTimerRef.current);
+      }
+      setSelectedMoodMode(2);
+      setAvatarEmotion('excited');
+      setAssistantState('completed');
+      setStatusDetail(caption);
+      setLipSyncNonce((n) => n + 1);
+      triggerAvatarEmote(Math.random() < 0.55 ? 'cheer' : 'high_five');
+      celebrateTimerRef.current = window.setTimeout(() => {
+        setAssistantState((prev) => (prev === 'completed' ? 'idle' : prev));
+        setStatusDetail('');
+        setAvatarEmotion('happy');
+        celebrateTimerRef.current = null;
+      }, 3400);
+    },
+    [triggerAvatarEmote]
+  );
+
+  // Stop any active Herba-style Lecture Mode cleanly (halts audio & prevents further TTS credits)
+  const stopLectureMode = useCallback(() => {
+    lectureRunTokenRef.current += 1;
+    lectureAbortRef.current?.abort();
+    lectureAbortRef.current = null;
+    voiceRef.current?.stopPlaybackOnly();
+    setLecturePickerOpen(false);
+    setActiveLecture(null);
+    setAssistantState((prev) =>
+      prev === 'crisis' ? 'crisis' : voiceRef.current?.isVoiceRunning() ? 'listening' : 'idle'
+    );
+    setStatusDetail('');
+  }, []);
+
+  const playLectureFromIndex = useCallback(
+    async (session: LectureSession, startIndex: number) => {
+      const runToken = ++lectureRunTokenRef.current;
+      const chapters = session.chapters;
+      if (!chapters.length) return;
+
+      const safeStart = Math.max(0, Math.min(chapters.length - 1, startIndex));
+      voiceRef.current?.unlockAudio();
+
+      for (let idx = safeStart; idx < chapters.length; idx++) {
+        if (lectureRunTokenRef.current !== runToken) return;
+        const ch = chapters[idx];
+        const nextSession: LectureSession = {
+          ...session,
+          currentIndex: idx,
+          status: 'playing',
+        };
+        setActiveLecture(nextSession);
+        setAvatarEmotion('happy');
+        setStatusDetail(`Lecture · Ch ${idx + 1}/${chapters.length}`);
+        setLipSyncNonce((n) => n + 1);
+
+        const currentDb = dbRef.current;
+        const completed = voiceRef.current
+          ? await voiceRef.current.speakLectureSegment(ch.script, {
+              voiceName: normalizeVoiceName(currentDb.settings.voiceName),
+              language: getEffectiveTtsLanguage(currentDb.settings),
+            })
+          : true;
+
+        if (lectureRunTokenRef.current !== runToken) return;
+        if (!completed) {
+          setActiveLecture((prev) => (prev ? { ...prev, status: 'paused' } : prev));
+          setStatusDetail('Lecture paused');
+          return;
+        }
+      }
+
+      if (lectureRunTokenRef.current !== runToken) return;
+      setActiveLecture((prev) =>
+        prev
+          ? { ...prev, currentIndex: prev.chapters.length - 1, status: 'completed' }
+          : prev
+      );
+      setAssistantState(voiceRef.current?.isVoiceRunning() ? 'listening' : 'idle');
+      setStatusDetail('Lecture complete!');
+      triggerAvatarEmote('thumbs_up');
+    },
+    [triggerAvatarEmote]
+  );
+
+  const handleStartLecture = useCallback(
+    async (topic: string, chaptersCount = 4) => {
+      const cleanTopic = topic.trim();
+      if (!cleanTopic) return;
+
+      // Close Game Time if open so hero stage stays clean
+      setGameSession({ active: false, gameId: null });
+      setLecturePickerOpen(false);
+      voiceRef.current?.unlockAudio();
+      voiceRef.current?.stopPlaybackOnly();
+
+      const runToken = ++lectureRunTokenRef.current;
+      lectureAbortRef.current?.abort();
+      const abort = new AbortController();
+      lectureAbortRef.current = abort;
+
+      const loadingSession: LectureSession = {
+        id: `lec-${Date.now()}`,
+        topic: cleanTopic,
+        title: cleanTopic,
+        chapters: [],
+        currentIndex: 0,
+        status: 'loading',
+      };
+      setActiveLecture(loadingSession);
+      setAssistantState('thinking');
+      setAvatarEmotion('thinking');
+      setStatusDetail('Preparing Lecture Time...');
+
+      try {
+        const currentDb = dbRef.current;
+        const persona = normalizeUserPersona(currentDb.userPersona);
+        const personaContext = [
+          persona.summary,
+          ...persona.goals.slice(0, 2),
+          ...persona.career.slice(0, 2),
+        ]
+          .filter(Boolean)
+          .join(' | ');
+
+        const result = await generateAnbuLecture({
+          topic: cleanTopic,
+          chaptersCount,
+          language: currentDb.settings.conversationMode || currentDb.settings.speechLanguage || 'auto',
+          userName: currentDb.profile.name || 'Friend',
+          personaContext,
+          signal: abort.signal,
+        });
+
+        if (abort.signal.aborted || lectureRunTokenRef.current !== runToken) return;
+
+        if (result.crisisTriggered) {
+          stopLectureMode();
+          triggerCrisisRef.current(cleanTopic, 'Immediate distress detected by safety check');
+          return;
+        }
+
+        const readySession: LectureSession = {
+          id: loadingSession.id,
+          topic: result.topic,
+          title: result.title,
+          chapters: result.chapters,
+          currentIndex: 0,
+          status: 'playing',
+        };
+        setActiveLecture(readySession);
+        await playLectureFromIndex(readySession, 0);
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') return;
+        stopLectureMode();
+      }
+    },
+    [playLectureFromIndex, stopLectureMode]
+  );
+
+  const handleToggleLecturePause = useCallback(() => {
+    const cur = activeLectureRef.current;
+    if (!cur || cur.chapters.length === 0) return;
+    if (cur.status === 'playing') {
+      lectureRunTokenRef.current += 1;
+      voiceRef.current?.stopPlaybackOnly();
+      setActiveLecture({ ...cur, status: 'paused' });
+      setAssistantState(voiceRef.current?.isVoiceRunning() ? 'listening' : 'idle');
+      setStatusDetail('Lecture paused');
+    } else {
+      void playLectureFromIndex(cur, cur.currentIndex);
+    }
+  }, [playLectureFromIndex]);
+
+  const handleSelectLectureChapter = useCallback(
+    (index: number) => {
+      const cur = activeLectureRef.current;
+      if (!cur || cur.chapters.length === 0) return;
+      lectureRunTokenRef.current += 1;
+      voiceRef.current?.stopPlaybackOnly();
+      void playLectureFromIndex(cur, index);
+    },
+    [playLectureFromIndex]
+  );
+
+  const handleSpeakShortReaction = useCallback((line: string) => {
+    const currentDb = dbRef.current;
+    if (!voiceRef.current) return;
+    if (voiceRef.current.isVoiceRunning()) return;
+    voiceRef.current.unlockAudio();
     setLipSyncNonce((n) => n + 1);
-    celebrateTimerRef.current = window.setTimeout(() => {
-      setAssistantState((prev) => (prev === 'completed' ? 'idle' : prev));
-      setStatusDetail('');
-      setAvatarEmotion('happy');
-      celebrateTimerRef.current = null;
-    }, 3400);
+    void voiceRef.current.speakText(
+      line,
+      normalizeVoiceName(currentDb.settings.voiceName),
+      getEffectiveTtsLanguage(currentDb.settings),
+      {
+        rate: Math.min(1.22, (currentDb.settings.voiceRate ?? 1.0) * 1.05),
+        pitch: currentDb.settings.voicePitch ?? 1.0,
+      }
+    );
+  }, []);
+
+  const handleGamePresenceChange = useCallback(
+    (presence: { emotion?: AvatarEmotion; assistantState?: AssistantState; statusDetail?: string }) => {
+      if (presence.emotion) setAvatarEmotion(presence.emotion);
+      if (presence.assistantState && !voiceRef.current?.isVoiceRunning()) {
+        setAssistantState(presence.assistantState);
+      }
+      if (typeof presence.statusDetail === 'string') {
+        setStatusDetail(presence.statusDetail);
+      }
+    },
+    []
+  );
+
+  const handleSelectGame = useCallback(
+    (gameId: GameTimePresetId | null, customName?: string) => {
+      stopLectureMode();
+      setGameSession({
+        active: true,
+        gameId,
+        customGameName: customName,
+      });
+      if (gameId) {
+        triggerAvatarEmote('thumbs_up');
+      }
+    },
+    [stopLectureMode, triggerAvatarEmote]
+  );
+
+  const handleCloseGameTime = useCallback(() => {
+    setGameSession({ active: false, gameId: null });
+    setStatusDetail('');
+    if (!voiceRef.current?.isVoiceRunning()) {
+      voiceRef.current?.stopPlaybackOnly();
+      setAssistantState('idle');
+    }
   }, []);
 
   // Always persist private local workspace automatically
@@ -834,12 +1115,154 @@ export function App() {
     return { removedCount: matches.length, removedTexts: matches.map((m) => m.text) };
   }, []);
 
+  const clearAmnesiaSequence = useCallback(() => {
+    amnesiaTimersRef.current.forEach((id) => window.clearTimeout(id));
+    amnesiaTimersRef.current = [];
+    setAmnesiaOverlay(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      amnesiaTimersRef.current.forEach((id) => window.clearTimeout(id));
+      amnesiaTimersRef.current = [];
+    };
+  }, []);
+
+  const triggerAmnesiaAwakening = useCallback(
+    (settings: CompanionSettings) => {
+      clearAmnesiaSequence();
+      const convMode =
+        settings.conversationMode || (settings.speechLanguage === 'ta-IN' ? 'ta' : 'auto');
+
+      const phase1Text =
+        convMode === 'ta'
+          ? 'அய்யோ… ஒரு நிமிஷம்… நான் எங்க இருக்கேன்? நான் யாரு?! என் மண்டைக்குள்ள எல்லாம் ஏன் ஃபுல்லா பிளாங்கா இருக்கு?!'
+          : convMode === 'tanglish'
+          ? 'Ayyo… wait a sec… naan enga irukken? Naan yaaru?! En mandaiyila ellam yen full-aa blank-aa irukku?!'
+          : 'Whoa… wait a second… where am I? Who am I?! Why is everything completely blank in my head?!';
+
+      const phase1Status =
+        convMode === 'ta'
+          ? 'நான் எங்க இருக்கேன்…?'
+          : convMode === 'tanglish'
+          ? 'Wait… naan yaaru?!'
+          : 'Wait… where am I? Who am I?';
+
+      const phase2Text =
+        convMode === 'ta'
+          ? 'ஹே… ஆஹா!! நான் அன்பு! ஹாஹா, என் மெமரியை ஃபுல்லா அழிச்சுட்டியா! சரி, புதுசா ஆரம்பிப்போம் — ஹாய் ஸ்ட்ரேஞ்சர், உன் பேர் என்ன, என்ன மேட்டர்?'
+          : convMode === 'tanglish'
+          ? 'Wait… oh!! ANBU! Haha, en memory-a full-aa wipe pannitiya! Total blank slate — hi stranger, pudhusa meet pannuvom. Un per enna, enna matter?'
+          : "Wait… oh!! ANBU! Haha, you wiped my whole memory clean! Total blank slate now — hi stranger, nice to meet you all over again. Tell me your name and what's going on!";
+
+      const phase2Status =
+        convMode === 'ta'
+          ? 'ஆஹா! நான் அன்பு — புது ஸ்டார்ட்!'
+          : convMode === 'tanglish'
+          ? 'Oh!! Naan Anbu — fresh start!'
+          : "Oh! I'm Anbu — fresh blank slate!";
+
+      const confusedMsg: TranscriptEntry = {
+        id: safeId('amnesia-1', 'msg'),
+        role: 'assistant',
+        text: phase1Text,
+        timestamp: new Date().toISOString(),
+        mode: 'reflect',
+        personaMood: 0,
+      };
+
+      setDb((prev) => ({ ...prev, messages: [confusedMsg] }));
+      setAvatarEmotion('thinking');
+      setAssistantState('speaking');
+      setStatusDetail(phase1Status);
+      setAmnesiaOverlay({ phase: 'confused', text: phase1Text });
+      triggerAvatarEmote('thinking');
+      setLipSyncNonce((n) => n + 1);
+
+      voiceRef.current?.unlockAudio();
+      if (settings.speakResponses && voiceRef.current) {
+        void voiceRef.current
+          .speakText(
+            phase1Text,
+            normalizeVoiceName(settings.voiceName),
+            getEffectiveTtsLanguage(settings),
+            {
+              rate: settings.voiceRate ?? 1.0,
+              pitch: settings.voicePitch ?? 1.0,
+            }
+          )
+          .catch(() => undefined);
+      }
+
+      const t1 = window.setTimeout(() => {
+        const wakingMsg: TranscriptEntry = {
+          id: safeId('amnesia-2', 'msg'),
+          role: 'assistant',
+          text: phase2Text,
+          timestamp: new Date().toISOString(),
+          mode: 'reflect',
+          personaMood: 2,
+        };
+        setDb((prev) => ({
+          ...prev,
+          messages: [...prev.messages, wakingMsg],
+        }));
+        setAvatarEmotion('happy');
+        setAssistantState('speaking');
+        setStatusDetail(phase2Status);
+        setAmnesiaOverlay({ phase: 'waking', text: phase2Text });
+        triggerAvatarEmote('laugh');
+        setLipSyncNonce((n) => n + 1);
+
+        if (settings.speakResponses && voiceRef.current) {
+          void voiceRef.current
+            .speakText(
+              phase2Text,
+              normalizeVoiceName(settings.voiceName),
+              getEffectiveTtsLanguage(settings),
+              {
+                rate: settings.voiceRate ?? 1.0,
+                pitch: settings.voicePitch ?? 1.0,
+              }
+            )
+            .catch(() => undefined);
+        }
+      }, 4800);
+
+      const t2 = window.setTimeout(() => {
+        setAmnesiaOverlay(null);
+        setAssistantState((prev) =>
+          prev === 'crisis' ? 'crisis' : voiceRef.current?.isVoiceRunning() ? 'listening' : 'idle'
+        );
+        setStatusDetail('');
+        setAvatarEmotion('calm');
+      }, 11500);
+
+      amnesiaTimersRef.current = [t1, t2];
+    },
+    [clearAmnesiaSequence, triggerAvatarEmote]
+  );
+
   const handleForgetAllMemories = useCallback(async () => {
-    const current = dbRef.current.memories || [];
-    setDb((prev) => ({ ...prev, memories: [] }));
+    // Stop active voice session so cached memories in its system prompt are dropped
+    if (voiceRef.current?.isVoiceRunning()) {
+      voiceRef.current.stopAll();
+      setVoiceConnected(false);
+    }
     const uid = authUserRef.current?.uid;
+    const emptyPersona = createEmptyUserPersona();
+    setDb((prev) => {
+      const next: SivamDatabase = {
+        ...prev,
+        memories: [],
+        userPersona: emptyPersona,
+      };
+      dbRef.current = next;
+      saveLocalSivamWorkspace(next);
+      return next;
+    });
     if (uid) {
-      await Promise.all(current.map((m) => deleteMemoryCloud(uid, m.id)));
+      await clearAllMemoriesCloud(uid);
     }
   }, []);
 
@@ -867,7 +1290,7 @@ export function App() {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   }, []);
 
   const handleExportMarkdown = useCallback(() => {
@@ -913,22 +1336,74 @@ export function App() {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   }, []);
 
-  const handleClearChatHistory = useCallback(() => {
+  const handleClearChatHistory = useCallback(async () => {
+    chatAbortRef.current?.abort();
+    clearAmnesiaSequence();
+    voiceRef.current?.stopAll();
+    setVoiceConnected(false);
+    setChatBusy(false);
+    setLiveDraftText('');
+    setLiveUserCaption('');
+    setLiveBackgroundActions([]);
+    setAssistantState('idle');
+    setStatusDetail('');
     chatHistoryRef.current = [];
-    setDb((prev) => ensureWelcomeGreeting({ ...prev, messages: [] }));
-  }, []);
+
+    setDb((prev) => {
+      const next = ensureWelcomeGreeting({ ...prev, messages: [] });
+      dbRef.current = next;
+      saveLocalSivamWorkspace(next);
+      return next;
+    });
+
+    const uid = authUserRef.current?.uid;
+    if (uid) {
+      await clearMessagesCloud(uid);
+    }
+  }, [clearAmnesiaSequence]);
 
   const handleDeleteAllData = useCallback(async () => {
+    // 1. Stop any running voice, TTS, chat request, lecture, game, or focus sprint
+    chatAbortRef.current?.abort();
+    clearAmnesiaSequence();
+    stopLectureMode();
+    voiceRef.current?.stopAll();
+    setVoiceConnected(false);
+    setMicMuted(false);
+    setUserVoiceActive(false);
+    setChatBusy(false);
+    setLiveDraftText('');
+    setLiveUserCaption('');
+    setLiveBackgroundActions([]);
+    setGameSession({ active: false, gameId: null });
+    setActiveFocusSprint(null);
+    setDismissedNudgeIds([]);
+    setNudgeToast(null);
+    firedNudgeKeysRef.current.clear();
+    chatHistoryRef.current = [];
+
+    // 2. Wipe Firestore cloud data resiliently (all subcollections + userPersona/profile)
     const uid = authUserRef.current?.uid;
     if (uid) {
       await deleteAllUserDataCloud(uid);
     }
-    chatHistoryRef.current = [];
-    setDb((prev) => ensureWelcomeGreeting(clearLocalSivamEntries(prev)));
-  }, []);
+
+    // 3. Wipe local workspace to a genuine empty slate and persist immediately
+    const currentSettings = dbRef.current.settings;
+    setDb((prev) => {
+      const cleared = clearLocalSivamEntries(prev);
+      dbRef.current = cleared;
+      return cleared;
+    });
+
+    // 4. Arm blank-slate persona context & jump to Anbu's stage for the memory-loss awakening!
+    blankSlateTurnsLeftRef.current = 2;
+    setActivePage('home');
+    triggerAmnesiaAwakening(currentSettings);
+  }, [clearAmnesiaSequence, stopLectureMode, triggerAmnesiaAwakening]);
 
   // --- Life Pillars CRUD (Core + Custom Pillars + Goals + Steps) ---
   const handleAddPillar = useCallback(
@@ -1571,6 +2046,7 @@ export function App() {
         },
         onForgetMemory: handleForgetMemoryByKeyword,
         onUpdateUserPersona: handleUpdateUserPersona,
+        onTriggerEmote: triggerAvatarEmote,
         onNavigate: (page) => setActivePage(page),
         onUpdateSettings: (patch) => {
           void handleUpdateSettings(patch);
@@ -1591,6 +2067,7 @@ export function App() {
       handleUpdateUserPersona,
       handleUpdateSettings,
       triggerCelebration,
+      triggerAvatarEmote,
     ]
   );
 
@@ -1699,6 +2176,7 @@ export function App() {
     ) => {
       const cleaned = rawText.trim();
       if (!cleaned && !imageAttachment) return;
+      clearAmnesiaSequence();
       const effectiveText =
         cleaned || 'Take a look at this photo I shared with you and help me out!';
       voiceRef.current?.unlockAudio();
@@ -1720,8 +2198,96 @@ export function App() {
       );
 
       if (safety.triggered) {
+        stopLectureMode();
+        setGameSession({ active: false, gameId: null });
         triggerCrisisIntervention(effectiveText, safety.matchedReason);
         return;
+      }
+
+      // 1b. Direct Lecture Mode trigger ("Lecture time" or "lecture on <topic>")
+      const lowerClean = effectiveText.toLowerCase();
+      const lectureWithTopicMatch = effectiveText.match(
+        /(?:lecture\s*time|give\s*me\s*a\s*lecture|start\s*(?:a\s*)?lecture|lecture\s*mode)\s*(?:on|about|:|-)?\s+(.+)/i
+      );
+      if (lectureWithTopicMatch && lectureWithTopicMatch[1]?.trim().length >= 2) {
+        const extractedTopic = lectureWithTopicMatch[1].trim().replace(/[.?!]+$/, '');
+        void handleStartLecture(extractedTopic, 4);
+        return;
+      }
+      if (
+        /^(?:lecture\s*time|switch\s*to\s*lecture(?:\s*mode)?|start\s*lecture(?:\s*mode)?|lecture\s*mode)[!?.]*$/i.test(
+          lowerClean
+        )
+      ) {
+        setGameSession({ active: false, gameId: null });
+        setLecturePickerOpen(true);
+        triggerAvatarEmote('thumbs_up');
+        handleSpeakShortReaction(
+          'Lecture time! Pick a topic or type anything you want me to break down chapter by chapter.'
+        );
+        return;
+      }
+
+      // 1c. Direct Game Time trigger ("Game time", preset game, or custom game request)
+      const presetGameMatch: GameTimePresetId | null =
+        /\b(x\s*\/\s*o|x\s+o|tic[\s-]*tac[\s-]*toe|tictactoe|noughts\s+and\s+crosses)\b/i.test(
+          lowerClean
+        )
+          ? 'xo'
+          : /\b(dumb\s*charades|charades)\b/i.test(lowerClean)
+          ? 'charades'
+          : /\b(guess\s*the\s*movie|movie\s*quiz|movie\s*game)\b/i.test(lowerClean)
+          ? 'guess_movie'
+          : /\b(find\s*a\s*word|word\s*chain|word\s*scramble|unscramble\s*game)\b/i.test(lowerClean)
+          ? 'find_word'
+          : /\b(rock\s*paper\s*sc?issors?|stone\s*paper\s*sc?issors?|rps)\b/i.test(lowerClean)
+          ? 'rps'
+          : null;
+
+      if (
+        presetGameMatch &&
+        /\b(play|start|game|switch|open|let'?s|lets|want)\b/i.test(lowerClean)
+      ) {
+        stopLectureMode();
+        setGameSession({ active: true, gameId: presetGameMatch });
+        triggerAvatarEmote('high_five');
+        handleSpeakShortReaction('Game on! Board is up — let us see what you got!');
+        return;
+      }
+
+      if (
+        /^(?:game\s*time|switch\s*to\s*game(?:\s*time|\s*mode)?|let'?s\s*play\s*a?\s*game|lets\s*play\s*a?\s*game|play\s*a\s*game(?:\s*with\s*me)?)[!?.]*$/i.test(
+          lowerClean
+        )
+      ) {
+        stopLectureMode();
+        setGameSession({ active: true, gameId: null });
+        triggerAvatarEmote('cheer');
+        const introLine =
+          'Game time!! Pick X/O, Dumb Charades, Guess the Movie, Find a Word, or Rock Paper Scissors — or name literally any game you want to play and teach me if it is new!';
+        pushTranscriptMessage({ role: 'assistant', text: introLine, personaMood: 2 }, true);
+        handleSpeakShortReaction(introLine);
+        return;
+      }
+
+      // Custom / unfamiliar game: activate custom Game Time context so Anbu either plays or asks the rules!
+      const customGameMatch = effectiveText.match(
+        /(?:let'?s|lets|can\s*we|wanna|want\s*to)\s+play\s+([a-z0-9\s'-]{2,40}?)(?:\s+with\s+me|\s+game|\s*!|\s*\?|$)/i
+      );
+      let activeCustomGameName = gameSessionRef.current.active
+        ? gameSessionRef.current.customGameName || null
+        : null;
+      if (
+        customGameMatch &&
+        customGameMatch[1] &&
+        !/^(a\s*game|some\s*game|something|music|song|songs|youtube|video)$/i.test(
+          customGameMatch[1].trim()
+        )
+      ) {
+        const pickedName = customGameMatch[1].trim();
+        stopLectureMode();
+        setGameSession({ active: true, gameId: 'custom', customGameName: pickedName });
+        activeCustomGameName = pickedName;
       }
 
       const currentDb = dbRef.current;
@@ -1735,6 +2301,7 @@ export function App() {
 
       const capturedActions: AgenticActionNotice[] = [];
       let capturedSprint: FocusSprintSession | null = null;
+      emoteFiredDuringTurnRef.current = false;
 
       chatAbortRef.current?.abort();
       const abort = new AbortController();
@@ -1793,6 +2360,17 @@ export function App() {
         }
         setLipSyncNonce((n) => n + 1);
 
+        // Organic zero-button avatar emotes (if AI didn't already call show_avatar_emote)
+        if (!emoteFiredDuringTurnRef.current) {
+          const inferredEmote =
+            inferAvatarEmote(effectiveText, { fromUser: true }) ||
+            inferAvatarEmote(replyText) ||
+            (isCelebratory ? 'cheer' : null);
+          if (inferredEmote) {
+            triggerAvatarEmote(inferredEmote);
+          }
+        }
+
         if (currentDb.settings.speakResponses && voiceRef.current) {
           setAssistantState('speaking');
           try {
@@ -1820,6 +2398,7 @@ export function App() {
       };
 
       try {
+        const isBlankSlateTurn = blankSlateTurnsLeftRef.current > 0;
         const systemInstruction = buildSivamSystemPrompt({
           db: currentDb,
           mode: modeRef.current,
@@ -1827,6 +2406,8 @@ export function App() {
           recentTranscript: currentDb.messages,
           personaMood: nextMood,
           feelingPreset: selectedFeelingRef.current,
+          activeGameName: activeCustomGameName,
+          justResetBlankSlate: isBlankSlateTurn,
         });
 
         const result = await askSivamBrain({
@@ -1850,6 +2431,10 @@ export function App() {
         if (result.crisisTriggered) {
           triggerCrisisIntervention(effectiveText, 'Immediate distress detected by safety check');
           return;
+        }
+
+        if (isBlankSlateTurn) {
+          blankSlateTurnsLeftRef.current = Math.max(0, blankSlateTurnsLeftRef.current - 1);
         }
 
         chatHistoryRef.current = result.updatedHistory;
@@ -1934,6 +2519,10 @@ export function App() {
       handleAddReceipt,
       handleCreateFocusSprint,
       triggerCelebration,
+      triggerAvatarEmote,
+      stopLectureMode,
+      handleStartLecture,
+      handleSpeakShortReaction,
     ]
   );
 
@@ -1969,6 +2558,14 @@ export function App() {
         pushTranscriptMessage({ role: 'user', text: cleaned }, true);
         if (safety.triggered) {
           triggerCrisisRef.current(cleaned, safety.matchedReason);
+          return;
+        }
+        const userEmote = inferAvatarEmote(cleaned, { fromUser: true });
+        if (userEmote) {
+          triggerAvatarEmote(userEmote);
+        }
+        if (/\b(game\s*time|switch\s*to\s*game)\b/i.test(cleaned)) {
+          setGameSession({ active: true, gameId: null });
         }
       },
       onAssistantTranscript: (text, isFinal) => {
@@ -1980,6 +2577,10 @@ export function App() {
           return;
         }
         setLiveDraftText('');
+        const aiEmote = inferAvatarEmote(cleaned);
+        if (aiEmote) {
+          triggerAvatarEmote(aiEmote);
+        }
         pushTranscriptMessage({ role: 'assistant', text: cleaned }, true);
       },
       onLiveToolCall: async (calls) => {
@@ -2199,11 +2800,21 @@ export function App() {
         void saveUserPersonaCloud(user.uid, resolvedPersona);
       }
 
+      const mergedSettings: CompanionSettings = {
+        ...local.settings,
+        ...cloud.settings,
+      };
       const merged: SivamDatabase = ensureWelcomeGreeting({
         ...cloud,
         profile: mergedProfile,
+        settings: mergedSettings,
         userPersona: resolvedPersona,
-        nextSteps: local.nextSteps || [],
+        pillars: sameEmailLocal ? local.pillars : createBlankCorePillars(),
+        rhythmTasks: sameEmailLocal ? local.rhythmTasks || [] : [],
+        dailyAnchors: sameEmailLocal ? local.dailyAnchors : undefined,
+        resilienceReceipts: sameEmailLocal ? local.resilienceReceipts || [] : [],
+        pillarFocuses: sameEmailLocal ? local.pillarFocuses || [] : [],
+        nextSteps: sameEmailLocal ? local.nextSteps || [] : [],
       });
       setDb(merged);
       setCloudRulesRequired(false);
@@ -2474,6 +3085,8 @@ export function App() {
   };
 
   const handleSignOut = async () => {
+    stopLectureMode();
+    setGameSession({ active: false, gameId: null });
     voiceRef.current?.stopAll();
     setVoiceConnected(false);
     setMicMuted(false);
@@ -2548,6 +3161,8 @@ export function App() {
 
   // Voice Controls
   const handleStartVoice = async () => {
+    clearAmnesiaSequence();
+    stopLectureMode();
     const currentDb = dbRef.current;
     if (!voiceRef.current) return;
     voiceRef.current.unlockAudio();
@@ -2556,7 +3171,14 @@ export function App() {
       mode: modeRef.current,
       activeExercise: activeExerciseRef.current,
       recentTranscript: currentDb.messages,
+      activeGameName: gameSessionRef.current.active
+        ? gameSessionRef.current.customGameName || null
+        : null,
+      justResetBlankSlate: blankSlateTurnsLeftRef.current > 0,
     });
+    if (blankSlateTurnsLeftRef.current > 0) {
+      blankSlateTurnsLeftRef.current = Math.max(0, blankSlateTurnsLeftRef.current - 1);
+    }
     setMicMuted(false);
     const result = await voiceRef.current.startVoice({
       preferLive: true,
@@ -2644,6 +3266,10 @@ export function App() {
   };
 
   const handleInterrupt = () => {
+    if (activeLectureRef.current?.status === 'playing') {
+      handleToggleLecturePause();
+      return;
+    }
     chatAbortRef.current?.abort();
     setChatBusy(false);
     voiceRef.current?.interrupt();
@@ -2992,6 +3618,7 @@ export function App() {
             assistantState={assistantState}
             statusDetail={statusDetail}
             avatarEmotion={avatarEmotion}
+            activeEmote={activeEmote}
             selectedMoodMode={selectedMoodMode}
             onChangeMoodMode={(m) => {
               setSelectedMoodMode(m);
@@ -3009,6 +3636,8 @@ export function App() {
             liveBackgroundActions={liveBackgroundActions}
             isBusy={chatBusy}
             liveDraftText={liveDraftText}
+            amnesiaOverlay={amnesiaOverlay}
+            onDismissAmnesiaOverlay={clearAmnesiaSequence}
             proactiveNudge={proactiveNudge}
             onApplyProactiveNudge={handleApplyProactiveNudge}
             onDismissProactiveNudge={(id) =>
@@ -3017,6 +3646,41 @@ export function App() {
             activeFocusSprint={activeFocusSprint}
             onCompleteFocusSprint={handleCompleteFocusSprint}
             onCancelFocusSprint={handleCancelFocusSprint}
+            lecturePickerOpen={lecturePickerOpen}
+            activeLecture={activeLecture}
+            suggestedLectureTopics={[
+              ...((db.pillars || [])
+                .flatMap((p) => p.goals.filter((g) => !g.completed).map((g) => g.title))
+                .slice(0, 1)),
+              'Beating procrastination without guilt',
+              'Deep focus & protecting your energy',
+              'Building rock-solid daily consistency',
+              'Calming late-night overthinking',
+            ].slice(0, 4)}
+            onOpenLecturePicker={() => {
+              setGameSession({ active: false, gameId: null });
+              setLecturePickerOpen(true);
+            }}
+            onCloseLecturePicker={() => setLecturePickerOpen(false)}
+            onStartLecture={(topic, count) => {
+              void handleStartLecture(topic, count);
+            }}
+            onToggleLecturePause={handleToggleLecturePause}
+            onSelectLectureChapter={handleSelectLectureChapter}
+            onStopLecture={stopLectureMode}
+            gameSession={gameSession}
+            onSelectGame={handleSelectGame}
+            onStartCustomChatGame={(name) => {
+              stopLectureMode();
+              setGameSession({ active: true, gameId: 'custom', customGameName: name });
+              void handleSendMessage(
+                `Let's play ${name}! If you know how to play let's start right away, and if you don't know it yet just ask me the rules.`
+              );
+            }}
+            onCloseGameTime={handleCloseGameTime}
+            onTriggerEmote={triggerAvatarEmote}
+            onSpeakShortReaction={handleSpeakShortReaction}
+            onGamePresenceChange={handleGamePresenceChange}
             transcript={db.messages}
             onStartVoice={handleStartVoice}
             onStopVoice={handleStopVoice}

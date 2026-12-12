@@ -25,12 +25,17 @@ import {
 import type {
   AgenticActionNotice,
   AssistantState,
+  AvatarEmoteEvent,
+  AvatarEmoteType,
   AvatarEmotion,
   ChatImageAttachment,
   CompanionMode,
   ConversationLanguageMode,
   CopingExercise,
   FocusSprintSession,
+  GameTimePresetId,
+  GameTimeSession,
+  LectureSession,
   MoodCheckIn,
   NavPage,
   ProactiveNudge,
@@ -44,6 +49,8 @@ import { HerbaAvatar } from '../components/HerbaAvatar';
 import { resolveAvatarAnimationState } from '../components/SivamRiveAvatar';
 import { NextStepCard } from '../components/NextStepCard';
 import { FocusSprintCard } from '../components/FocusSprintCard';
+import { LecturePlayerCard, LectureTopicPicker } from '../components/LectureModeCard';
+import { GameTimeCard, type GamePresenceUpdate } from '../components/GameTimeCard';
 import {
   ANBU_QUICK_PULSES,
   DEFAULT_CORE_PILLARS,
@@ -70,6 +77,7 @@ export interface CompanionHomePageProps {
   assistantState: AssistantState;
   statusDetail: string;
   avatarEmotion: AvatarEmotion;
+  activeEmote?: AvatarEmoteEvent | null;
   selectedMoodMode: SivamMoodMode;
   onChangeMoodMode: (mood: SivamMoodMode) => void;
   selectedFeelingPreset: UserFeelingPreset;
@@ -84,12 +92,30 @@ export interface CompanionHomePageProps {
   liveBackgroundActions?: AgenticActionNotice[];
   isBusy: boolean;
   liveDraftText?: string;
+  amnesiaOverlay?: { phase: 'confused' | 'waking'; text: string } | null;
+  onDismissAmnesiaOverlay?: () => void;
   proactiveNudge?: ProactiveNudge | null;
   onApplyProactiveNudge?: (nudge: ProactiveNudge) => void;
   onDismissProactiveNudge?: (id: string) => void;
   activeFocusSprint?: FocusSprintSession | null;
   onCompleteFocusSprint?: (sprintId: string, taskTitle: string, pillar: string) => void;
   onCancelFocusSprint?: (sprintId: string) => void;
+  lecturePickerOpen?: boolean;
+  activeLecture?: LectureSession | null;
+  suggestedLectureTopics?: string[];
+  onCloseLecturePicker?: () => void;
+  onStartLecture?: (topic: string, chaptersCount?: number) => void;
+  onToggleLecturePause?: () => void;
+  onSelectLectureChapter?: (index: number) => void;
+  onStopLecture?: () => void;
+  onOpenLecturePicker?: () => void;
+  gameSession?: GameTimeSession;
+  onSelectGame?: (gameId: GameTimePresetId | null, customName?: string) => void;
+  onStartCustomChatGame?: (gameName: string) => void;
+  onCloseGameTime?: () => void;
+  onTriggerEmote?: (emote: AvatarEmoteType) => void;
+  onSpeakShortReaction?: (line: string) => void;
+  onGamePresenceChange?: (presence: GamePresenceUpdate) => void;
   transcript: TranscriptEntry[];
   onStartVoice: () => void;
   onStopVoice: () => void;
@@ -200,6 +226,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   assistantState,
   statusDetail,
   avatarEmotion,
+  activeEmote = null,
   selectedMoodMode,
   lipSyncNonce,
   audioLevelRef,
@@ -210,12 +237,30 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   liveBackgroundActions = [],
   isBusy,
   liveDraftText = '',
+  amnesiaOverlay = null,
+  onDismissAmnesiaOverlay,
   proactiveNudge = null,
   onApplyProactiveNudge,
   onDismissProactiveNudge,
   activeFocusSprint = null,
   onCompleteFocusSprint,
   onCancelFocusSprint,
+  lecturePickerOpen = false,
+  activeLecture = null,
+  suggestedLectureTopics = [],
+  onCloseLecturePicker,
+  onStartLecture,
+  onToggleLecturePause,
+  onSelectLectureChapter,
+  onStopLecture,
+  onOpenLecturePicker,
+  gameSession = { active: false, gameId: null },
+  onSelectGame,
+  onStartCustomChatGame,
+  onCloseGameTime,
+  onTriggerEmote,
+  onSpeakShortReaction,
+  onGamePresenceChange,
   transcript,
   onStartVoice,
   onStopVoice,
@@ -736,13 +781,20 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         )}
 
         {/* Dominant Centered Floating 2D / Rive Avatar Canvas */}
-        <div className="flex-1 min-h-0 flex items-center justify-center px-3 pb-2 sm:px-4 sm:pb-4">
+        <div
+          className={`flex-1 flex items-center justify-center px-3 sm:px-4 ${
+            gameSession.active && !chatDrawerOpen
+              ? 'min-h-[165px] pt-1 pb-1'
+              : 'min-h-0 pb-2 sm:pb-4'
+          }`}
+        >
           <HerbaAvatar
             state={assistantState}
             animationState={activeAnimationState}
             statusDetail={statusDetail}
             style={db.settings.avatarStyle}
             emotion={avatarEmotion}
+            activeEmote={activeEmote}
             moodMode={selectedMoodMode}
             micMuted={micMuted}
             voiceMuted={!db.settings.speakResponses}
@@ -750,24 +802,120 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             rivUrl={db.settings.customRivUrl || ''}
             audioLevelRef={audioLevelRef}
             previewTalkNonce={lipSyncNonce}
-            size={360}
+            size={gameSession.active && !chatDrawerOpen ? 240 : 360}
             responsive
           />
         </div>
 
-        {/* Active Focus Sprint Overlay (only shown while a focus sprint timer is running) */}
-        {showActiveSprintOnly && activeFocusSprint && onCompleteFocusSprint && (
-          <div className="absolute bottom-4 left-4 right-20 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
-            <div className="pointer-events-auto max-w-xl w-full rounded-2xl bg-[#163039]/92 backdrop-blur-md border border-sanctuary-mist/25 px-4 py-3 text-sanctuary-light shadow-xl">
-              <FocusSprintCard
-                sprint={activeFocusSprint}
-                pillarLabel={resolvePillarLabel(activeFocusSprint.pillar)}
-                darkSurface
-                onComplete={onCompleteFocusSprint}
-                onCancel={onCancelFocusSprint}
-              />
+        {/* Anbu Blank-Slate "Memory Loss Patient" Awakening Stage Bubble */}
+        {!chatDrawerOpen && amnesiaOverlay && (
+          <div className="shrink-0 z-20 px-4 pb-3 sm:px-6 sm:pb-4 flex justify-center">
+            <div
+              className={`max-w-lg w-full rounded-2xl backdrop-blur-md px-4 py-3 shadow-2xl border transition-all duration-300 ${
+                amnesiaOverlay.phase === 'confused'
+                  ? 'bg-[#172B36]/95 border-amber-300/45 text-sanctuary-light'
+                  : 'bg-[#14333B]/95 border-sanctuary-dew/45 text-sanctuary-light'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider ${
+                    amnesiaOverlay.phase === 'confused' ? 'text-amber-300' : 'text-sanctuary-dew'
+                  }`}
+                >
+                  {amnesiaOverlay.phase === 'confused'
+                    ? 'Memory Wiped · Blank Slate'
+                    : 'Anbu Rebooted · Fresh Start'}
+                </span>
+                {onDismissAmnesiaOverlay && (
+                  <button
+                    type="button"
+                    onClick={onDismissAmnesiaOverlay}
+                    aria-label="Dismiss message"
+                    className="p-1 rounded-lg text-sanctuary-mist/70 hover:text-sanctuary-light hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <p className="text-xs sm:text-sm leading-relaxed text-sanctuary-light/95 font-medium">
+                “{amnesiaOverlay.text}”
+              </p>
             </div>
           </div>
+        )}
+
+        {/* Dedicated Unobstructed Game Time Dock (sits cleanly below Anbu's avatar & hand gestures) */}
+        {!chatDrawerOpen &&
+          !activeLecture &&
+          !lecturePickerOpen &&
+          gameSession.active &&
+          onSelectGame &&
+          onStartCustomChatGame &&
+          onCloseGameTime && (
+            <div className="shrink-0 z-20 px-3 pb-3 pr-16 sm:px-6 sm:pb-4 sm:pr-24 flex justify-center sm:justify-start">
+              <GameTimeCard
+                selectedGame={gameSession.gameId}
+                customGameName={gameSession.customGameName}
+                voiceEnabled={db.settings.speakResponses}
+                onSelectGame={onSelectGame}
+                onStartCustomChatGame={(name) => {
+                  onStartCustomChatGame(name);
+                  setChatDrawerOpen(true);
+                }}
+                onTriggerEmote={(em) => onTriggerEmote?.(em)}
+                onSpeakShortReaction={onSpeakShortReaction}
+                onGamePresenceChange={onGamePresenceChange}
+                onClose={onCloseGameTime}
+              />
+            </div>
+          )}
+
+        {/* Floating Stage Overlay: Lecture Mode / Active Focus Sprint */}
+        {!chatDrawerOpen && (
+          <>
+            {activeLecture && onToggleLecturePause && onSelectLectureChapter && onStopLecture ? (
+              <div className="absolute bottom-3 left-3 right-16 sm:bottom-4 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
+                <LecturePlayerCard
+                  session={activeLecture}
+                  onTogglePause={onToggleLecturePause}
+                  onSelectChapter={onSelectLectureChapter}
+                  onStop={onStopLecture}
+                  onAskQuestion={(chapterTitle) => {
+                    if (activeLecture.status === 'playing') {
+                      onToggleLecturePause();
+                    }
+                    setInputText(`About "${chapterTitle}": `);
+                    setChatDrawerOpen(true);
+                  }}
+                  onNewTopic={() => {
+                    onStopLecture();
+                    onOpenLecturePicker?.();
+                  }}
+                />
+              </div>
+            ) : lecturePickerOpen && onStartLecture && onCloseLecturePicker ? (
+              <div className="absolute bottom-3 left-3 right-16 sm:bottom-4 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
+                <LectureTopicPicker
+                  suggestedTopics={suggestedLectureTopics}
+                  onStartLecture={(topic, count) => onStartLecture(topic, count)}
+                  onClose={onCloseLecturePicker}
+                />
+              </div>
+            ) : showActiveSprintOnly && activeFocusSprint && onCompleteFocusSprint ? (
+              <div className="absolute bottom-4 left-4 right-20 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
+                <div className="pointer-events-auto max-w-xl w-full rounded-2xl bg-[#163039]/92 backdrop-blur-md border border-sanctuary-mist/25 px-4 py-3 text-sanctuary-light shadow-xl">
+                  <FocusSprintCard
+                    sprint={activeFocusSprint}
+                    pillarLabel={resolvePillarLabel(activeFocusSprint.pillar)}
+                    darkSurface
+                    onComplete={onCompleteFocusSprint}
+                    onCancel={onCancelFocusSprint}
+                  />
+                </div>
+              </div>
+            ) : null}
+          </>
         )}
 
         {/* Bottom-Right Floating Circular Chat Stream Toggle */}
@@ -1019,7 +1167,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             ref={quickPulseRef}
             className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar"
           >
-            {ANBU_QUICK_PULSES.slice(0, 3).map((pulse) => (
+            {ANBU_QUICK_PULSES.map((pulse) => (
               <button
                 key={pulse.label}
                 type="button"

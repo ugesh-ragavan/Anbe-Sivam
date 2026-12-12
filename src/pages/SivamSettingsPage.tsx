@@ -105,7 +105,7 @@ export interface SivamSettingsPageProps {
   onSignOut: () => void;
   onExportJson: () => void;
   onExportMarkdown: () => void;
-  onClearChatHistory: () => void;
+  onClearChatHistory: () => Promise<void> | void;
   onWipeMemories: () => Promise<void>;
   onResetAllData: () => Promise<void>;
   onSpeakPreview?: (text: string, overrideVoiceName?: string) => void;
@@ -188,9 +188,12 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const [codeError, setCodeError] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  // Reset confirmation
+  // Reset & Export confirmation state
   const [confirmAction, setConfirmAction] = useState<'chat' | 'memories' | 'all' | null>(null);
+  const [isResetting, setIsResetting] = useState(false);
   const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
 
   const calibration: PersonaCalibration = {
     ...DEFAULT_PERSONA_CALIBRATION,
@@ -407,19 +410,46 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     window.setTimeout(() => setCopiedCode(null), 1800);
   };
 
-  const handleConfirmReset = async () => {
-    if (confirmAction === 'chat') {
-      onClearChatHistory();
-      setResetNotice('Chat history cleared.');
-    } else if (confirmAction === 'memories') {
-      await onWipeMemories();
-      setResetNotice('Saved memories cleared.');
-    } else if (confirmAction === 'all') {
-      await onResetAllData();
-      setResetNotice('All personal data reset.');
+  const handleExportClick = (kind: 'json' | 'markdown') => {
+    try {
+      if (kind === 'json') {
+        onExportJson();
+        setExportNotice('JSON backup downloaded.');
+      } else {
+        onExportMarkdown();
+        setExportNotice('Markdown story downloaded.');
+      }
+      window.setTimeout(() => setExportNotice(null), 2600);
+    } catch {
+      setExportNotice('Could not start download. Please try again.');
     }
-    setConfirmAction(null);
-    window.setTimeout(() => setResetNotice(null), 2800);
+  };
+
+  const handleConfirmReset = async () => {
+    if (!confirmAction || isResetting) return;
+    setIsResetting(true);
+    setResetError(null);
+    setResetNotice(null);
+    try {
+      if (confirmAction === 'chat') {
+        await onClearChatHistory();
+        setResetNotice('Chat history cleared from this device and cloud.');
+      } else if (confirmAction === 'memories') {
+        await onWipeMemories();
+        setResetNotice('Saved memories and personal profile cleared.');
+      } else if (confirmAction === 'all') {
+        await onResetAllData();
+        setResetNotice('All personal data wiped — Anbu rebooted as a blank slate.');
+      }
+      setConfirmAction(null);
+      window.setTimeout(() => setResetNotice(null), 3500);
+    } catch (err) {
+      setResetError(
+        err instanceof Error ? err.message : 'Something went wrong while clearing data. Please try again.'
+      );
+    } finally {
+      setIsResetting(false);
+    }
   };
 
   return (
@@ -617,7 +647,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               <span>Mic Input Mode</span>
             </p>
             <p className="text-xs text-sanctuary-subtle mt-0.5">
-              Switch to TV-Safe on Android or Smart TV browsers to prevent call-routing audio conflicts.
+              Auto automatically uses the primary loudspeaker on iPhone &amp; Android phones. Use TV-Safe on Smart TV browsers if needed.
             </p>
           </div>
           <div
@@ -1715,68 +1745,115 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
           )}
         </div>
 
-        {/* 1-Click Export Data */}
-        <div className="pt-4 border-t border-sanctuary-divider flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/* Companion Memory Toggle */}
+        <div className="pt-4 border-t border-sanctuary-divider flex items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-semibold text-sanctuary-deep flex items-center gap-1.5">
-              <Download className="w-4 h-4 text-sanctuary-pine" />
-              <span>Export Your Data</span>
-            </p>
+            <p className="text-sm font-semibold text-sanctuary-deep">Companion Memory</p>
             <p className="text-xs text-sanctuary-subtle">
-              Download your pillars, stories, notes, Win Wall, and memories in one click.
+              {db.settings.memoryEnabled
+                ? `On — Anbu remembers ${db.memories.length} note${db.memories.length === 1 ? '' : 's'} and your living profile.`
+                : 'Off — Anbu will not save new memories or use saved memories in chat.'}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onExportJson}
-              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-3.5 py-2 text-xs font-semibold cursor-pointer"
-            >
-              <FileJson className="w-3.5 h-3.5 text-sanctuary-pine" />
-              <span>JSON</span>
-            </button>
-            <button
-              type="button"
-              onClick={onExportMarkdown}
-              className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Markdown</span>
-            </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={db.settings.memoryEnabled}
+            onClick={() => void onUpdateSettings({ memoryEnabled: !db.settings.memoryEnabled })}
+            className={`inline-flex items-center gap-1.5 min-h-[38px] rounded-xl px-3.5 py-2 text-xs font-semibold transition cursor-pointer shrink-0 ${
+              db.settings.memoryEnabled
+                ? 'bg-sanctuary-deep text-sanctuary-light'
+                : 'border border-sanctuary-mist bg-sanctuary-paper text-sanctuary-muted'
+            }`}
+          >
+            <span>{db.settings.memoryEnabled ? 'Memory On' : 'Memory Off'}</span>
+          </button>
+        </div>
+
+        {/* 1-Click Export Data */}
+        <div className="pt-4 border-t border-sanctuary-divider space-y-2">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-semibold text-sanctuary-deep flex items-center gap-1.5">
+                <Download className="w-4 h-4 text-sanctuary-pine" />
+                <span>Export Your Data</span>
+              </p>
+              <p className="text-xs text-sanctuary-subtle">
+                Download your pillars, stories, notes, Win Wall, and memories in one click.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleExportClick('json')}
+                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-3.5 py-2 text-xs font-semibold cursor-pointer"
+              >
+                <FileJson className="w-3.5 h-3.5 text-sanctuary-pine" />
+                <span>JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportClick('markdown')}
+                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Markdown</span>
+              </button>
+            </div>
           </div>
+          {exportNotice && (
+            <p className="text-xs font-semibold text-sanctuary-pine">{exportNotice}</p>
+          )}
         </div>
 
         {/* Clear Memory & Reset Data Controls */}
         <div className="pt-4 border-t border-sanctuary-divider space-y-3">
-          <p className="text-sm font-semibold text-[#8E4B37]">Reset Memory &amp; Data</p>
+          <div>
+            <p className="text-sm font-semibold text-[#8E4B37]">Reset Memory &amp; Data</p>
+            <p className="text-xs text-sanctuary-subtle mt-0.5">
+              Clears both this device and your synced cloud account immediately.
+            </p>
+          </div>
 
           {resetNotice && (
             <p className="text-xs font-semibold text-sanctuary-pine">{resetNotice}</p>
+          )}
+          {resetError && (
+            <p className="text-xs font-semibold text-crisis-red">{resetError}</p>
           )}
 
           {confirmAction ? (
             <div className="rounded-2xl bg-[#FDF8F5] border border-[#E6CFC6] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p className="text-xs text-sanctuary-deep font-medium">
                 {confirmAction === 'chat'
-                  ? 'Clear all messages from Anbu chat?'
+                  ? 'Clear all messages from Anbu chat (both here and cloud)?'
                   : confirmAction === 'memories'
-                  ? 'Clear everything in What SIVAM Remembers?'
-                  : 'Reset all personal data (chats, stories, quests, custom pillars, memories)?'}
+                  ? 'Clear everything Anbu remembers about you (memories & personal profile)?'
+                  : 'Wipe everything (chats, memories, stories, quests, mood history, custom pillars) and reboot Anbu as a fresh blank slate?'}
               </p>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setConfirmAction(null)}
-                  className="px-3 py-1.5 text-xs font-semibold text-sanctuary-muted cursor-pointer"
+                  disabled={isResetting}
+                  onClick={() => {
+                    setConfirmAction(null);
+                    setResetError(null);
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-sanctuary-muted disabled:opacity-50 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  onClick={handleConfirmReset}
-                  className="rounded-xl bg-sanctuary-amber-dark text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                  disabled={isResetting}
+                  onClick={() => void handleConfirmReset()}
+                  className="rounded-xl bg-sanctuary-amber-dark text-white px-3.5 py-1.5 text-xs font-semibold disabled:opacity-60 cursor-pointer"
                 >
-                  Confirm
+                  {isResetting
+                    ? confirmAction === 'all'
+                      ? 'Wiping…'
+                      : 'Clearing…'
+                    : 'Confirm'}
                 </button>
               </div>
             </div>
@@ -1784,22 +1861,34 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setConfirmAction('chat')}
-                className="rounded-xl border border-[#DFC7BE] bg-white hover:bg-[#FAF0EC] px-3.5 py-2 text-xs font-semibold text-[#7E4332] cursor-pointer"
+                disabled={isResetting}
+                onClick={() => {
+                  setResetError(null);
+                  setConfirmAction('chat');
+                }}
+                className="rounded-xl border border-[#DFC7BE] bg-white hover:bg-[#FAF0EC] px-3.5 py-2 text-xs font-semibold text-[#7E4332] disabled:opacity-50 cursor-pointer"
               >
                 Clear Chat
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmAction('memories')}
-                className="rounded-xl border border-[#DFC7BE] bg-white hover:bg-[#FAF0EC] px-3.5 py-2 text-xs font-semibold text-[#7E4332] cursor-pointer"
+                disabled={isResetting}
+                onClick={() => {
+                  setResetError(null);
+                  setConfirmAction('memories');
+                }}
+                className="rounded-xl border border-[#DFC7BE] bg-white hover:bg-[#FAF0EC] px-3.5 py-2 text-xs font-semibold text-[#7E4332] disabled:opacity-50 cursor-pointer"
               >
                 Clear Memory
               </button>
               <button
                 type="button"
-                onClick={() => setConfirmAction('all')}
-                className="inline-flex items-center gap-1 rounded-xl bg-sanctuary-amber-dark hover:bg-[#9E4C35] text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                disabled={isResetting}
+                onClick={() => {
+                  setResetError(null);
+                  setConfirmAction('all');
+                }}
+                className="inline-flex items-center gap-1 rounded-xl bg-sanctuary-amber-dark hover:bg-[#9E4C35] text-white px-3.5 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Reset All Data</span>

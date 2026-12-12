@@ -23,11 +23,163 @@ export interface VoiceStartOptions {
   isCustomerIntroMode?: boolean;
 }
 
+type BrowserAudioSessionType =
+  | 'auto'
+  | 'playback'
+  | 'transient'
+  | 'transient-solo'
+  | 'ambient'
+  | 'play-and-record';
+
+// Minimal valid 44-byte WAV header + 8 silent PCM16 samples (~0.3ms) used to gesture-unlock
+// hidden <audio playsinline> elements on iOS Safari so mobile output routes to the primary speaker.
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAAAAAAAAAAAAAAAAAAAA';
+
 function isSmartTvOrAndroidTvBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /(Android.*TV|GoogleTV|BRAVIA|AFT[A-Z0-9]|Tizen|Web0S|SmartTV|CrKey|MiTV)/i.test(
     navigator.userAgent || ''
   );
+}
+
+function isIOSDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  // iPadOS 13+ reports Macintosh UA with touch points
+  return /Macintosh/i.test(ua) && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1;
+}
+
+function isAndroidMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android/i.test(navigator.userAgent || '') && !isSmartTvOrAndroidTvBrowser();
+}
+
+function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  if (isIOSDevice() || isAndroidMobileBrowser()) return true;
+  return /Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+}
+
+/**
+ * Configure iOS Safari 16.4+ AudioSession so:
+ * - 'playback' forces the primary bottom loudspeaker & bypasses the physical mute switch for TTS/Lectures
+ * - 'play-and-record' pairs cleanly with a playsinline <audio> MediaStream bridge for Live Voice loudspeaker output
+ */
+function setBrowserAudioSessionType(type: BrowserAudioSessionType): void {
+  try {
+    const nav = navigator as Navigator & {
+      audioSession?: { type: BrowserAudioSessionType };
+    };
+    if (nav.audioSession && nav.audioSession.type !== type) {
+      nav.audioSession.type = type;
+    }
+  } catch {
+    // Ignore on browsers without navigator.audioSession
+  }
+}
+
+/**
+ * On browsers supporting HTMLAudioElement.setSinkId (Chrome Android / desktop),
+ * prefer the primary speaker / default non-earpiece output sink.
+ */
+async function preferPrimarySpeakerSink(el: HTMLAudioElement): Promise<void> {
+  try {
+    const sinkEl = el as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+    if (typeof sinkEl.setSinkId !== 'function') return;
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+      await sinkEl.setSinkId('');
+      return;
+    }
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const outputs = devices.filter((d) => d.kind === 'audiooutput');
+    if (outputs.length === 0) return;
+
+    const isEarpiece = (label: string) => /\b(earpiece|receiver|handset|phone)\b/i.test(label);
+    const explicitSpeaker = outputs.find(
+      (d) => /\b(speaker|loudspeaker|speakerphone)\b/i.test(d.label || '') && !isEarpiece(d.label || '')
+    );
+    const defaultOutput = outputs.find((d) => d.deviceId === 'default' && !isEarpiece(d.label || ''));
+    const chosen = explicitSpeaker || defaultOutput;
+    if (chosen && chosen.deviceId) {
+      await sinkEl.setSinkId(chosen.deviceId);
+    }
+  } catch {
+    // Ignore sink-selection errors on restricted platforms
+  }
+}
+
+/**
+ * Extract a lightweight per-frame (33ms) normalized RMS amplitude envelope from a PCM16 WAV buffer
+ * so direct <audio playsinline> playback on iPhone/Android keeps accurate real-time lip-sync
+ * without attaching createMediaElementSource (which can re-route audio back to Web Audio / earpiece).
+ */
+function extractWavRmsEnvelope(bytes: Uint8Array, stepMs = 33): { samples: Float32Array; stepSec: number } | null {
+  try {
+    if (bytes.byteLength < 44) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    // Check "RIFF" and "WAVE"
+    if (view.getUint32(0, false) !== 0x52494646 || view.getUint32(8, false) !== 0x57415645) {
+      return null;
+    }
+    let offset = 12;
+    let audioFormat = 1;
+    let numChannels = 1;
+    let sampleRate = 24000;
+    let bitsPerSample = 16;
+    let dataOffset = -1;
+    let dataSize = 0;
+
+    while (offset + 8 <= bytes.byteLength) {
+      const chunkId = view.getUint32(offset, false);
+      const chunkSize = view.getUint32(offset + 4, true);
+      const bodyStart = offset + 8;
+      if (chunkId === 0x666d7420 && bodyStart + 16 <= bytes.byteLength) {
+        // "fmt "
+        audioFormat = view.getUint16(bodyStart, true);
+        numChannels = Math.max(1, view.getUint16(bodyStart + 2, true));
+        sampleRate = Math.max(8000, view.getUint32(bodyStart + 4, true));
+        bitsPerSample = view.getUint16(bodyStart + 14, true);
+      } else if (chunkId === 0x64617461) {
+        // "data"
+        dataOffset = bodyStart;
+        dataSize = Math.min(chunkSize, bytes.byteLength - bodyStart);
+        break;
+      }
+      offset = bodyStart + chunkSize + (chunkSize % 2);
+    }
+
+    if (audioFormat !== 1 || bitsPerSample !== 16 || dataOffset < 0 || dataSize <= 0) {
+      return null;
+    }
+
+    const bytesPerFrame = numChannels * 2;
+    const totalFrames = Math.floor(dataSize / bytesPerFrame);
+    const framesPerBucket = Math.max(1, Math.round((sampleRate * stepMs) / 1000));
+    const bucketCount = Math.max(1, Math.ceil(totalFrames / framesPerBucket));
+    const envelope = new Float32Array(bucketCount);
+
+    for (let b = 0; b < bucketCount; b++) {
+      const startFrame = b * framesPerBucket;
+      const endFrame = Math.min(totalFrames, startFrame + framesPerBucket);
+      let sumSq = 0;
+      let count = 0;
+      // Stride by 2 samples for speed while remaining visually identical at 30fps
+      for (let f = startFrame; f < endFrame; f += 2) {
+        const samplePos = dataOffset + f * bytesPerFrame;
+        if (samplePos + 2 > bytes.byteLength) break;
+        const s = view.getInt16(samplePos, true) / 32768;
+        sumSq += s * s;
+        count++;
+      }
+      envelope[b] = count > 0 ? Math.min(1, Math.sqrt(sumSq / count) * 4.2) : 0;
+    }
+
+    return { samples: envelope, stepSec: stepMs / 1000 };
+  } catch {
+    return null;
+  }
 }
 
 function downsampleFloat32(input: Float32Array, inputRate: number, targetRate = 16000): Float32Array {
@@ -119,12 +271,17 @@ export class HerbaVoiceEngine {
   private inputCtx: AudioContext | null = null;
   private outputCtx: AudioContext | null = null;
   private outputGain: GainNode | null = null;
+  private liveStreamDest: MediaStreamAudioDestinationNode | null = null;
+  private liveSpeakerEl: HTMLAudioElement | null = null;
+  private ttsAudioEl: HTMLAudioElement | null = null;
+  private speakerElementsUnlocked = false;
   private ttsCtx: AudioContext | null = null;
   private outputAnalyser: AnalyserNode | null = null;
   private inputAnalyser: AnalyserNode | null = null;
   private micStream: MediaStream | null = null;
   private processor: ScriptProcessorNode | null = null;
   private nextStartTime = 0;
+  private lastOutputEndedAt = 0;
   private activeSources: AudioBufferSourceNode[] = [];
   private activeTtsAudio: HTMLAudioElement | null = null;
   private activeTtsFetchAbort: AbortController | null = null;
@@ -147,6 +304,7 @@ export class HerbaVoiceEngine {
   private startSeq = 0;
   private lastStartOptions: VoiceStartOptions | null = null;
   private useTvSafeMic = false;
+  private useAndroidSpeakerSafeMic = false;
   private outputTranscriptBuffer = '';
   private userVoiceActive = false;
   private userSilenceFrames = 0;
@@ -162,9 +320,48 @@ export class HerbaVoiceEngine {
     this.callbacks = callbacks;
   }
 
-  /** Unlock and resume shared Web Audio contexts synchronously inside a user gesture */
+  /**
+   * Create/reuse a visually hidden <audio playsinline> element attached to document.body.
+   * Routing mobile playback through a DOM <audio playsinline> element causes iOS Safari and
+   * Android browsers to use the primary loudspeaker instead of the phone earpiece receiver.
+   */
+  private ensureSpeakerAudioElement(kind: 'live' | 'tts'): HTMLAudioElement | null {
+    if (typeof document === 'undefined') return null;
+    const existing = kind === 'live' ? this.liveSpeakerEl : this.ttsAudioEl;
+    if (existing) return existing;
+
+    const el = document.createElement('audio');
+    el.setAttribute('playsinline', '');
+    el.setAttribute('webkit-playsinline', '');
+    (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+    el.preload = 'auto';
+    el.autoplay = kind === 'live';
+    el.volume = 1;
+    el.muted = false;
+    el.setAttribute('aria-hidden', 'true');
+    el.style.position = 'fixed';
+    el.style.width = '1px';
+    el.style.height = '1px';
+    el.style.opacity = '0.001';
+    el.style.pointerEvents = 'none';
+    el.style.bottom = '0';
+    el.style.left = '0';
+    document.body.appendChild(el);
+
+    if (kind === 'live') {
+      this.liveSpeakerEl = el;
+    } else {
+      this.ttsAudioEl = el;
+    }
+    return el;
+  }
+
+  /** Unlock and resume shared Web Audio contexts & primary-speaker <audio> bridges synchronously inside a user gesture */
   public unlockAudio(): void {
     try {
+      // Keep iOS AudioSession in 'playback' mode outside Live Voice so primary loudspeaker is always used
+      setBrowserAudioSessionType(this.liveModeActive ? 'play-and-record' : 'playback');
+
       if (!this.ttsCtx || this.ttsCtx.state === 'closed') {
         const AudioCtx =
           window.AudioContext ||
@@ -181,6 +378,32 @@ export class HerbaVoiceEngine {
       }
       if (this.inputCtx && this.inputCtx.state === 'suspended') {
         void this.inputCtx.resume();
+      }
+
+      // Synchronously gesture-unlock hidden <audio playsinline> elements on mobile so later async play() succeeds
+      if (isMobileDevice() && !this.speakerElementsUnlocked) {
+        this.speakerElementsUnlocked = true;
+        const primeEl = (el: HTMLAudioElement | null) => {
+          if (!el || el.srcObject || (el === this.activeTtsAudio && !el.paused)) return;
+          try {
+            el.src = SILENT_WAV_DATA_URI;
+            const p = el.play();
+            if (p && typeof p.then === 'function') {
+              p.then(() => {
+                if (!el.srcObject && el !== this.activeTtsAudio) {
+                  el.pause();
+                }
+              }).catch(() => {
+                // Allow retry on next user tap if gesture was rejected
+                this.speakerElementsUnlocked = false;
+              });
+            }
+          } catch {
+            this.speakerElementsUnlocked = false;
+          }
+        };
+        primeEl(this.ensureSpeakerAudioElement('live'));
+        primeEl(this.ensureSpeakerAudioElement('tts'));
       }
     } catch {
       // ignore unlock errors on restricted environments
@@ -270,6 +493,9 @@ export class HerbaVoiceEngine {
   /** Mute/unmute Herba's speaker output independently of the microphone */
   public setSpeakerMuted(muted: boolean): void {
     this.isSpeakerMuted = muted;
+    if (this.liveSpeakerEl) {
+      this.liveSpeakerEl.muted = muted;
+    }
     if (this.outputGain && this.outputCtx) {
       this.outputGain.gain.setTargetAtTime(muted ? 0 : 1, this.outputCtx.currentTime, 0.02);
     }
@@ -467,14 +693,26 @@ export class HerbaVoiceEngine {
     this.callbacks.onStateChange('working', 'Connecting');
     this.unlockAudio();
 
-    // TV-Safe Mic Mode disables WebRTC voice-communication processing so Android & Smart TV
-    // browsers keep normal media audio routing instead of switching into phone-call/SCO mode.
+    const mobile = isMobileDevice();
+    const androidMobile = isAndroidMobileBrowser();
+
+    // Configure iOS AudioSession for duplex voice right before getUserMedia;
+    // paired with the <audio playsinline> MediaStream output bridge below, iOS routes to the primary loudspeaker.
+    setBrowserAudioSessionType('play-and-record');
+
+    // TV-Safe & Android Speaker-Safe Mic Mode disable WebRTC voice-communication processing so
+    // Android phones & Smart TVs stay in MODE_NORMAL (primary bottom loudspeaker at full media quality)
+    // instead of switching into MODE_IN_COMMUNICATION (tiny earpiece / phone-call audio).
+    // On iPhone (iOS), keep hardware VPIO echoCancellation: true so barge-in works naturally over the loudspeaker.
     const tvSafe =
       options.micInputMode === 'tv_safe' ||
       (options.micInputMode !== 'auto' ? false : isSmartTvOrAndroidTvBrowser());
+    const androidSpeakerSafe = androidMobile;
+    const disableWebRtcCallMode = tvSafe || androidSpeakerSafe;
     this.useTvSafeMic = tvSafe;
+    this.useAndroidSpeakerSafeMic = androidSpeakerSafe;
 
-    const audioConstraints: MediaTrackConstraints = tvSafe
+    const audioConstraints: MediaTrackConstraints = disableWebRtcCallMode
       ? {
           echoCancellation: false,
           noiseSuppression: false,
@@ -513,21 +751,20 @@ export class HerbaVoiceEngine {
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
 
     let inputCtx: AudioContext;
-    if (tvSafe) {
-      // Use native hardware sample rate in TV-Safe mode to avoid Android/Smart TV resampler conflicts
-      inputCtx = new AudioCtxCtor();
+    let outputCtx: AudioContext;
+    if (mobile || tvSafe) {
+      // CRITICAL for iPhone & Android: use a SINGLE shared native-sample-rate AudioContext (typically 48kHz).
+      // Forcing 16kHz/24kHz or running dual AudioContexts on iOS forces telephony/earpiece routing!
+      // downsampleFloat32() handles 48kHz->16kHz mic uplink and createBuffer(..., 24000) resamples playback cleanly.
+      const sharedCtx = new AudioCtxCtor();
+      inputCtx = sharedCtx;
+      outputCtx = sharedCtx;
     } else {
       try {
         inputCtx = new AudioCtxCtor({ sampleRate: 16000 });
       } catch {
         inputCtx = new AudioCtxCtor();
       }
-    }
-
-    let outputCtx: AudioContext;
-    if (tvSafe) {
-      outputCtx = new AudioCtxCtor();
-    } else {
       try {
         outputCtx = new AudioCtxCtor({ sampleRate: 24000 });
       } catch {
@@ -535,11 +772,15 @@ export class HerbaVoiceEngine {
       }
     }
 
-    await Promise.allSettled([inputCtx.resume(), outputCtx.resume()]);
+    if (inputCtx === outputCtx) {
+      await Promise.allSettled([inputCtx.resume()]);
+    } else {
+      await Promise.allSettled([inputCtx.resume(), outputCtx.resume()]);
+    }
 
     if (this.startSeq !== mySeq) {
       void inputCtx.close();
-      void outputCtx.close();
+      if (outputCtx !== inputCtx) void outputCtx.close();
       throw new Error('Voice start superseded');
     }
 
@@ -548,8 +789,53 @@ export class HerbaVoiceEngine {
 
     const outGain = outputCtx.createGain();
     outGain.gain.value = this.isSpeakerMuted ? 0 : 1;
-    outGain.connect(outputCtx.destination);
     this.outputGain = outGain;
+
+    // On mobile (iPhone & Android), route Web Audio output through a MediaStreamAudioDestinationNode
+    // into a gesture-unlocked <audio playsinline> element so the OS routes to the primary loudspeaker
+    // instead of the earpiece receiver. Automatically fall back to outputCtx.destination if unavailable.
+    let routedViaSpeakerEl = false;
+    if (mobile && typeof outputCtx.createMediaStreamDestination === 'function') {
+      const speakerEl = this.ensureSpeakerAudioElement('live');
+      if (speakerEl) {
+        try {
+          const streamDest = outputCtx.createMediaStreamDestination();
+          outGain.connect(streamDest);
+          this.liveStreamDest = streamDest;
+
+          speakerEl.pause();
+          speakerEl.removeAttribute('src');
+          speakerEl.srcObject = streamDest.stream;
+          speakerEl.setAttribute('playsinline', '');
+          (speakerEl as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+          speakerEl.volume = 1;
+          speakerEl.muted = this.isSpeakerMuted;
+          void preferPrimarySpeakerSink(speakerEl);
+          await speakerEl.play();
+          routedViaSpeakerEl = !speakerEl.paused;
+        } catch (err) {
+          console.warn('[HerbaVoice] Primary-speaker <audio> bridge fallback to AudioContext:', err);
+          if (this.liveStreamDest) {
+            try {
+              outGain.disconnect(this.liveStreamDest);
+            } catch {
+              // ignore
+            }
+            this.liveStreamDest = null;
+          }
+          try {
+            speakerEl.pause();
+            speakerEl.srcObject = null;
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+
+    if (!routedViaSpeakerEl) {
+      outGain.connect(outputCtx.destination);
+    }
 
     const outAnalyser = outputCtx.createAnalyser();
     outAnalyser.fftSize = 256;
@@ -779,9 +1065,27 @@ export class HerbaVoiceEngine {
       }
       const rms = Math.sqrt(sumSq / float32.length);
 
-      // Echo gate while Anbu is speaking (slightly firmer in TV-Safe mode since hardware AEC is off)
-      const echoGate = this.useTvSafeMic ? 0.055 : 0.028;
-      if (this.activeSources.length > 0 && !this.isSpeakerMuted && rms < echoGate) {
+      // Echo protection while Anbu is speaking:
+      // On Android Speaker-Safe / TV-Safe mode (hardware AEC disabled so Android uses primary loudspeaker),
+      // suppress speaker bleed during playback + a brief 320ms room-reverb tail so Anbu never self-interrupts.
+      const speakerSafeNoAec = this.useTvSafeMic || this.useAndroidSpeakerSafeMic;
+      const inReverbTail =
+        speakerSafeNoAec &&
+        !this.isSpeakerMuted &&
+        this.lastOutputEndedAt > 0 &&
+        Date.now() - this.lastOutputEndedAt < 320;
+      const isAnbuSpeakingNow = this.activeSources.length > 0 && !this.isSpeakerMuted;
+
+      if (speakerSafeNoAec && (isAnbuSpeakingNow || inReverbTail)) {
+        if (this.userVoiceActive) {
+          this.userVoiceActive = false;
+          this.callbacks.onUserSpeechActivity?.(false);
+        }
+        return;
+      }
+
+      const echoGate = 0.028;
+      if (isAnbuSpeakingNow && rms < echoGate) {
         if (this.userVoiceActive) {
           this.userVoiceActive = false;
           this.callbacks.onUserSpeechActivity?.(false);
@@ -790,7 +1094,7 @@ export class HerbaVoiceEngine {
       }
 
       // Automatic lightweight client-side Voice Activity Detection (VAD) for live UI feedback
-      const vadThreshold = this.useTvSafeMic ? 0.032 : 0.018;
+      const vadThreshold = speakerSafeNoAec ? 0.032 : 0.018;
       if (rms >= vadThreshold) {
         this.userSilenceFrames = 0;
         if (!this.userVoiceActive) {
@@ -819,6 +1123,9 @@ export class HerbaVoiceEngine {
     if (this.outputCtx.state === 'suspended') {
       void this.outputCtx.resume();
     }
+    if (this.liveSpeakerEl && this.liveSpeakerEl.srcObject && this.liveSpeakerEl.paused && !this.isSpeakerMuted) {
+      void this.liveSpeakerEl.play().catch(() => {});
+    }
     const floats = pcm16Base64ToFloat32(base64);
     const audioBuf = this.outputCtx.createBuffer(1, floats.length, 24000);
     audioBuf.copyToChannel(floats, 0);
@@ -835,8 +1142,11 @@ export class HerbaVoiceEngine {
     this.activeSources.push(src);
     src.onended = () => {
       this.activeSources = this.activeSources.filter((s) => s !== src);
-      if (this.activeSources.length === 0 && this.liveModeActive) {
-        this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
+      if (this.activeSources.length === 0) {
+        this.lastOutputEndedAt = Date.now();
+        if (this.liveModeActive) {
+          this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
+        }
       }
     };
   }
@@ -1104,6 +1414,9 @@ export class HerbaVoiceEngine {
     if (this.liveModeActive) {
       this.ignoreLiveAudioUntilNextTurn = true;
       this.interruptedAt = Date.now();
+    } else {
+      // Ensure iOS uses primary loudspeaker (and ignores mute switch) for TTS replies
+      setBrowserAudioSessionType('playback');
     }
 
     this.stopPlaybackOnly();
@@ -1221,6 +1534,11 @@ export class HerbaVoiceEngine {
       .trim();
     if (!cleanSpeech) return true;
 
+    if (!this.liveModeActive) {
+      // Ensure iOS uses primary loudspeaker (and ignores mute switch) for Lecture Time
+      setBrowserAudioSessionType('playback');
+    }
+
     this.stopPlaybackOnly();
     const token = ++this.speakToken;
 
@@ -1285,8 +1603,21 @@ export class HerbaVoiceEngine {
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
 
     this.unlockAudio();
-    const ctx = this.ttsCtx;
 
+    // On mobile (iPhone & Android), prefer direct <audio playsinline> playback over Web Audio
+    // AudioContext.destination so TTS & Lecture Time ALWAYS play through the primary bottom loudspeaker
+    // at full media volume (never earpiece, and bypassing the iPhone hardware mute switch).
+    if (isMobileDevice()) {
+      try {
+        await this.playWavViaSpeakerElement(bytes, resetStateOnEnd, token);
+        return;
+      } catch (err) {
+        if (this.speakToken !== token || this.isSpeakerMuted) return;
+        console.warn('[HerbaVoice] Mobile <audio playsinline> playback fallback to Web Audio:', err);
+      }
+    }
+
+    const ctx = this.ttsCtx;
     if (ctx) {
       try {
         if (ctx.state === 'suspended') {
@@ -1362,27 +1693,63 @@ export class HerbaVoiceEngine {
       return;
     }
 
-    // Fallback: HTMLAudioElement playback with animated lip-sync envelope & guaranteed cancel/watchdog cleanup
+    // Desktop fallback when AudioContext is suspended/unavailable
+    await this.playWavViaSpeakerElement(bytes, resetStateOnEnd, token);
+  }
+
+  /**
+   * Direct <audio playsinline> WAV playback with real PCM16 lip-sync envelope synced to currentTime.
+   * Uses the OS media/loudspeaker pipeline on iPhone & Android so audio never routes to the earpiece.
+   */
+  private async playWavViaSpeakerElement(
+    bytes: Uint8Array,
+    resetStateOnEnd: boolean,
+    token: number
+  ): Promise<void> {
+    if (this.speakToken !== token || this.isSpeakerMuted) return;
+
+    const envelope = extractWavRmsEnvelope(bytes, 33);
+
     await new Promise<void>((resolve, reject) => {
-      const blob = new Blob([bytes], { type: 'audio/wav' });
+      const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+        type: 'audio/wav',
+      });
       const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
+      const audio = this.ensureSpeakerAudioElement('tts') || new Audio();
+      audio.pause();
+      audio.srcObject = null;
+      audio.src = url;
+      audio.setAttribute('playsinline', '');
+      (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+      audio.volume = 1;
+      audio.muted = this.isSpeakerMuted;
+      audio.playbackRate = this.activeVoiceRate;
+      void preferPrimarySpeakerSink(audio);
       this.activeTtsAudio = audio;
 
       let done = false;
       const safetyTimer = window.setTimeout(() => {
         cleanup();
         resolve();
-      }, 45_000);
+      }, 90_000);
 
       const startTime = performance.now();
       this.synthEnvelopeTimer = window.setInterval(() => {
-        const t = (performance.now() - startTime) / 1000;
-        const env =
-          0.32 +
-          0.34 * Math.abs(Math.sin(t * 7.8)) +
-          0.22 * Math.abs(Math.sin(t * 13.4 + 0.9));
-        this.audioLevelRef.current = Math.min(1, env);
+        if (done) return;
+        if (envelope && Number.isFinite(audio.currentTime) && !audio.paused) {
+          const idx = Math.min(
+            envelope.samples.length - 1,
+            Math.max(0, Math.floor(audio.currentTime / envelope.stepSec))
+          );
+          this.audioLevelRef.current = envelope.samples[idx] ?? 0;
+        } else {
+          const t = (performance.now() - startTime) / 1000;
+          const env =
+            0.32 +
+            0.34 * Math.abs(Math.sin(t * 7.8)) +
+            0.22 * Math.abs(Math.sin(t * 13.4 + 0.9));
+          this.audioLevelRef.current = Math.min(1, env);
+        }
       }, 33);
 
       const cleanup = () => {
@@ -1605,17 +1972,32 @@ export class HerbaVoiceEngine {
       });
       this.micStream = null;
     }
-    if (this.inputCtx) {
-      void this.inputCtx.close();
-      this.inputCtx = null;
+    if (this.liveSpeakerEl) {
+      try {
+        this.liveSpeakerEl.pause();
+        this.liveSpeakerEl.srcObject = null;
+      } catch {
+        // ignore
+      }
     }
-    if (this.outputCtx) {
-      void this.outputCtx.close();
-      this.outputCtx = null;
+    this.liveStreamDest = null;
+    const inCtx = this.inputCtx;
+    const outCtx = this.outputCtx;
+    this.inputCtx = null;
+    this.outputCtx = null;
+    if (inCtx) {
+      void inCtx.close();
+    }
+    if (outCtx && outCtx !== inCtx) {
+      void outCtx.close();
     }
     this.outputGain = null;
     this.outputAnalyser = null;
     this.inputAnalyser = null;
+    this.useAndroidSpeakerSafeMic = false;
+    this.lastOutputEndedAt = 0;
+    // Restore iOS AudioSession back to primary-loudspeaker playback mode immediately after Live Voice ends
+    setBrowserAudioSessionType('playback');
     if (this.ws) {
       const sock = this.ws;
       this.ws = null;

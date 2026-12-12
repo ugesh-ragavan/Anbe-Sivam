@@ -243,6 +243,16 @@ export function saveLocalSivamWorkspace(db: SivamDatabase): void {
   }
 }
 
+export function createBlankCorePillars(): LifePillar[] {
+  return DEFAULT_CORE_PILLARS.map((core) => ({
+    ...core,
+    goals: [],
+    focusAreas: [...core.focusAreas],
+    archived: false,
+    isCore: true,
+  }));
+}
+
 export function clearLocalSivamEntries(current: SivamDatabase): SivamDatabase {
   const cleared: SivamDatabase = {
     ...current,
@@ -252,7 +262,7 @@ export function clearLocalSivamEntries(current: SivamDatabase): SivamDatabase {
     practiceSessions: [],
     nextSteps: [],
     userPersona: createEmptyUserPersona(),
-    pillars: mergeCorePillars(),
+    pillars: createBlankCorePillars(),
     rhythmTasks: [],
     dailyAnchors: DEFAULT_DAILY_ANCHORS.map((a) => ({ ...a, completedDates: [] })),
     resilienceReceipts: [],

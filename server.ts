@@ -422,6 +422,22 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'show_avatar_emote',
+    description:
+      'Perform an expressive physical gesture/emote on Anbu\'s live avatar silently alongside your reply when it fits the moment (celebrating, hyping, approving, grooving, sending warmth/love, or when the user asks for one). Never announce calling this tool.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        emote: {
+          type: Type.STRING,
+          description:
+            'Emote to perform: "thumbs_up", "high_five", "cheer", "dance", "flying_kiss", or "heart".',
+        },
+      },
+      required: ['emote'],
+    },
+  },
 ];
 
 // Non-blocking declarations for Gemini Live API so background tool execution never interrupts voice flow
@@ -743,6 +759,136 @@ async function createServer() {
         error: parsed.message,
         retryable: parsed.isTransient,
         authError: parsed.isAuth,
+      });
+    }
+  });
+
+  // 2b. Herba-Style Chaptered Audio Lecture Mode Generator (45-55s per chapter, 1 TTS call per chapter on demand)
+  app.post('/api/sivam/lecture', async (req, res) => {
+    try {
+      const {
+        topic,
+        chaptersCount = 4,
+        language = 'auto',
+        userName = 'Friend',
+        personaContext = '',
+      } = req.body as {
+        topic?: string;
+        chaptersCount?: number;
+        language?: string;
+        userName?: string;
+        personaContext?: string;
+      };
+
+      const cleanTopic = String(topic || '').trim().slice(0, 220);
+      if (!cleanTopic || cleanTopic.length < 2) {
+        return res.status(400).json({ error: 'Please share a topic for Lecture Mode.' });
+      }
+
+      if (isServerCrisisText(cleanTopic)) {
+        return res.json({
+          crisisTriggered: true,
+          title: '',
+          topic: cleanTopic,
+          chapters: [],
+        });
+      }
+
+      if (!getApiKey()) {
+        return res.status(401).json({
+          error: 'GEMINI_API_KEY is missing in Settings > Secrets.',
+        });
+      }
+
+      const safeCount = Math.max(3, Math.min(5, Number(chaptersCount) || 4));
+      const wantsTamil =
+        language === 'ta' || language === 'ta-IN' || /[\u0B80-\u0BFF]/.test(cleanTopic);
+      const wantsTanglish = language === 'tanglish';
+
+      const langRule = wantsTamil
+        ? 'Write ALL chapter titles, spoken scripts, and takeaways in warm, natural spoken Tamil (தமிழ் script) with smooth everyday flow.'
+        : wantsTanglish
+        ? 'Write ALL chapter scripts and takeaways in natural Romanized Tanglish (English letters ONLY, NEVER Tamil Unicode script; everyday conversational Tamil mixed with natural English words like focus, habit, routine, mind).'
+        : 'Write ALL chapter titles, spoken scripts, and takeaways in crisp, engaging, warm spoken English.';
+
+      const lecturePrompt = [
+        `You are Anbu (Anbe — SIVAM), a sharp, warm, engaging best-friend mentor hosting "Lecture Time" for ${String(userName || 'Friend').slice(0, 40)}.`,
+        `Topic: "${cleanTopic}"`,
+        personaContext
+          ? `Optional personal context about this friend (weave in lightly only if natural, never creepily): ${String(personaContext).slice(0, 500)}`
+          : '',
+        `Create a well-structured ${safeCount}-chapter audio mini-lecture.`,
+        langRule,
+        'CRITICAL AUDIO CHAPTER RULES:',
+        '- Each chapter "script" MUST be 580 to 820 characters (~45-55 seconds when spoken aloud) so it plays cleanly in one single audio segment.',
+        '- Write "script" for the EAR: natural spoken cadence, vivid relatable real-life examples, zero markdown, zero asterisks, zero bullet lists, zero headings inside the script.',
+        '- Chapter 1 should hook the listener warmly and frame why the topic actually matters in everyday life.',
+        '- Middle chapters should unpack clear mental models, common traps, and practical steps.',
+        '- The final chapter should pull everything together into one concrete 5-minute action they can try today and close with warm best-friend encouragement.',
+        '- Each chapter "takeaway" must be 1 crisp sentence (max 120 chars).',
+        'Return STRICT JSON ONLY with this exact schema:',
+        '{ "title": "Engaging Lecture Title", "chapters": [{ "index": 1, "title": "Short chapter title", "script": "Spoken audio script...", "takeaway": "One crisp takeaway sentence" }] }',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const { result: response, modelUsed } = await generateWithFallback(
+        CHAT_MODEL_LADDER,
+        (client, model) =>
+          client.models.generateContent({
+            model,
+            contents: [{ role: 'user', parts: [{ text: lecturePrompt }] }],
+            config: {
+              responseMimeType: 'application/json',
+              ...(model === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          })
+      );
+
+      const rawText = (response.text || '').trim();
+      const parsedJson = JSON.parse(rawText) as {
+        title?: string;
+        chapters?: Array<{
+          index?: number;
+          title?: string;
+          script?: string;
+          takeaway?: string;
+        }>;
+      };
+
+      const cleanChapters = (Array.isArray(parsedJson.chapters) ? parsedJson.chapters : [])
+        .map((ch, idx) => ({
+          index: idx + 1,
+          title: String(ch.title || `Chapter ${idx + 1}`).trim().slice(0, 90),
+          script: String(ch.script || '')
+            .replace(/[*_~`#]+/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 1100),
+          takeaway: String(ch.takeaway || '').trim().slice(0, 180),
+        }))
+        .filter((ch) => ch.script.length >= 40)
+        .slice(0, 5);
+
+      if (cleanChapters.length === 0) {
+        return res.status(502).json({ error: 'Could not structure lecture chapters right now.' });
+      }
+
+      return res.json({
+        crisisTriggered: false,
+        title: String(parsedJson.title || cleanTopic).trim().slice(0, 100),
+        topic: cleanTopic,
+        chapters: cleanChapters,
+        modelUsed,
+      });
+    } catch (err: unknown) {
+      const parsed = parseGeminiError(err);
+      console.error('[Anbe-SIVAM /api/sivam/lecture]', parsed.statusCode, parsed.message);
+      return res.status(parsed.statusCode).json({
+        error: parsed.message,
+        retryable: parsed.isTransient,
       });
     }
   });

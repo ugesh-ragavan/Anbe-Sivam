@@ -1,6 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AvatarAnimationState, AvatarEmotion, AvatarStyle, HerbaState, SivamMoodMode } from '../types';
+import type {
+  AvatarAnimationState,
+  AvatarEmoteEvent,
+  AvatarEmotion,
+  AvatarStyle,
+  HerbaState,
+  SivamMoodMode,
+} from '../types';
 import { SivamRiveAvatar } from './SivamRiveAvatar';
+import {
+  AVATAR_EMOTE_DURATIONS_MS,
+  computeAvatarEmoteMotion,
+  paintAvatarEmoteOverlay,
+} from './avatarEmotes';
 
 const PALETTE = {
   AQUA_TEAL: '#F8F4EC',
@@ -168,6 +180,7 @@ export interface HerbaAvatarProps {
   glbUrl?: string;
   audioLevelRef?: React.MutableRefObject<number>;
   previewTalkNonce?: number;
+  activeEmote?: AvatarEmoteEvent | null;
   size?: number;
   responsive?: boolean;
   className?: string;
@@ -196,6 +209,7 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
   micMuted = false,
   voiceMuted = false,
   audioLevelRef,
+  activeEmote = null,
   size = 300,
   responsive = false,
   className = '',
@@ -207,6 +221,27 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
   const renderSizeRef = useRef<number>(initialSize);
   const propsRef = useRef({ state, statusDetail, style, emotion, micMuted, voiceMuted });
   propsRef.current = { state, statusDetail, style, emotion, micMuted, voiceMuted };
+  const emotePlaybackRef = useRef<{
+    type: AvatarEmoteEvent['type'];
+    startedAt: number;
+    durationMs: number;
+  } | null>(null);
+  const lastEmoteNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!activeEmote) {
+      emotePlaybackRef.current = null;
+      return;
+    }
+    if (activeEmote.nonce !== lastEmoteNonceRef.current) {
+      lastEmoteNonceRef.current = activeEmote.nonce;
+      emotePlaybackRef.current = {
+        type: activeEmote.type,
+        startedAt: performance.now(),
+        durationMs: activeEmote.durationMs || AVATAR_EMOTE_DURATIONS_MS[activeEmote.type],
+      };
+    }
+  }, [activeEmote]);
 
   useEffect(() => {
     if (!responsive) {
@@ -1353,19 +1388,49 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
       ctx.stroke();
       ctx.restore();
 
-      // 3. Selected Stylized Buddy Avatar
-      const dcx = cx + sim.danceX * r;
-      const dcy = cy + sim.danceY * r;
+      // 3. Selected Stylized Buddy Avatar (with Expressive Emote Motion & Overlay)
+      const curEmote = emotePlaybackRef.current;
+      let activeEmoteType: AvatarEmoteEvent['type'] | null = null;
+      let emoteProgress = 0;
+      if (curEmote) {
+        const p = (now - curEmote.startedAt) / curEmote.durationMs;
+        if (p >= 0 && p < 1) {
+          activeEmoteType = curEmote.type;
+          emoteProgress = p;
+        } else if (p >= 1) {
+          emotePlaybackRef.current = null;
+        }
+      }
+      const motion = computeAvatarEmoteMotion(activeEmoteType, emoteProgress, sim.t, prefersReduced);
+      const effectiveEmo: AvatarEmotion =
+        activeEmoteType === 'dance'
+          ? 'dance'
+          : activeEmoteType === 'cheer' || activeEmoteType === 'high_five'
+          ? 'excited'
+          : activeEmoteType === 'thumbs_up'
+          ? 'happy'
+          : activeEmoteType === 'heart' || activeEmoteType === 'flying_kiss'
+          ? 'caring'
+          : activeEmo;
+
+      const dcx = cx + (sim.danceX + motion.dx) * r;
+      const dcy = cy + (sim.danceY + motion.dy) * r;
+      ctx.save();
+      ctx.translate(dcx, dcy);
+      if (motion.rotRad !== 0) ctx.rotate(motion.rotRad);
+      if (motion.scaleX !== 1 || motion.scaleY !== 1) {
+        ctx.scale(motion.scaleX, motion.scaleY);
+      }
       if (avStyle === 'handsome_boy') {
         paintHandsomeBoy(
           ctx,
-          dcx,
-          dcy,
+          0,
+          0,
           r,
           meta.pri,
           meta.acc,
           sim,
-          activeEmo,
+          effectiveEmo,
           speaking,
           sim.earCover,
           effectiveVoiceMuted
@@ -1373,13 +1438,13 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
       } else if (avStyle === 'cute_robot') {
         paintCuteRobot(
           ctx,
-          dcx,
-          dcy,
+          0,
+          0,
           r,
           meta.pri,
           meta.acc,
           sim,
-          activeEmo,
+          effectiveEmo,
           speaking,
           sim.earCover,
           effectiveVoiceMuted
@@ -1387,29 +1452,43 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
       } else if (avStyle === 'holo_blob') {
         paintHoloBlob(
           ctx,
-          dcx,
-          dcy,
+          0,
+          0,
           r,
           meta.pri,
           meta.acc,
           sim,
-          activeEmo,
+          effectiveEmo,
           sim.earCover,
           effectiveVoiceMuted
         );
       } else {
         paintMinimalBoy(
           ctx,
-          dcx,
-          dcy,
+          0,
+          0,
           r,
           meta.pri,
           meta.acc,
           sim,
-          activeEmo,
+          effectiveEmo,
           speaking,
           sim.earCover,
           effectiveVoiceMuted
+        );
+      }
+      ctx.restore();
+
+      if (activeEmoteType) {
+        paintAvatarEmoteOverlay(
+          ctx,
+          cx + motion.dx * r * 0.5,
+          cy + motion.dy * r * 0.5,
+          r,
+          activeEmoteType,
+          emoteProgress,
+          sim.t,
+          prefersReduced
         );
       }
 
@@ -1492,6 +1571,7 @@ export const HerbaAvatar: React.FC<HerbaAvatarProps> = (props) => {
         rivUrl={props.rivUrl || ''}
         audioLevelRef={props.audioLevelRef}
         previewTalkNonce={props.previewTalkNonce}
+        activeEmote={props.activeEmote}
         className={props.className}
       />
     );

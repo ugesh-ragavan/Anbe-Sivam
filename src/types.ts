@@ -59,6 +59,57 @@ export type AvatarEmotion =
   | 'calm'
   | 'sleepy';
 
+export type AvatarEmoteType =
+  | 'thumbs_up'
+  | 'high_five'
+  | 'cheer'
+  | 'dance'
+  | 'flying_kiss'
+  | 'heart'
+  | 'thinking'
+  | 'laugh'
+  | 'rps_countdown'
+  | 'rps_stone'
+  | 'rps_paper'
+  | 'rps_scissors';
+
+export interface AvatarEmoteEvent {
+  type: AvatarEmoteType;
+  nonce: number;
+  durationMs?: number;
+}
+
+export interface LectureChapter {
+  index: number;
+  title: string;
+  script: string;
+  takeaway: string;
+}
+
+export interface LectureSession {
+  id: string;
+  topic: string;
+  title: string;
+  chapters: LectureChapter[];
+  currentIndex: number;
+  status: 'loading' | 'playing' | 'paused' | 'completed';
+  error?: string;
+}
+
+export type GameTimePresetId =
+  | 'xo'
+  | 'charades'
+  | 'guess_movie'
+  | 'find_word'
+  | 'rps'
+  | 'custom';
+
+export interface GameTimeSession {
+  active: boolean;
+  gameId: GameTimePresetId | null;
+  customGameName?: string;
+}
+
 export type MoodEmotion =
   | 'calm'
   | 'grateful'

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Rive, type StateMachineInput } from '@rive-app/canvas';
-import type { AssistantState, AvatarAnimationState, AvatarEmotion } from '../types';
+import type { AssistantState, AvatarAnimationState, AvatarEmoteEvent, AvatarEmotion } from '../types';
 import {
   createSivamStateMachineRuntime,
   resolveCompanionAnimationState,
@@ -12,6 +12,11 @@ import {
   type SivamStateMachineInputs,
 } from '../avatarRive/sivamStateMachine';
 import { paintSivam2D, paintSivamCurly2D, type Sivam2DVariant } from './sivam2dCharacter';
+import {
+  AVATAR_EMOTE_DURATIONS_MS,
+  computeAvatarEmoteMotion,
+  paintAvatarEmoteOverlay,
+} from './avatarEmotes';
 
 export { resolveCompanionAnimationState as resolveAvatarAnimationState };
 
@@ -28,6 +33,7 @@ export interface SivamRiveAvatarProps {
   rivUrl?: string;
   audioLevelRef?: React.MutableRefObject<number>;
   previewTalkNonce?: number;
+  activeEmote?: AvatarEmoteEvent | null;
   className?: string;
 }
 
@@ -57,6 +63,7 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
   rivUrl = '',
   audioLevelRef,
   previewTalkNonce = 0,
+  activeEmote = null,
   className = '',
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -72,6 +79,12 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
   const pointerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const demoSpeechUntilRef = useRef<number>(0);
   const demoSpeechStartRef = useRef<number>(0);
+  const emotePlaybackRef = useRef<{
+    type: AvatarEmoteEvent['type'];
+    startedAt: number;
+    durationMs: number;
+  } | null>(null);
+  const lastEmoteNonceRef = useRef<number>(0);
 
   // Rive State Machine input references (active when a custom .riv file is loaded)
   const riveInputsRef = useRef<{
@@ -118,6 +131,22 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
       demoSpeechUntilRef.current = now + 3000;
     }
   }, [previewTalkNonce]);
+
+  // Start timed 60fps emote playback whenever a new activeEmote event fires
+  useEffect(() => {
+    if (!activeEmote) {
+      emotePlaybackRef.current = null;
+      return;
+    }
+    if (activeEmote.nonce !== lastEmoteNonceRef.current) {
+      lastEmoteNonceRef.current = activeEmote.nonce;
+      emotePlaybackRef.current = {
+        type: activeEmote.type,
+        startedAt: performance.now(),
+        durationMs: activeEmote.durationMs || AVATAR_EMOTE_DURATIONS_MS[activeEmote.type],
+      };
+    }
+  }, [activeEmote]);
 
   // Responsive stage sizing so the floating HerbaRAJ-style avatar fills hero stages cleanly without clipping
   useEffect(() => {
@@ -424,12 +453,49 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
             ctx.stroke();
             ctx.restore();
 
-            // 3. Background-Free Floating 2D Character (Wavy or Curly variant)
+            // 3. Background-Free Floating 2D Character (Wavy or Curly variant) with Expressive Emote Motion
+            const curEmote = emotePlaybackRef.current;
+            let activeEmoteType: AvatarEmoteEvent['type'] | null = null;
+            let emoteProgress = 0;
+            if (curEmote && !isPaused) {
+              const p = (now - curEmote.startedAt) / curEmote.durationMs;
+              if (p >= 0 && p < 1) {
+                activeEmoteType = curEmote.type;
+                emoteProgress = p;
+              } else if (p >= 1) {
+                emotePlaybackRef.current = null;
+              }
+            }
+
+            const motion = computeAvatarEmoteMotion(
+              activeEmoteType,
+              emoteProgress,
+              tSec,
+              isReduced || isPaused
+            );
+
+            const effectiveEmoteEmotion: AvatarEmotion =
+              activeEmoteType === 'dance'
+                ? 'dance'
+                : activeEmoteType === 'cheer' || activeEmoteType === 'high_five'
+                ? 'excited'
+                : activeEmoteType === 'thumbs_up'
+                ? 'happy'
+                : activeEmoteType === 'heart' || activeEmoteType === 'flying_kiss'
+                ? 'caring'
+                : emotion;
+
             const paintFn = propsRef.current.variant === 'curly' ? paintSivamCurly2D : paintSivam2D;
+            ctx.save();
+            ctx.translate(cx + motion.dx * r, cy + motion.dy * r);
+            if (motion.rotRad !== 0) ctx.rotate(motion.rotRad);
+            if (motion.scaleX !== 1 || motion.scaleY !== 1) {
+              ctx.scale(motion.scaleX, motion.scaleY);
+            }
             paintFn(
               ctx,
-              cx,
-              cy,
+              0,
+              0,
               r,
               '#E9DCC8',
               {
@@ -443,12 +509,27 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
                 bob: pose.breath * 0.016,
                 earCover: Math.max(pose.micMutedCover, isMicMuted ? 1 : 0),
               },
-              emotion,
+              effectiveEmoteEmotion,
               curMood,
               isSpeaking,
               Boolean(isVoiceMuted),
               isReduced || isPaused
             );
+            ctx.restore();
+
+            // 4. Expressive Vector Emote Hand & Particle Overlay (thumbs_up, high_five, cheer, dance, flying_kiss, heart)
+            if (activeEmoteType) {
+              paintAvatarEmoteOverlay(
+                ctx,
+                cx + motion.dx * r * 0.5,
+                cy + motion.dy * r * 0.5,
+                r,
+                activeEmoteType,
+                emoteProgress,
+                tSec,
+                isReduced || isPaused
+              );
+            }
             ctx.restore();
           }
         }

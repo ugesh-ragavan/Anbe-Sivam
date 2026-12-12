@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { MemoryCategory, MemoryItem, SivamDatabase } from '../types';
+import { hasUserPersonaContent } from '../services/localWorkspace';
 
 export interface PrivacyMemoryPageProps {
   db: SivamDatabase;
@@ -49,9 +50,12 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
   const [editCategory, setEditCategory] = useState<MemoryCategory>('preference');
 
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
+  const [forgetBusy, setForgetBusy] = useState(false);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const hasMemoriesOrPersona =
+    db.memories.length > 0 || hasUserPersonaContent(db.userPersona);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,24 +145,33 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
               </p>
             </div>
 
-            {db.memories.length > 0 && (
+            {hasMemoriesOrPersona && (
               <div>
                 {confirmForgetAll ? (
                   <div className="inline-flex items-center gap-2">
-                    <span className="text-xs text-crisis-red font-medium">Forget all memories?</span>
+                    <span className="text-xs text-crisis-red font-medium">Forget all memories &amp; profile?</span>
                     <button
                       type="button"
+                      disabled={forgetBusy}
                       onClick={async () => {
-                        await onForgetAllMemories();
-                        setConfirmForgetAll(false);
-                        setStatusMessage('All saved memories have been forgotten.');
+                        setForgetBusy(true);
+                        try {
+                          await onForgetAllMemories();
+                          setConfirmForgetAll(false);
+                          setStatusMessage('All saved memories and personal profile have been forgotten.');
+                        } catch {
+                          setStatusMessage('Could not clear memories. Please try again.');
+                        } finally {
+                          setForgetBusy(false);
+                        }
                       }}
-                      className="rounded-lg bg-crisis-red text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                      className="rounded-lg bg-crisis-red text-white px-3 py-1.5 text-xs font-semibold disabled:opacity-60 cursor-pointer"
                     >
-                      Yes, forget all
+                      {forgetBusy ? 'Forgetting…' : 'Yes, forget all'}
                     </button>
                     <button
                       type="button"
+                      disabled={forgetBusy}
                       onClick={() => setConfirmForgetAll(false)}
                       className="rounded-lg border border-sanctuary-border px-2.5 py-1.5 text-xs text-sanctuary-muted cursor-pointer"
                     >
@@ -319,7 +332,11 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
               </div>
               <button
                 type="button"
-                onClick={onExportAllData}
+                onClick={() => {
+                  onExportAllData();
+                  setStatusMessage('JSON export downloaded.');
+                  window.setTimeout(() => setStatusMessage(null), 2600);
+                }}
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-sanctuary-deep text-sanctuary-dew px-4 py-2.5 text-xs font-semibold hover:bg-sanctuary-surface transition cursor-pointer"
               >
                 <Download className="w-4 h-4" />

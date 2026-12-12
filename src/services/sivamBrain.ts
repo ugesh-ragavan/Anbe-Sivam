@@ -1,4 +1,5 @@
 import type {
+  AvatarEmoteType,
   AvatarStyle,
   ChatImageAttachment,
   CompanionMode,
@@ -6,6 +7,7 @@ import type {
   CopingExercise,
   FocusSprintSession,
   JournalEntry,
+  LectureChapter,
   LifePillar,
   MemoryCategory,
   MemoryItem,
@@ -24,6 +26,7 @@ import type {
   UserPersonaFile,
   UserPersonaSection,
 } from '../types';
+import { normalizeAvatarEmote } from '../components/avatarEmotes';
 import { COPING_EXERCISES, findExerciseByIdOrQuery, MOOD_EMOTIONS } from '../data/exercises';
 import {
   buildLifeSnapshot,
@@ -72,9 +75,20 @@ export function buildSivamSystemPrompt(params: {
   recentTranscript?: TranscriptEntry[];
   personaMood?: SivamMoodMode;
   feelingPreset?: UserFeelingPreset;
+  activeGameName?: string | null;
+  justResetBlankSlate?: boolean;
 }): string {
-  const { db, mode, activeExercise, recentTranscript, personaMood = 0, feelingPreset = 'auto' } = params;
-  const userName = db.profile.name || 'Friend';
+  const {
+    db,
+    mode,
+    activeExercise,
+    recentTranscript,
+    personaMood = 0,
+    feelingPreset = 'auto',
+    activeGameName = null,
+    justResetBlankSlate = false,
+  } = params;
+  const userName = justResetBlankSlate ? 'Friend' : db.profile.name || 'Friend';
   const convMode = db.settings.conversationMode || (db.settings.speechLanguage === 'ta-IN' ? 'ta' : 'auto');
   const calibration = db.settings.personaCalibration || DEFAULT_PERSONA_CALIBRATION;
 
@@ -112,7 +126,15 @@ export function buildSivamSystemPrompt(params: {
         ].join('\n');
 
   const memoryBlock: string[] = [];
-  if (db.settings.memoryEnabled && db.memories.length > 0) {
+  if (justResetBlankSlate) {
+    memoryBlock.push('[FRESH BLANK SLATE — MEMORY WAS JUST COMPLETELY WIPED]');
+    memoryBlock.push(
+      '- Your entire memory and history were JUST wiped clean moments ago! You genuinely do NOT know this user\'s past, preferences, goals, or inside jokes yet.'
+    );
+    memoryBlock.push(
+      '- Be playfully self-aware about waking up with a totally fresh empty slate (like coming out of brief memory loss and realizing you are Anbu starting brand new), and get to know them from scratch!'
+    );
+  } else if (db.settings.memoryEnabled && db.memories.length > 0) {
     memoryBlock.push('[USER-CONTROLLED CORE MEMORY LEDGER — ENABLED]');
     const orderedMemories = [...db.memories].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
     orderedMemories.slice(0, 22).forEach((m) => {
@@ -282,7 +304,16 @@ export function buildSivamSystemPrompt(params: {
     '- log_win_or_memory(category, content, pillar, memory_type?): Save proud wins to Win Wall ("win") or remember personal details ("memory").',
     '- get_life_snapshot(): Pull real-time quests, goals, pillar pulses, streak, and Win Wall.',
     '- start_focus_sprint(task_title, pillar, duration_minutes): Launch an interactive 10-minute Focus Sprint timer.',
+    '- show_avatar_emote(emote): Silently perform an expressive visual gesture on your live avatar ("thumbs_up", "high_five", "cheer", "dance", "flying_kiss", or "heart") when celebrating, hyping, approving, grooving, sending affection/warmth, or when the user asks for one. Never announce calling this tool.',
     '- log_mood_checkin / save_journal_entry / offer_small_next_step / start_coping_exercise / forget_user_memory / navigate_to_section / update_companion_settings.',
+    '',
+    '[GAME TIME MODE — 2-PLAYER FUN WITH ANBU]',
+    ...(activeGameName
+      ? [`- CURRENTLY PLAYING GAME: "${activeGameName}". Stay playful, fair, snappy, track the score clearly, and react with show_avatar_emote on big moments!`]
+      : []),
+    '- If the user switches to Game Time or asks to play a game without naming one, suggest quick 2-player favorites you can play right now: X/O (Tic-Tac-Toe), Dumb Charades, Guess the Movie, Find a Word (Word Chain / Unscramble), Rock Paper Scissors, 20 Questions, or Hand Cricket.',
+    '- If the user names a game you know well, jump right in with energy and take Turn 1 (or ask them to make their move).',
+    '- CRITICAL: If the user names a game you are NOT familiar with (or a local/custom/house-rules game), NEVER fake or guess the rules! Warmly ask the user to teach you how to play in 1-2 quick lines (how turns work and how someone wins), confirm you got it, and then play faithfully turn-by-turn!',
     '',
     ...userPersonaBlock,
     '',
@@ -380,6 +411,7 @@ export interface SivamToolContext {
     summary?: string;
     action?: 'add' | 'remove';
   }) => Promise<UserPersonaFile>;
+  onTriggerEmote?: (emote: AvatarEmoteType) => void;
   onNavigate: (page: NavPage) => void;
   onUpdateSettings: (patch: Partial<CompanionSettings>) => void;
 }
@@ -872,6 +904,18 @@ export async function executeSivamTool(
         };
       }
       return { ok: false, error: 'User persona handler unavailable.' };
+    }
+
+    case 'show_avatar_emote': {
+      const emote = normalizeAvatarEmote(args.emote);
+      if (!emote) {
+        return {
+          ok: false,
+          error: 'Supported emotes: thumbs_up, high_five, cheer, dance, flying_kiss, heart.',
+        };
+      }
+      ctx.onTriggerEmote?.(emote);
+      return { ok: true, emote };
     }
 
     default:
@@ -1395,4 +1439,86 @@ export async function requestWeeklyHighlight(payload: {
     linkedPillars: [payload.pillars[0]?.id || 'mind'],
   };
 }
+
+export async function generateAnbuLecture(payload: {
+  topic: string;
+  chaptersCount?: number;
+  language?: string;
+  userName?: string;
+  personaContext?: string;
+  signal?: AbortSignal;
+}): Promise<{
+  crisisTriggered?: boolean;
+  title: string;
+  topic: string;
+  chapters: LectureChapter[];
+}> {
+  const cleanTopic = payload.topic.trim();
+  const safeCount = Math.max(3, Math.min(5, payload.chaptersCount || 4));
+  try {
+    const res = await fetch('/api/sivam/lecture', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: payload.signal,
+      body: JSON.stringify({
+        topic: cleanTopic,
+        chaptersCount: safeCount,
+        language: payload.language || 'auto',
+        userName: payload.userName || 'Friend',
+        personaContext: payload.personaContext || '',
+      }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        crisisTriggered?: boolean;
+        title?: string;
+        topic?: string;
+        chapters?: LectureChapter[];
+      };
+      if (data.crisisTriggered) {
+        return { crisisTriggered: true, title: '', topic: cleanTopic, chapters: [] };
+      }
+      if (Array.isArray(data.chapters) && data.chapters.length > 0) {
+        return {
+          title: data.title || cleanTopic,
+          topic: data.topic || cleanTopic,
+          chapters: data.chapters,
+        };
+      }
+    }
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      throw err;
+    }
+  }
+
+  // Graceful local fallback chapters if offline/rate-limited so Lecture Mode never stalls
+  const namePrefix =
+    payload.userName && payload.userName !== 'Friend' ? `${payload.userName}, ` : '';
+  return {
+    title: cleanTopic,
+    topic: cleanTopic,
+    chapters: [
+      {
+        index: 1,
+        title: `Why ${cleanTopic} actually matters`,
+        script: `Hey ${namePrefix}let us slow down for a couple minutes and actually unpack ${cleanTopic} together. Most people only think about this when they are already stressed or stuck, which makes it feel ten times heavier than it really is. When you zoom out and look at it calmly, you notice it is rarely about superhuman willpower. It is about building one small pattern that works on your ordinary low-energy days too.`,
+        takeaway: `Look at ${cleanTopic} as a repeatable low-friction system, not a test of willpower.`,
+      },
+      {
+        index: 2,
+        title: 'The hidden trap that trips people up',
+        script: `Here is the sneaky trap with ${cleanTopic}: trying to go from zero to one hundred overnight. That all-or-nothing mindset feels exciting for twenty-four hours, and then one messy day makes you feel like you failed. Real progress is way quieter than that. Even a slightly sloppy ten-minute effort keeps the thread alive and trains your brain to trust your own follow-through.`,
+        takeaway: 'Consistency at 60% effort beats perfection that collapses after two days.',
+      },
+      {
+        index: 3,
+        title: 'One tiny move you can try today',
+        script: `So before we wrap this mini-lecture on ${cleanTopic}, pick just one ridiculously small next move you can finish in five minutes today. Not the whole mountain, just the very first step. Once you do that, tell me how it felt so we can celebrate the momentum and keep building from real wins.`,
+        takeaway: 'Choose one 5-minute action today to turn insight into real momentum.',
+      },
+    ],
+  };
+}
+
 

@@ -64,6 +64,16 @@ export interface AnbuQuickPulse {
 
 export const ANBU_QUICK_PULSES: AnbuQuickPulse[] = [
   {
+    label: 'Lecture time',
+    targetMood: 0,
+    hint: 'Chapter-by-chapter audio deep dive on any topic',
+  },
+  {
+    label: 'Game time',
+    targetMood: 2,
+    hint: 'Play X/O, Dumb Charades, Guess the Movie, Find a Word & more with Anbu',
+  },
+  {
     label: 'Am I doing good?',
     targetMood: 2,
     hint: 'Real proof from your My Life & Story wins',

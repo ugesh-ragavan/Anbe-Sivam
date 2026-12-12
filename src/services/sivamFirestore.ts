@@ -767,23 +767,77 @@ export async function appendMessageCloud(uid: string, entry: TranscriptEntry): P
   }
 }
 
-export async function deleteAllUserDataCloud(uid: string): Promise<void> {
+async function deleteSubcollectionDocsCloud(uid: string, sub: string): Promise<number> {
+  let deleted = 0;
+  for (let round = 0; round < 20; round++) {
+    const q = query(collection(firestoreDb, 'users', uid, sub), where('ownerId', '==', uid), limit(250));
+    const snap = await getDocs(q);
+    if (snap.empty) break;
+    const batch = writeBatch(firestoreDb);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    deleted += snap.docs.length;
+    if (snap.docs.length < 250) break;
+  }
+  return deleted;
+}
+
+export async function clearMessagesCloud(
+  uid: string
+): Promise<{ deletedCount: number; error?: string }> {
+  try {
+    const deletedCount = await deleteSubcollectionDocsCloud(uid, 'messages');
+    return { deletedCount };
+  } catch (err) {
+    console.warn('[SIVAM] clearMessagesCloud failed', err);
+    return {
+      deletedCount: 0,
+      error: err instanceof Error ? err.message : 'Could not clear cloud messages.',
+    };
+  }
+}
+
+export async function clearAllMemoriesCloud(
+  uid: string
+): Promise<{ deletedCount: number; error?: string }> {
+  let deletedCount = 0;
+  let error: string | undefined;
+  try {
+    deletedCount = await deleteSubcollectionDocsCloud(uid, 'memories');
+  } catch (err) {
+    console.warn('[SIVAM] clearAllMemoriesCloud memories wipe failed', err);
+    error = err instanceof Error ? err.message : 'Could not clear cloud memories.';
+  }
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'));
+  } catch {
+    // Ignore if userPersona/profile doc does not exist
+  }
+  return { deletedCount, error };
+}
+
+export async function deleteAllUserDataCloud(
+  uid: string
+): Promise<{ deletedCount: number; errors: string[] }> {
   const subcollections = ['memories', 'moodCheckIns', 'journalEntries', 'practiceSessions', 'messages'];
+  let deletedCount = 0;
+  const errors: string[] = [];
+
   for (const sub of subcollections) {
-    const colPath = `users/${uid}/${sub}`;
     try {
-      const q = query(collection(firestoreDb, 'users', uid, sub), where('ownerId', '==', uid), limit(300));
-      const snap = await getDocs(q);
-      await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+      deletedCount += await deleteSubcollectionDocsCloud(uid, sub);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, colPath);
+      console.warn(`[SIVAM] deleteAllUserDataCloud failed for ${sub}`, err);
+      errors.push(`${sub}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   try {
     await deleteDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'));
   } catch {
-    // Ignore if doc does not exist or rules not yet updated
+    // Ignore if doc does not exist
   }
+
+  return { deletedCount, errors };
 }
 
 /**
