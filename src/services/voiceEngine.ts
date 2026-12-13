@@ -312,9 +312,10 @@ export class HerbaVoiceEngine {
   private synthKeepAliveTimer: number | null = null;
   private callbacks: VoiceCallbacks;
 
-  private static readonly SPEECH_CHUNK_CHARS = 460;
-  private static readonly MAX_SPEECH_CHUNKS = 12;
-  private static readonly TTS_FETCH_TIMEOUT_MS = 14_000;
+  // Keep full replies inside a single TTS request (up to 1800 chars) so voice timbre, pitch, and volume stay rock-steady across every sentence
+  private static readonly SPEECH_CHUNK_CHARS = 1800;
+  private static readonly MAX_SPEECH_CHUNKS = 8;
+  private static readonly TTS_FETCH_TIMEOUT_MS = 22_000;
 
   constructor(callbacks: VoiceCallbacks) {
     this.callbacks = callbacks;
@@ -1452,12 +1453,8 @@ export class HerbaVoiceEngine {
     };
 
     try {
-      // Keep sung song verses (♪ ... ♪) intact in one continuous melodic TTS call instead of chopping mid-verse
-      const hasSungLyrics = /[♪♫]/.test(cleanSpeech);
-      const chunks = this.splitIntoSpeechChunks(
-        cleanSpeech,
-        hasSungLyrics ? 1100 : HerbaVoiceEngine.SPEECH_CHUNK_CHARS
-      );
+      // Keep entire replies & sung verses intact in a single continuous TTS request for constant voice tone
+      const chunks = this.splitIntoSpeechChunks(cleanSpeech, HerbaVoiceEngine.SPEECH_CHUNK_CHARS);
       if (chunks.length === 0) return;
 
       let usedNeuralTts = false;

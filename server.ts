@@ -1373,30 +1373,21 @@ async function createServer() {
         ? 'Aoede'
         : 'Puck';
       const hasTamilScript = /[\u0B80-\u0BFF]/.test(cleanText);
-      const looksTanglish =
-        language === 'tanglish' ||
-        (!hasTamilScript &&
-          /\b(saptingala|saptiya|epdi|irukinga|iruka|sollunga|sollu|pannunga|pannalam|vendaam|venum|innaiku|nalaiku|paravailla|thanni|kudichitu|paathukalam|ninaikuradha|mudichidalam|konjam|romba|semma|machan|machi|dei|seri|vidu|aachu|vanakkam|anbe|vandhutiya|matter|kadupethraar|valikkudhu|azhudhuruven|munbe|kaathalae|vaathi|anbe|uyire|poove|kanmani|nenjukkul)\b/i.test(
-            cleanText
-          ));
-      const spokenStyle =
-        hasTamilScript || language === 'ta-IN' || language === 'ta'
-          ? 'Casual, expressive native Tamil Nadu close friend speaking lively everyday colloquial spoken Tamil (pechu tamizh) with natural Chennai conversational pacing, playful wit, and real warmth — never formal newsreader, never slow meditation tone, never English-accented'
-          : looksTanglish
-          ? 'Lively native Tamil Nadu best friend speaking casual everyday Tanglish with authentic Tamil intonation, quick conversational rhythm, cheeky humor, and genuine buddy care — never stiff, robotic, or formal'
-          : 'Sharp, casual, naturally expressive Indian-English close friend speaking at a lively real-conversation pace with playful wit, straight-talking honesty, and genuine warmth — never robotic, never slow or diplomatic';
+      const isTamilMode = hasTamilScript || language === 'ta-IN' || language === 'ta';
+      // Keep ONE steady, calm-and-clear vocal anchor per language without dramatic/conflicting emotion words
+      // so the speaker's pitch, depth, and volume stay completely constant across every sentence.
+      const spokenStyle = isTamilMode
+        ? 'Consistent, steady, natural colloquial Tamil Nadu friend voice with even pitch, clear tone, and stable volume throughout every sentence'
+        : 'Consistent, steady, natural Indian-English and Tanglish friend voice with even pitch, clear tone, relaxed pace, and stable volume throughout every sentence';
 
       const buildSingingStyle = (lyricSample: string) => {
         const isTamilLyric =
           /[\u0B80-\u0BFF]/.test(lyricSample) ||
-          hasTamilScript ||
-          looksTanglish ||
-          language === 'ta-IN' ||
-          language === 'ta' ||
+          isTamilMode ||
           language === 'tanglish';
         return isTamilLyric
-          ? 'Expressive, soulful Tamil playback singer actually SINGING in full melody and tune with clear musical pitch, rhythmic phrasing, gentle vibrato, and authentic Kollywood Tamil singing pronunciation — sing every word melodically with real musical tune and heart, NEVER flat spoken speech'
-          : 'Expressive, soulful vocalist actually SINGING in full melody and tune with clear musical pitch, warm rhythm, gentle vibrato, and musical phrasing — sing every word melodically with real tune and heart, NEVER flat spoken speech';
+          ? 'Steady, warm Tamil playback singer singing melodically in tune with clear musical pitch and smooth consistent vocal tone'
+          : 'Steady, warm vocalist singing melodically in tune with clear musical pitch and smooth consistent vocal tone';
       };
 
       // Parse ♪ ... ♪ or ♫ ... ♫ singing blocks so spoken banter and sung verses get distinct vocal styles in one seamless audio clip
@@ -1455,7 +1446,7 @@ async function createServer() {
             {
               role: 'user',
               parts:
-                model === 'gemini-3.8-flash-tts'
+                model === 'gemini-3.8-flash-tts' && hasSingingMarkers
                   ? (ttsParts as never)
                   : ([
                       {
@@ -1477,12 +1468,16 @@ async function createServer() {
           },
         });
 
+      // Use gemini-3.8-flash-lite-tts as primary for normal speech (much steadier, locked voice timbre with zero soft/deep drift);
+      // reserve gemini-3.8-flash-tts for actual singing replies (♪ ... ♪) where expressive multi-part melody is needed.
+      const primaryModel = hasSingingMarkers ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
+      const fallbackModel = hasSingingMarkers ? 'gemini-3.8-flash-lite-tts' : 'gemini-3.8-flash-tts';
       let response;
       try {
-        response = await runTtsWithModel('gemini-3.8-flash-tts');
+        response = await runTtsWithModel(primaryModel);
       } catch (primaryErr) {
-        console.warn('[Anbe-SIVAM /api/sivam/tts] flash-tts fallback to flash-lite-tts:', primaryErr);
-        response = await runTtsWithModel('gemini-3.8-flash-lite-tts');
+        console.warn(`[Anbe-SIVAM /api/sivam/tts] ${primaryModel} fallback to ${fallbackModel}:`, primaryErr);
+        response = await runTtsWithModel(fallbackModel);
       }
       const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
       if (!base64Audio) {

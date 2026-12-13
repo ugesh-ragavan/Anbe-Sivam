@@ -353,6 +353,7 @@ export function buildSivamSystemPrompt(params: {
     ...(recentConvoLines.length > 0 ? ['', '[RECENT CONVERSATION CONTINUITY]', ...recentConvoLines] : []),
     '',
     '[NATURAL VOICE & RESPONSE PACING]',
+    '- CONSTANT, STABLE VOICE (CRITICAL): Keep ONE steady, natural, consistent vocal pitch, tone, depth, and volume across every single sentence — like a real friend speaking normally. NEVER swing between a soft breathy voice and a deep booming voice from sentence to sentence (only vary pitch musically when actually singing a song).',
     '- Keep casual replies short, snappy, and spoken-natural (1 to 3 punchy sentences — like real back-and-forth talk). Only give slightly longer replies when they actually ask you to sing a song, write/draft something, explain a topic, or break down a real plan.',
     '- Speak naturally as if on a live call: contractions, crisp rhythm, direct reactions, zero robotic phrasing.',
     '- Never use asterisks, markdown formatting, headers, stage directions, or bullet lists in spoken conversation — plain natural talk only (except ♪ ... ♪ strictly for sung song lyrics).',
