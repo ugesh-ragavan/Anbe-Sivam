@@ -1452,7 +1452,12 @@ export class HerbaVoiceEngine {
     };
 
     try {
-      const chunks = this.splitIntoSpeechChunks(cleanSpeech);
+      // Keep sung song verses (♪ ... ♪) intact in one continuous melodic TTS call instead of chopping mid-verse
+      const hasSungLyrics = /[♪♫]/.test(cleanSpeech);
+      const chunks = this.splitIntoSpeechChunks(
+        cleanSpeech,
+        hasSungLyrics ? 1100 : HerbaVoiceEngine.SPEECH_CHUNK_CHARS
+      );
       if (chunks.length === 0) return;
 
       let usedNeuralTts = false;
@@ -1811,8 +1816,9 @@ export class HerbaVoiceEngine {
     }
 
     window.speechSynthesis.cancel();
-    const chunks = this.splitIntoSpeechChunks(text, 240);
-    const isTamil = /[\u0B80-\u0BFF]/.test(text) || language === 'ta-IN';
+    const cleanedBrowserText = text.replace(/[♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const chunks = this.splitIntoSpeechChunks(cleanedBrowserText, 240);
+    const isTamil = /[\u0B80-\u0BFF]/.test(cleanedBrowserText) || language === 'ta-IN';
     const targetLang = isTamil ? 'ta-IN' : language !== 'auto' ? language : 'en-IN';
     const voices = window.speechSynthesis.getVoices();
     const matchedVoice =

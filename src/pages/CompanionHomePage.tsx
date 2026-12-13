@@ -151,18 +151,18 @@ function getBestFriendGreeting(displayName: string): { headline: string; subtitl
   if (hour < 12) {
     return {
       headline: `Morning, ${displayName}!`,
-      subtitle: 'We actually getting stuff done today or pretending to be busy? Tell me what’s first.',
+      subtitle: 'What’s the vibe today — honest advice, a quick game, a Tamil song, or sorting something out together?',
     };
   }
   if (hour < 17) {
     return {
-      headline: `Hey ${displayName}, reality check!`,
-      subtitle: 'How’s the day actually going? Spill it or grab a 10-min side quest.',
+      headline: `Hey ${displayName}!`,
+      subtitle: 'What’s on your mind? Ask me anything, let me draft a message for you, or let’s just hang out.',
     };
   }
   return {
-    headline: `Survived today, ${displayName}!`,
-    subtitle: 'Did we lock in a win or are we venting and resetting? Talk to me.',
+    headline: `Hey ${displayName}, how was today?`,
+    subtitle: 'Tell me the good, the annoying, or whatever you’re thinking about — I’m here for all of it.',
   };
 }
 
@@ -447,6 +447,14 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
       activeFocusSprint.status !== 'cancelled' &&
       onCompleteFocusSprint
   );
+  const hasStageOverlay = Boolean(
+    !chatDrawerOpen &&
+      (gameSession.active ||
+        activeLecture ||
+        lecturePickerOpen ||
+        showActiveSprintOnly ||
+        amnesiaOverlay)
+  );
 
   const displayName = (db.profile.name || 'Friend').trim();
   const greeting = getBestFriendGreeting(displayName);
@@ -598,13 +606,25 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
       {/* ── 1. FULL-HEIGHT HERO SANCTUARY STAGE ── */}
       <section className="flex-1 min-h-0 sivam-hero-shell rounded-2xl sm:rounded-3xl border border-sanctuary-mist/20 relative overflow-hidden flex flex-col">
         {/* Top Greeting & Minimal Control Row */}
-        <header className="px-4 sm:px-7 pt-3.5 sm:pt-6 pb-1 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3 z-10 shrink-0">
+        <header
+          className={`px-3.5 sm:px-7 pb-1 flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3 z-10 shrink-0 ${
+            hasStageOverlay ? 'pt-2.5 sm:pt-6' : 'pt-3.5 sm:pt-6'
+          }`}
+        >
           <div className="flex items-start justify-between gap-2 sm:block min-w-0">
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight text-sanctuary-light leading-tight">
+              <h1
+                className={`font-extrabold tracking-tight text-sanctuary-light leading-tight ${
+                  hasStageOverlay ? 'text-base sm:text-3xl' : 'text-xl sm:text-3xl'
+                }`}
+              >
                 {greeting.headline}
               </h1>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-sm text-sanctuary-mist/90">
+              <p
+                className={`mt-0.5 sm:mt-1 text-[11px] sm:text-sm text-sanctuary-mist/90 ${
+                  hasStageOverlay ? 'hidden sm:block' : ''
+                }`}
+              >
                 {greeting.subtitle}
               </p>
             </div>
@@ -743,8 +763,8 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         </header>
 
         {/* Proactive Pattern & Overload Intelligence Banner (1 smart, friend-like nudge) */}
-        {proactiveNudge && !voiceConnected && !chatDrawerOpen && (
-          <div className="px-5 sm:px-7 pt-2 z-10 shrink-0">
+        {proactiveNudge && !voiceConnected && !chatDrawerOpen && !hasStageOverlay && (
+          <div className="px-3 sm:px-7 pt-2 z-10 shrink-0">
             <div className="max-w-2xl rounded-2xl bg-[#132C35]/85 backdrop-blur-md border border-sanctuary-dew/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-lg">
               <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <span className="mt-0.5 h-6 w-6 rounded-lg bg-sanctuary-dew/15 text-sanctuary-dew flex items-center justify-center shrink-0">
@@ -782,10 +802,10 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
         {/* Dominant Centered Floating 2D / Rive Avatar Canvas */}
         <div
-          className={`flex-1 flex items-center justify-center px-3 sm:px-4 ${
-            gameSession.active && !chatDrawerOpen
-              ? 'min-h-[165px] pt-1 pb-1'
-              : 'min-h-0 pb-2 sm:pb-4'
+          className={`flex items-center justify-center px-2.5 sm:px-4 min-h-0 overflow-hidden ${
+            hasStageOverlay
+              ? 'flex-1 min-h-[108px] sm:min-h-[170px] pt-0.5 pb-0.5'
+              : 'flex-1 pb-2 sm:pb-4'
           }`}
         >
           <HerbaAvatar
@@ -802,16 +822,16 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             rivUrl={db.settings.customRivUrl || ''}
             audioLevelRef={audioLevelRef}
             previewTalkNonce={lipSyncNonce}
-            size={gameSession.active && !chatDrawerOpen ? 240 : 360}
+            size={hasStageOverlay ? 210 : 360}
             responsive
           />
         </div>
 
         {/* Anbu Blank-Slate "Memory Loss Patient" Awakening Stage Bubble */}
         {!chatDrawerOpen && amnesiaOverlay && (
-          <div className="shrink-0 z-20 px-4 pb-3 sm:px-6 sm:pb-4 flex justify-center">
+          <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
             <div
-              className={`max-w-lg w-full rounded-2xl backdrop-blur-md px-4 py-3 shadow-2xl border transition-all duration-300 ${
+              className={`max-w-lg w-full max-h-[44dvh] overflow-y-auto overscroll-contain rounded-2xl backdrop-blur-md px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-2xl border transition-all duration-300 ${
                 amnesiaOverlay.phase === 'confused'
                   ? 'bg-[#172B36]/95 border-amber-300/45 text-sanctuary-light'
                   : 'bg-[#14333B]/95 border-sanctuary-dew/45 text-sanctuary-light'
@@ -845,7 +865,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </div>
         )}
 
-        {/* Dedicated Unobstructed Game Time Dock (sits cleanly below Anbu's avatar & hand gestures) */}
+        {/* Dedicated Unobstructed Game Time Dock (fits full-width on mobile, cleanly below Anbu) */}
         {!chatDrawerOpen &&
           !activeLecture &&
           !lecturePickerOpen &&
@@ -853,11 +873,12 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           onSelectGame &&
           onStartCustomChatGame &&
           onCloseGameTime && (
-            <div className="shrink-0 z-20 px-3 pb-3 pr-16 sm:px-6 sm:pb-4 sm:pr-24 flex justify-center sm:justify-start">
+            <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
               <GameTimeCard
                 selectedGame={gameSession.gameId}
                 customGameName={gameSession.customGameName}
                 voiceEnabled={db.settings.speakResponses}
+                conversationMode={activeConversationMode}
                 onSelectGame={onSelectGame}
                 onStartCustomChatGame={(name) => {
                   onStartCustomChatGame(name);
@@ -871,11 +892,11 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             </div>
           )}
 
-        {/* Floating Stage Overlay: Lecture Mode / Active Focus Sprint */}
+        {/* Flex-Docked Stage Overlays: Lecture Mode / Active Focus Sprint (never clipped on mobile) */}
         {!chatDrawerOpen && (
           <>
             {activeLecture && onToggleLecturePause && onSelectLectureChapter && onStopLecture ? (
-              <div className="absolute bottom-3 left-3 right-16 sm:bottom-4 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
+              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
                 <LecturePlayerCard
                   session={activeLecture}
                   onTogglePause={onToggleLecturePause}
@@ -895,7 +916,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 />
               </div>
             ) : lecturePickerOpen && onStartLecture && onCloseLecturePicker ? (
-              <div className="absolute bottom-3 left-3 right-16 sm:bottom-4 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
+              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
                 <LectureTopicPicker
                   suggestedTopics={suggestedLectureTopics}
                   onStartLecture={(topic, count) => onStartLecture(topic, count)}
@@ -903,8 +924,8 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 />
               </div>
             ) : showActiveSprintOnly && activeFocusSprint && onCompleteFocusSprint ? (
-              <div className="absolute bottom-4 left-4 right-20 sm:left-6 sm:right-24 z-20 pointer-events-none flex justify-start">
-                <div className="pointer-events-auto max-w-xl w-full rounded-2xl bg-[#163039]/92 backdrop-blur-md border border-sanctuary-mist/25 px-4 py-3 text-sanctuary-light shadow-xl">
+              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
+                <div className="pointer-events-auto max-w-xl w-full max-h-[52dvh] overflow-y-auto overscroll-contain rounded-2xl bg-[#163039]/92 backdrop-blur-md border border-sanctuary-mist/25 px-3 py-2.5 sm:px-4 sm:py-3 text-sanctuary-light shadow-xl">
                   <FocusSprintCard
                     sprint={activeFocusSprint}
                     pillarLabel={resolvePillarLabel(activeFocusSprint.pillar)}
@@ -918,19 +939,27 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </>
         )}
 
-        {/* Bottom-Right Floating Circular Chat Stream Toggle */}
+        {/* Floating Circular Chat Stream Toggle (moves cleanly out of the dock's way on mobile when a stage window is open) */}
         <button
           type="button"
           onClick={() => setChatDrawerOpen((open) => !open)}
           aria-expanded={chatDrawerOpen}
           aria-label={chatDrawerOpen ? 'Close conversation panel' : 'Open conversation panel'}
           title={chatDrawerOpen ? 'Close conversation' : 'Open conversation stream'}
-          className="absolute bottom-4 right-4 sm:bottom-5 sm:right-5 z-30 h-12 w-12 rounded-full bg-[#132931] hover:bg-[#1A3944] border border-sanctuary-mist/25 text-sanctuary-light shadow-xl flex items-center justify-center transition cursor-pointer"
+          className={`absolute z-30 rounded-full bg-[#132931] hover:bg-[#1A3944] border border-sanctuary-mist/25 text-sanctuary-light shadow-xl flex items-center justify-center transition cursor-pointer ${
+            hasStageOverlay && !chatDrawerOpen
+              ? 'top-[42px] right-3 h-9 w-9 sm:top-auto sm:bottom-5 sm:right-5 sm:h-12 sm:w-12'
+              : 'bottom-4 right-4 sm:bottom-5 sm:right-5 h-12 w-12'
+          }`}
         >
-          {chatDrawerOpen ? <X className="w-5 h-5" /> : <MessageSquare className="w-5 h-5" />}
+          {chatDrawerOpen ? (
+            <X className="w-5 h-5" />
+          ) : (
+            <MessageSquare className={hasStageOverlay ? 'w-4 h-4 sm:w-5 sm:h-5' : 'w-5 h-5'} />
+          )}
           {!chatDrawerOpen && hasUserSpoken && (
             <span
-              className="absolute top-2.5 right-2.5 h-2 w-2 rounded-full bg-sanctuary-dew"
+              className="absolute top-2 right-2 h-2 w-2 rounded-full bg-sanctuary-dew"
               aria-hidden="true"
             />
           )}
@@ -1152,8 +1181,12 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </div>
         )}
 
-        {/* Row 1: Quick-Pulse Prompt Chips with Scroll Chevrons (visible on mobile & desktop) */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        {/* Row 1: Quick-Pulse Prompt Chips with Scroll Chevrons (hides on mobile when a stage window is open so it fits cleanly) */}
+        <div
+          className={`items-center gap-1.5 sm:gap-2 ${
+            hasStageOverlay ? 'hidden sm:flex' : 'flex'
+          }`}
+        >
           <button
             type="button"
             onClick={() => scrollQuickPulses(-1)}

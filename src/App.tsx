@@ -220,15 +220,93 @@ function getEffectiveLiveSpeechLang(settings: CompanionSettings): string {
   return settings.micLanguage || settings.speechLanguage || 'en-IN';
 }
 
+function hasTamilScript(text: string): boolean {
+  return /[\u0B80-\u0BFF]/.test(text);
+}
+
+function detectGameTimeIntent(rawText: string): {
+  type: 'preset' | 'hub' | 'custom' | null;
+  gameId?: GameTimePresetId;
+  customName?: string;
+} {
+  const cleaned = rawText.trim();
+  const lower = cleaned.toLowerCase();
+  if (!cleaned) return { type: null };
+
+  // 1. Preset game match (English + Tamil script + Tanglish)
+  const presetGameMatch: GameTimePresetId | null =
+    /\b(x\s*\/\s*o|x\s+o|tic[\s-]*tac[\s-]*toe|tictactoe|noughts\s+and\s+crosses|xo)\b/i.test(lower) ||
+    /(?:எக்ஸ்\s*ஓ|எக்ஸ்\s*மற்றும்\s*ஓ|டிக்\s*டாக்\s*டோ)/.test(cleaned)
+      ? 'xo'
+      : /\b(dumb\s*charades|charades)\b/i.test(lower) ||
+        /(?:டம்\s*சாரேட்ஸ்|சைகை\s*விளையாட்டு|நடிப்பு\s*விளையாட்டு|ஊமை\s*நாடகம்)/.test(cleaned)
+      ? 'charades'
+      : /\b(guess\s*the\s*movie|movie\s*quiz|movie\s*game|padam\s*kandupidi|movie\s*kandupidi)\b/i.test(lower) ||
+        /(?:படம்\s*கண்டுபிடி|சினிமா\s*விளையாட்டு|மூவி\s*கேம்|படம்\s*சொல்லு)/.test(cleaned)
+      ? 'guess_movie'
+      : /\b(find\s*a\s*word|word\s*chain|word\s*scramble|unscramble\s*game|varthai\s*vilaiyattu|sol\s*vilaiyattu)\b/i.test(
+          lower
+        ) ||
+        /(?:வார்த்தை\s*விளையாட்டு|சொல்\s*விளையாட்டு|வார்த்தை\s*கண்டுபிடி|சொல்\s*அந்தாதி|அந்தாதி)/.test(cleaned)
+      ? 'find_word'
+      : /\b(rock\s*paper\s*sc?issors?|stone\s*paper\s*sc?issors?|rps|kal\s*kagitham|kal\s*paper\s*sc?issor)\b/i.test(
+          lower
+        ) ||
+        /(?:கல்\s*காகிதம்|கல்\s*பேப்பர்|கத்திரிக்கோல்|கல்\s*கத்திரி)/.test(cleaned)
+      ? 'rps'
+      : null;
+
+  const hasPlayVerb =
+    /\b(play|start|game|switch|open|let'?s|lets|want|wanna|vilaiyad|aadalam|aadu|podalam)\b/i.test(lower) ||
+    /(?:விளையாட|ஆடலாம்|ஆடுவோம்|திற|ஆரம்பி|கேம்|போடு|வேணும்)/.test(cleaned);
+
+  if (presetGameMatch && (hasPlayVerb || cleaned.length <= 28)) {
+    return { type: 'preset', gameId: presetGameMatch };
+  }
+
+  // 2. General Game Time hub trigger (English + Tamil + Tanglish)
+  const isGeneralGameHub =
+    /^(?:game\s*time|switch\s*to\s*game(?:\s*time|\s*mode)?|open\s*game(?:\s*time|\s*mode)?|let'?s\s*play\s*a?\s*game|lets\s*play\s*a?\s*game|play\s*a\s*game(?:\s*with\s*me)?|game\s*vilaiyadalam|game\s*vilaiyadalama|vilaiyadalam|vilaiyadalama|vilaiyaduvom|game\s*aadalam|game\s*podalam)[!?.]*$/i.test(
+      lower
+    ) ||
+    /\b(game\s*time|switch\s*to\s*game(?:\s*time|\s*mode)?)\b/i.test(lower) ||
+    /(?:கேம்\s*டைம்|கேம்\s*மோடு|கேம்\s*விளையாட|விளையாட்டு\s*நேரம்|விளையாடலாமா|விளையாடலாம்|விளையாடுவோமா|விளையாடுவோம்|ஏதாவது\s*விளையாட)/.test(
+      cleaned
+    );
+
+  if (isGeneralGameHub) {
+    return { type: 'hub' };
+  }
+
+  // 3. Custom / unfamiliar game name (English, Tanglish, or Tamil)
+  const enCustom = cleaned.match(
+    /(?:let'?s|lets|can\s*we|wanna|want\s*to)\s+play\s+([\p{L}\p{N}\s'-]{2,40}?)(?:\s+with\s+me|\s+game|\s*!|\s*\?|$)/iu
+  );
+  const taCustom = cleaned.match(
+    /^([\p{L}\p{N}\s'-]{2,36}?)\s+(?:விளையாடலாம்|விளையாடலாமா|விளையாடுவோம்|கேம்\s*விளையாட|vilaiyadalam|vilaiyadalama|game\s*aadalam)[!?.]*$/iu
+  );
+  const pickedRaw = (enCustom?.[1] || taCustom?.[1] || '').trim();
+  if (
+    pickedRaw &&
+    !/^(a\s*game|some\s*game|game|something|music|song|songs|youtube|video|கேம்|ஏதாவது|ஒரு\s*கேம்)$/i.test(
+      pickedRaw
+    )
+  ) {
+    return { type: 'custom', customName: pickedRaw };
+  }
+
+  return { type: null };
+}
+
 function ensureWelcomeGreeting(workspace: SivamDatabase): SivamDatabase {
   if (workspace.messages.length > 0) return workspace;
   const hr = new Date().getHours();
   const text =
     hr < 12
-      ? "Morning! Ready to kick off the day? Chat in English, தமிழ், or Tanglish, grab a 10-min side quest, or toss me a reminder like “Call the bank tomorrow” and I’ll quietly save it for you."
+      ? "Morning! What’s the plan today? Talk to me in English, தமிழ், or Tanglish — need an honest opinion, help drafting a message, a Tamil song, a quick game, or just wanna hang out, I’m here."
       : hr < 17
-      ? "Hey! Midday vibe check — need a quick hype boost, a fun 10-min side quest, or a reminder tucked into My Life? Talk to me anytime."
-      : "Evening! You made it through another day — wanna celebrate a win, vent it out in English/தமிழ்/Tanglish, or set up something easy for tomorrow?";
+      ? "Hey! What’s on your mind? Pitch me an idea for real feedback, ask me to write or talk for you, kick off a game, or tell me what song you want me to sing."
+      : "Hey, how did today treat you? Tell me the good, the annoying, or whatever’s on your mind — we can talk life, jam to a Tamil song, or play a quick game.";
   return {
     ...workspace,
     messages: [
@@ -2228,66 +2306,50 @@ export function App() {
         return;
       }
 
-      // 1c. Direct Game Time trigger ("Game time", preset game, or custom game request)
-      const presetGameMatch: GameTimePresetId | null =
-        /\b(x\s*\/\s*o|x\s+o|tic[\s-]*tac[\s-]*toe|tictactoe|noughts\s+and\s+crosses)\b/i.test(
-          lowerClean
-        )
-          ? 'xo'
-          : /\b(dumb\s*charades|charades)\b/i.test(lowerClean)
-          ? 'charades'
-          : /\b(guess\s*the\s*movie|movie\s*quiz|movie\s*game)\b/i.test(lowerClean)
-          ? 'guess_movie'
-          : /\b(find\s*a\s*word|word\s*chain|word\s*scramble|unscramble\s*game)\b/i.test(lowerClean)
-          ? 'find_word'
-          : /\b(rock\s*paper\s*sc?issors?|stone\s*paper\s*sc?issors?|rps)\b/i.test(lowerClean)
-          ? 'rps'
-          : null;
+      // 1c. Direct Game Time trigger (English, தமிழ், and Tanglish!)
+      const gameIntent = detectGameTimeIntent(effectiveText);
+      const replyInTamil =
+        dbRef.current.settings.conversationMode === 'ta' ||
+        dbRef.current.settings.speechLanguage === 'ta-IN' ||
+        hasTamilScript(effectiveText);
+      const replyInTanglish =
+        !replyInTamil && dbRef.current.settings.conversationMode === 'tanglish';
 
-      if (
-        presetGameMatch &&
-        /\b(play|start|game|switch|open|let'?s|lets|want)\b/i.test(lowerClean)
-      ) {
+      if (gameIntent.type === 'preset' && gameIntent.gameId) {
         stopLectureMode();
-        setGameSession({ active: true, gameId: presetGameMatch });
+        setGameSession({ active: true, gameId: gameIntent.gameId });
         triggerAvatarEmote('high_five');
-        handleSpeakShortReaction('Game on! Board is up — let us see what you got!');
+        handleSpeakShortReaction(
+          replyInTamil
+            ? 'கேம் ஆன்! போர்டு ரெடி — உன் திறமையைப் பார்ப்போம் வா!'
+            : replyInTanglish
+            ? 'Game on! Board ready — un mass-a kaattu vaa!'
+            : 'Game on! Board is up — let us see what you got!'
+        );
         return;
       }
 
-      if (
-        /^(?:game\s*time|switch\s*to\s*game(?:\s*time|\s*mode)?|let'?s\s*play\s*a?\s*game|lets\s*play\s*a?\s*game|play\s*a\s*game(?:\s*with\s*me)?)[!?.]*$/i.test(
-          lowerClean
-        )
-      ) {
+      if (gameIntent.type === 'hub') {
         stopLectureMode();
         setGameSession({ active: true, gameId: null });
         triggerAvatarEmote('cheer');
-        const introLine =
-          'Game time!! Pick X/O, Dumb Charades, Guess the Movie, Find a Word, or Rock Paper Scissors — or name literally any game you want to play and teach me if it is new!';
+        const introLine = replyInTamil
+          ? 'கேம் டைம்!! கல்-காகிதம்-கத்திரி, X/O, சைகை விளையாட்டு, படம் கண்டுபிடி, இல்ல வார்த்தை விளையாட்டு — ஒண்ணைத் தேர்ந்தெடு! வேற எந்த கேம் வேணாலும் சொல்லு, புதுசா இருந்தா ரூல்ஸ் சொல்லிக் கொடு ஆடிடலாம்!'
+          : replyInTanglish
+          ? 'Game time!! Stone Paper Scissors, X/O, Dumb Charades, Padam Kandupidi, illa Word Game — pick pannu! Vera endha game venumnalum sollu, pudhusa irundha rules sollikkudu aadidalam!'
+          : 'Game time!! Pick X/O, Dumb Charades, Guess the Movie, Find a Word, or Rock Paper Scissors — or name literally any game you want to play and teach me if it is new!';
         pushTranscriptMessage({ role: 'assistant', text: introLine, personaMood: 2 }, true);
         handleSpeakShortReaction(introLine);
         return;
       }
 
-      // Custom / unfamiliar game: activate custom Game Time context so Anbu either plays or asks the rules!
-      const customGameMatch = effectiveText.match(
-        /(?:let'?s|lets|can\s*we|wanna|want\s*to)\s+play\s+([a-z0-9\s'-]{2,40}?)(?:\s+with\s+me|\s+game|\s*!|\s*\?|$)/i
-      );
       let activeCustomGameName = gameSessionRef.current.active
         ? gameSessionRef.current.customGameName || null
         : null;
-      if (
-        customGameMatch &&
-        customGameMatch[1] &&
-        !/^(a\s*game|some\s*game|something|music|song|songs|youtube|video)$/i.test(
-          customGameMatch[1].trim()
-        )
-      ) {
-        const pickedName = customGameMatch[1].trim();
+      if (gameIntent.type === 'custom' && gameIntent.customName) {
         stopLectureMode();
-        setGameSession({ active: true, gameId: 'custom', customGameName: pickedName });
-        activeCustomGameName = pickedName;
+        setGameSession({ active: true, gameId: 'custom', customGameName: gameIntent.customName });
+        activeCustomGameName = gameIntent.customName;
       }
 
       const currentDb = dbRef.current;
@@ -2319,7 +2381,7 @@ export function App() {
       setAvatarEmotion('thinking');
 
       const wantsSprint =
-        /\b(10-?min\s*side\s*quest|side\s*quest|focus\s*sprint|beat\s*procrastinat|stop\s*procrastinat|procrastinat)/i.test(
+        /\b(10-?min\s*side\s*quest|side\s*quest|focus\s*sprint|focus\s*timer|start\s*(a\s*)?timer)\b/i.test(
           effectiveText
         );
 
@@ -2362,7 +2424,14 @@ export function App() {
 
         // Organic zero-button avatar emotes (if AI didn't already call show_avatar_emote)
         if (!emoteFiredDuringTurnRef.current) {
+          const isSingingReply = /[♪♫]/.test(replyText);
+          const isSoulfulMelody =
+            isSingingReply &&
+            /(melody|love|romantic|munbe|kaathal|kadhal|uyire|anbe|poove|kanmani|nenjukkul|slow|sad|காதல்|அன்பே|உயிரே)/i.test(
+              `${effectiveText} ${replyText}`
+            );
           const inferredEmote =
+            (isSingingReply ? (isSoulfulMelody ? 'heart' : 'dance') : null) ||
             inferAvatarEmote(effectiveText, { fromUser: true }) ||
             inferAvatarEmote(replyText) ||
             (isCelebratory ? 'cheer' : null);
@@ -2564,8 +2633,13 @@ export function App() {
         if (userEmote) {
           triggerAvatarEmote(userEmote);
         }
-        if (/\b(game\s*time|switch\s*to\s*game)\b/i.test(cleaned)) {
+        const liveGameIntent = detectGameTimeIntent(cleaned);
+        if (liveGameIntent.type === 'preset' && liveGameIntent.gameId) {
+          setGameSession({ active: true, gameId: liveGameIntent.gameId });
+        } else if (liveGameIntent.type === 'hub') {
           setGameSession({ active: true, gameId: null });
+        } else if (liveGameIntent.type === 'custom' && liveGameIntent.customName) {
+          setGameSession({ active: true, gameId: 'custom', customGameName: liveGameIntent.customName });
         }
       },
       onAssistantTranscript: (text, isFinal) => {

@@ -128,7 +128,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'create_quest',
     description:
-      'Add a concrete task, reminder, or daily side quest mentioned by the user (or extracted from a photo of a handwritten list/schedule) directly into My Life -> Today\'s Quests.',
+      'Save a concrete task or reminder ONLY when the user explicitly mentions a task/reminder they want tracked (or shares a photo of a handwritten list/schedule). Never invent tasks out of casual chat.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -219,7 +219,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'start_focus_sprint',
     description:
-      'Launch an interactive inline 10-minute Focus Sprint countdown timer card directly inside the chat with ONE concrete micro-task. Call this whenever the user asks for a "10-min side quest", asks for help beating procrastination, or wants to knock out one focused sprint right now.',
+      'Launch an interactive inline Focus Sprint countdown timer card ONLY when the user explicitly asks for a focus sprint, timer, or 10-min push. Do NOT call this automatically during normal conversation or just because they mentioned procrastinating.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -1376,15 +1376,77 @@ async function createServer() {
       const looksTanglish =
         language === 'tanglish' ||
         (!hasTamilScript &&
-          /\b(saptingala|saptiya|epdi|irukinga|iruka|sollunga|sollu|pannunga|pannalam|vendaam|venum|innaiku|nalaiku|paravailla|thanni|kudichitu|paathukalam|ninaikuradha|mudichidalam|konjam|romba|semma|machan|machi|dei|seri|vidu|aachu|vanakkam|anbe|vandhutiya|matter)\b/i.test(
+          /\b(saptingala|saptiya|epdi|irukinga|iruka|sollunga|sollu|pannunga|pannalam|vendaam|venum|innaiku|nalaiku|paravailla|thanni|kudichitu|paathukalam|ninaikuradha|mudichidalam|konjam|romba|semma|machan|machi|dei|seri|vidu|aachu|vanakkam|anbe|vandhutiya|matter|kadupethraar|valikkudhu|azhudhuruven|munbe|kaathalae|vaathi|anbe|uyire|poove|kanmani|nenjukkul)\b/i.test(
             cleanText
           ));
-      const speechStyle =
+      const spokenStyle =
         hasTamilScript || language === 'ta-IN' || language === 'ta'
-          ? 'Casual, expressive native Tamil Nadu close friend speaking lively everyday colloquial spoken Tamil (pechu tamizh) with natural Chennai conversational pacing, playful sarcasm, and real warmth — never formal newsreader, never slow meditation tone, never English-accented'
+          ? 'Casual, expressive native Tamil Nadu close friend speaking lively everyday colloquial spoken Tamil (pechu tamizh) with natural Chennai conversational pacing, playful wit, and real warmth — never formal newsreader, never slow meditation tone, never English-accented'
           : looksTanglish
           ? 'Lively native Tamil Nadu best friend speaking casual everyday Tanglish with authentic Tamil intonation, quick conversational rhythm, cheeky humor, and genuine buddy care — never stiff, robotic, or formal'
           : 'Sharp, casual, naturally expressive Indian-English close friend speaking at a lively real-conversation pace with playful wit, straight-talking honesty, and genuine warmth — never robotic, never slow or diplomatic';
+
+      const buildSingingStyle = (lyricSample: string) => {
+        const isTamilLyric =
+          /[\u0B80-\u0BFF]/.test(lyricSample) ||
+          hasTamilScript ||
+          looksTanglish ||
+          language === 'ta-IN' ||
+          language === 'ta' ||
+          language === 'tanglish';
+        return isTamilLyric
+          ? 'Expressive, soulful Tamil playback singer actually SINGING in full melody and tune with clear musical pitch, rhythmic phrasing, gentle vibrato, and authentic Kollywood Tamil singing pronunciation — sing every word melodically with real musical tune and heart, NEVER flat spoken speech'
+          : 'Expressive, soulful vocalist actually SINGING in full melody and tune with clear musical pitch, warm rhythm, gentle vibrato, and musical phrasing — sing every word melodically with real tune and heart, NEVER flat spoken speech';
+      };
+
+      // Parse ♪ ... ♪ or ♫ ... ♫ singing blocks so spoken banter and sung verses get distinct vocal styles in one seamless audio clip
+      const hasSingingMarkers = /[♪♫]/.test(cleanText);
+      const ttsParts: Array<{ text: string; speechMetadata: { style: string } }> = [];
+
+      if (hasSingingMarkers) {
+        const segmentRegex = /[♪♫]([^♪♫]+)[♪♫]/g;
+        let lastIdx = 0;
+        let match: RegExpExecArray | null;
+        while ((match = segmentRegex.exec(cleanText)) !== null) {
+          const before = cleanText
+            .slice(lastIdx, match.index)
+            .replace(/[♪♫🎵🎶]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (before) {
+            ttsParts.push({ text: before, speechMetadata: { style: spokenStyle } });
+          }
+          const sung = match[1]
+            .replace(/[♪♫🎵🎶]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (sung) {
+            ttsParts.push({ text: sung, speechMetadata: { style: buildSingingStyle(sung) } });
+          }
+          lastIdx = match.index + match[0].length;
+        }
+        const after = cleanText
+          .slice(lastIdx)
+          .replace(/[♪♫🎵🎶]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (after) {
+          // If there was an unclosed ♪ marker in the tail, treat the remaining lines as sung
+          const hadUnclosedNote = /[♪♫]/.test(cleanText.slice(lastIdx));
+          ttsParts.push({
+            text: after,
+            speechMetadata: { style: hadUnclosedNote ? buildSingingStyle(after) : spokenStyle },
+          });
+        }
+      }
+
+      if (ttsParts.length === 0) {
+        const sanitized = cleanText.replace(/[♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
+        ttsParts.push({
+          text: sanitized || cleanText,
+          speechMetadata: { style: hasSingingMarkers ? buildSingingStyle(sanitized) : spokenStyle },
+        });
+      }
 
       const runTtsWithModel = (model: string) =>
         getClients().ttsAi.models.generateContent({
@@ -1392,14 +1454,17 @@ async function createServer() {
           contents: [
             {
               role: 'user',
-              parts: [
-                {
-                  text: cleanText,
-                  speechMetadata: {
-                    style: speechStyle,
-                  },
-                } as never,
-              ],
+              parts:
+                model === 'gemini-3.8-flash-tts'
+                  ? (ttsParts as never)
+                  : ([
+                      {
+                        text: ttsParts.map((p) => p.text).join(' '),
+                        speechMetadata: {
+                          style: hasSingingMarkers ? buildSingingStyle(cleanText) : spokenStyle,
+                        },
+                      },
+                    ] as never),
             },
           ],
           config: {
@@ -1626,7 +1691,7 @@ export class ErrorOverlay extends HTMLElement {}
               tools: [{ functionDeclarations: LIVE_SIVAM_TOOLS }],
               systemInstruction:
                 msg.systemInstruction ||
-                'You are Anbu, a sharp, casual, playfully sarcastic, caring close friend who speaks naturally with zero diplomacy. You are not a therapist, doctor, or emergency service.',
+                'You are Anbu, a candid, straightforward, witty close friend and honest critic who helps with anything (goals, life, writing/talking for them, games, and fun banter) without ever forcing tasks. You are not a therapist, doctor, or emergency service.',
             },
             callbacks: {
               onopen: () => {

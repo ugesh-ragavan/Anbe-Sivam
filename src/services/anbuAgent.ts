@@ -64,29 +64,34 @@ export interface AnbuQuickPulse {
 
 export const ANBU_QUICK_PULSES: AnbuQuickPulse[] = [
   {
+    label: 'Sing a Tamil song',
+    targetMood: 2,
+    hint: 'Sing any Tamil melody, kuthu banger, or favorite song in tune',
+  },
+  {
+    label: 'Game time',
+    targetMood: 2,
+    hint: 'Play X/O, Dumb Charades, Rock Paper Scissors, Guess the Movie & more',
+  },
+  {
+    label: 'Give me honest feedback',
+    targetMood: 3,
+    hint: 'Straight-up, zero-sugarcoating critic take on your idea or plan',
+  },
+  {
+    label: 'Write or talk for me',
+    targetMood: 0,
+    hint: 'Draft a tricky text, email, pitch, or tough reply together',
+  },
+  {
     label: 'Lecture time',
     targetMood: 0,
     hint: 'Chapter-by-chapter audio deep dive on any topic',
   },
   {
-    label: 'Game time',
-    targetMood: 2,
-    hint: 'Play X/O, Dumb Charades, Guess the Movie, Find a Word & more with Anbu',
-  },
-  {
     label: 'Am I doing good?',
     targetMood: 2,
-    hint: 'Real proof from your My Life & Story wins',
-  },
-  {
-    label: 'Hype me up',
-    targetMood: 2,
-    hint: 'Honest best-friend hype',
-  },
-  {
-    label: 'Give me a 10-min side quest',
-    targetMood: 3,
-    hint: 'Quick, no-excuse 10-min action',
+    hint: 'Honest check-in backed by your real wins & progress',
   },
 ];
 
@@ -98,9 +103,9 @@ export const USER_FEELING_PRESETS: Array<{
 }> = [
   { id: 'auto', label: 'Auto', mappedMood: null, contextHint: 'Anbu matches your vibe automatically' },
   { id: 'heavy', label: 'Heavy', mappedMood: 1, contextHint: 'Real care · zero lectures' },
-  { id: 'overthinking', label: 'Overthinking', mappedMood: 3, contextHint: 'Straight talk & playful snap-out' },
+  { id: 'overthinking', label: 'Overthinking', mappedMood: 3, contextHint: 'Straight talk & honest clarity' },
   { id: 'tired', label: 'Tired', mappedMood: 1, contextHint: 'Chill check-in & zero pressure' },
-  { id: 'hopeful', label: 'Hopeful', mappedMood: 0, contextHint: 'Sharp listening & straight plan' },
+  { id: 'hopeful', label: 'Hopeful', mappedMood: 0, contextHint: 'Sharp listening & clear thinking' },
   { id: 'fired_up', label: 'Fired Up', mappedMood: 2, contextHint: 'Full best-friend hype' },
 ];
 
@@ -115,14 +120,14 @@ export const ANBU_GREETINGS: Record<
   0: {
     eyebrow: 'Straight-Up Friend · Sharp & Real',
     message:
-      "Alright, spill it — what's actually going on today, no sugarcoating?",
+      "Alright, spill it — what's on your mind today? Need an honest take, help writing something, or just wanna hang out?",
     tamilWhisper: 'சொல்லு, என்ன மேட்டர்? நேரா பேசு.',
   },
   1: {
     eyebrow: 'Real Care · Zero Drama',
     message:
-      'Okay pause for two seconds. You’ve been grinding nonstop — did you actually eat and drink water, or are we running on vibes again?',
-    tamilWhisper: 'டேய் முதல்ல கொஞ்சம் மூச்சு விடு. சாப்பிட்டியா இல்லையா?',
+      'Hey, pause for a second — you’ve been carrying a lot. Did you actually eat and take a breather, or are we running on fumes again?',
+    tamilWhisper: 'முதல்ல கொஞ்சம் மூச்சு விடு. சாப்பிட்டியா இல்லையா?',
   },
   2: {
     eyebrow: 'Best Friend Hype · Receipts Ready',
@@ -131,10 +136,10 @@ export const ANBU_GREETINGS: Record<
     tamilWhisper: 'நீ சும்மா இல்ல பாஸ் — செம்மயா பண்ணிருக்க.',
   },
   3: {
-    eyebrow: 'Sarcastic Sidekick · Action Mode',
+    eyebrow: 'Honest Critic · Straight Talk',
     message:
-      "Still staring at that one task hoping it finishes itself? Tell me what you're dodging and let's knock out 10 minutes right now.",
-    tamilWhisper: 'சரி போதும் யோசிச்சது, 10 நிமிஷம் இறங்கி முடிப்போம் வா.',
+      "Want the polite answer or the real one? Pitch me whatever you're thinking — I'll give you the unfiltered version and help make it better.",
+    tamilWhisper: 'சும்மா ஐஸ் வைக்க மாட்டேன் — நேர்மையா சொல்லட்டுமா?',
   },
 };
 
@@ -978,14 +983,40 @@ export function buildAnbuPersonaReply(params: {
       : base;
   }
 
+  if (/sing.*song|tamil song|பாட்டு.*பாடு|பாடு|paatu.*paadu/i.test(lower)) {
+    if (isTamil) {
+      return `ஆஹா ரெடி! ♪ முன்பே வா என் அன்பே வா, பூவே வா உயிரே வா... நான் நானா கேட்டேன் என்னை நானே, நான் நீயா நெஞ்சம் சொன்னதே... ♪ அடுத்த எந்த பாட்டு வேணும் சொல்லு, பாடி அசத்தலாம்!`;
+    }
+    if (isTanglish) {
+      return `Ready machi! ♪ Munbe vaa en anbe vaa, poovae vaa uyirae vaa... Naan naana ketten ennai naane, naan neeya nenjam sonnadhe... ♪ Vera endha song venum sollu, full feel-oda paadalam!`;
+    }
+    return `Say less, clearing my throat! ♪ Munbe vaa en anbe vaa, poovae vaa uyirae vaa... Naan naana ketten ennai naane, naan neeya nenjam sonnadhe... ♪ Drop any Tamil classic, melody, or kuthu banger you want next!`;
+  }
+
+  if (/honest feedback|critique|roast my|straight talk|real opinion/i.test(lower)) {
+    return isTamil
+      ? `சரி, சும்மா ஐஸ் வைக்காம நேர்மையா சொல்றேன். உன் ஐடியா, மெசேஜ், இல்ல பிளான் என்னன்னு சொல்லு — எது சூப்பர், எதை மாத்தணும்னு நேரா சொல்லிடுறேன்.`
+      : isTanglish
+      ? `Done, zero sugarcoating mode on. Un idea, message, illa plan-a sollu — edhu strong, edha fix pannanum-nu straight-aa solren.`
+      : `Zero sugarcoating, deal. Lay out the idea, draft, or decision — I'll tell you what actually works, what's weak, and how to make it sharper.`;
+  }
+
+  if (/write or talk for me|draft.*message|talk for me|reply for me/i.test(lower)) {
+    return isTamil
+      ? `சொல்லு, யாருக்கு என்ன அனுப்பணும் இல்ல என்ன பேசணும்? கொஞ்சம் சூழல் சொல்லு — உன் ஸ்டைல்ல செம்மையா ரெடி பண்ணித் தர்றேன்.`
+      : isTanglish
+      ? `Sollu, yaaruku enna message anuppanum illa enna pesanum? Context mattum kudu — un style-la crisp-aa draft panni tharen.`
+      : `I've got you — who are we messaging or talking to, and what's the situation? Give me the rough context and the vibe you want (chill, firm, witty, or polite), and I'll write it for you.`;
+  }
+
   if (mood === 3) {
     const base = isTamil
-      ? `சரி சரி, அந்த வேலையைப் பார்த்துக்கிட்டே இருந்தா அது தானா முடிஞ்சுடுமா? ஒரு 5 நிமிஷம் டைமர் வச்சு ஜாலியா முதல் ஸ்டெப் ஆரம்பிங்க—அப்புறம் பாருங்க!`
+      ? `சரி, சுத்தி வளைக்காம நேரா சொல்லு — உண்மையா என்ன ஓடுது மனசுல? ஜாலியா பேசணுமா இல்ல நேர்மையான ஒப்பீனியன் வேணுமா?`
       : isTanglish
-      ? `Seri seri, andha task-a paathukitte irundha adhu thaana mudinjiduma? Oru 3-minute timer pottu modha chinna step-a start pannunga — apram paarunga speed-a!`
-      : `Bold strategy—staring at that task until it gets shy and finishes itself! Give me 3 gloriously messy minutes on it right now and I'll handle the victory lap.`;
+      ? `Seri, suthi valaikkama straight-aa sollu — unmaiya enna scene? Honest opinion venuma illa summa fun banter-aa?`
+      : `Alright, skip the polite warm-up and give me the real version — what's actually going on? Want my honest critique or are we just messing around?`;
     return capturedTask
-      ? `${base} And yep, I already tucked "${capturedTask.title}" into your My Life inbox so it can't hide!`
+      ? `${base} Also tucked "${capturedTask.title}" into your My Life list so you don't have to hold it in your head.`
       : base;
   }
 
@@ -993,33 +1024,33 @@ export function buildAnbuPersonaReply(params: {
     const pillarLabel =
       (db.pillars || []).find((p) => p.id === capturedPillar.pillar)?.name || capturedPillar.pillar;
     return isTanglish
-      ? `Super! "${capturedPillar.focus}"-a unga ${pillarLabel} pillar-la save panniten. Idha start panna oru chinna 5-minute step enna podalam?`
-      : `Love that—I added "${capturedPillar.focus}" to your ${pillarLabel} pillar in My Life! What’s one quick 5-minute move to kick it off?`;
+      ? `Super! "${capturedPillar.focus}"-a unga ${pillarLabel} pillar-la save panniten. Idha epdi approach pannalam-nu pesalama?`
+      : `Love that—I saved "${capturedPillar.focus}" under your ${pillarLabel} goals. Want to map out a real game plan for it or just keep it parked for now?`;
   }
 
   if (capturedWin) {
     return isTanglish
       ? `Semma win!! Idha unga Story Win Wall-la save panniten — next time doubt vandha idha kaatti hype pannuven!`
-      : `YES!! That’s huge—I just saved that win to your Story Receipts of Resilience so we can brag about it next time doubt tries to sneak in!`;
+      : `YES!! That’s huge—I just saved that win to your Story Win Wall so we have real proof next time doubt tries to sneak in!`;
   }
 
   if (capturedTask) {
     if (isTamil) {
-      return `டேன்! "${capturedTask.title}" என்பதை உங்கள் My Life inbox-ல சேர்த்துட்டேன். வேற என்ன பிளான் இன்னைக்கு?`;
+      return `டேன்! "${capturedTask.title}" என்பதை உங்கள் My Life-ல சேர்த்துட்டேன். வேற என்ன விஷயம்?`;
     }
     if (isTanglish) {
-      return `Done! "${capturedTask.title}"-a unga My Life-la add panniten, neenga mind-la vechu tension aaga vendaam. Vera enna plan innaiku?`;
+      return `Done! "${capturedTask.title}"-a My Life-la save panniten. Vera enna vishayam?`;
     }
-    return `On it—I quietly dropped "${capturedTask.title}" into your My Life inbox so your brain stays clutter-free. What else is on your radar today?`;
+    return `Got it—I tucked "${capturedTask.title}" into your My Life list so it's out of your head. What else is going on?`;
   }
 
   if (isTamil) {
-    return `சொல்லுங்க${name ? ` ${name}` : ''}! இன்னைக்கு என்ன நடக்குது—ஒரு சின்ன வெற்றியைப் பகிரலாமா, இல்ல அடுத்த பிளான் போடலாமா?`;
+    return `சொல்லு${name ? ` ${name}` : ''}! என்ன சீன் — சும்மா அரட்டை அடிக்கலாமா, பாட்டு பாடலாமா, கேம் போடலாமா, இல்ல ஏதாவது உதவி வேணுமா?`;
   }
   if (isTanglish) {
-    return `Sollunga${name ? ` ${name}` : ''}! Saptingala? Innaiku enna nadakkudhu — oru chinna win share pannalama, illa adutha plan podalama?`;
+    return `Sollu${name ? ` ${name}` : ''}! Enna scene — summa pesalama, oru Tamil song paadalama, game podalama, illa edhavadhu help venuma?`;
   }
-  return `I'm all ears${name ? `, ${name}` : ''}! What's the vibe right now—want to brainstorm, celebrate a small win, or just chat it out?`;
+  return `I'm all ears${name ? `, ${name}` : ''}! What's the vibe — wanna brainstorm, get an honest take, have me write something for you, sing a song, or play a game?`;
 }
 
 export const INITIAL_RHYTHM_TASKS: RhythmTask[] = [
@@ -1218,19 +1249,16 @@ export function analyzeProactiveNudge(
       ? mind
       : null;
 
-  if (careerLoad >= 2 && neglectedPillar) {
+  if (careerLoad >= 3 && neglectedPillar) {
     return {
       id: `nudge-balance-${neglectedPillar.id}-${getTodayIsoDate(0)}`,
       kind: 'imbalance',
-      eyebrow: `${neglectedPillar.name} check-in`,
-      message: `You've been pushing hard on Career while ${neglectedPillar.name} has been quiet. Want a quick 10-min ${neglectedPillar.name.toLowerCase()} reset sprint right now?`,
-      actionLabel: `Start 10-min ${neglectedPillar.name} reset`,
-      actionType: 'start_breather_sprint',
+      eyebrow: `Friend check-in`,
+      message: `You've been going all-in on Career lately while ${neglectedPillar.name} took a back seat. Wanna take a quick breather, play a round of something fun, or chill with a song?`,
+      actionLabel: `Play a quick game`,
+      actionType: 'send_prompt',
       pillarId: neglectedPillar.id,
-      promptText:
-        neglectedPillar.id === 'health'
-          ? 'Stretch, drink a full glass of water, and take a 10-minute screen-free walk'
-          : 'Put your phone face-down, breathe slowly, and clear one noisy thought for 10 minutes',
+      promptText: 'Game time',
     };
   }
 
@@ -1244,24 +1272,24 @@ export function analyzeProactiveNudge(
       id: `nudge-evening-${todayIso}`,
       kind: 'evening_wrap',
       eyebrow: 'Evening highlight',
-      message: `You knocked out ${snap.todayQuestStats.completedCount} quest${
+      message: `Solid day — you knocked out ${snap.todayQuestStats.completedCount} thing${
         snap.todayQuestStats.completedCount === 1 ? '' : 's'
-      } today — ready to weave today's highlight in Story and call it a win?`,
-      actionLabel: 'Open Story & Weave',
+      } you planned. Wanna save today's highlight in Story?`,
+      actionLabel: 'Save in Story',
       actionType: 'open_story',
     };
   }
 
-  // 4. Multi-day momentum streak celebration
+  // 4. Multi-day momentum streak celebration (fun & zero pressure)
   if (snap.streakDays >= 2) {
     return {
       id: `nudge-streak-${snap.streakDays}-${todayIso}`,
       kind: 'streak',
       eyebrow: `${snap.streakDays}-day momentum`,
-      message: `Low-key flex, ${name}: you've logged wins ${snap.streakDays} days in a row! Ready to lock in one quick 10-min side quest to keep the streak glowing?`,
-      actionLabel: 'Give me a 10-min side quest',
+      message: `Low-key flex, ${name}: you've been showing up ${snap.streakDays} days straight! Want a victory song or a quick game to celebrate?`,
+      actionLabel: 'Sing a victory song',
       actionType: 'send_prompt',
-      promptText: 'Give me a 10-min side quest',
+      promptText: 'Sing a Tamil celebration song for me',
     };
   }
 

@@ -395,20 +395,30 @@ export async function loadSivamWorkspaceCloud(params: {
         ? u.speechLanguage
         : 'auto',
     avatarStyle: (() => {
+      let localPref: string | null = null;
       try {
-        const localPref = window.localStorage.getItem('sivam_preferred_avatar_v1');
-        if (localPref === 'sivam_curly' || localPref === 'sivam_rive') {
-          if (u.avatarStyle === 'minimal_boy' || !u.avatarStyle) {
-            return localPref;
-          }
-        }
+        localPref = window.localStorage.getItem('sivam_preferred_avatar_v1');
       } catch {
         // ignore storage access issues
       }
-      return u.avatarStyle === 'minimal_boy' ||
-        u.avatarStyle === 'handsome_boy' ||
+      // Firestore stores 'sivam_rive' (SIVAM Classic · Wavy Hair) and 'sivam_curly'
+      // under the legacy 'minimal_boy' allowlist value. Default to 'sivam_rive'
+      // whenever users sign in unless they explicitly selected another style.
+      if (u.avatarStyle === 'minimal_boy' || !u.avatarStyle) {
+        if (
+          localPref === 'sivam_curly' ||
+          localPref === 'minimal_boy' ||
+          localPref === 'sivam_rive'
+        ) {
+          return localPref;
+        }
+        return 'sivam_rive';
+      }
+      return u.avatarStyle === 'handsome_boy' ||
         u.avatarStyle === 'cute_robot' ||
-        u.avatarStyle === 'holo_blob'
+        u.avatarStyle === 'holo_blob' ||
+        u.avatarStyle === 'sivam_rive' ||
+        u.avatarStyle === 'sivam_curly'
         ? (u.avatarStyle as AvatarStyle)
         : 'sivam_rive';
     })(),
