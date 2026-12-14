@@ -572,8 +572,12 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   },
 ];
 
-// Non-blocking declarations for Gemini Live API so background tool execution never interrupts voice flow
-const LIVE_SIVAM_TOOLS: FunctionDeclaration[] = SIVAM_TOOLS.map((tool) => ({
+// Non-blocking declarations for Gemini Live API so background tool execution never interrupts voice flow.
+// Exclude sing_song in Live Voice so Anbu sings songs/rhymes directly in his own consistent Live Voice
+// instead of spawning a second overlapping TTS audio stream!
+const LIVE_SIVAM_TOOLS: FunctionDeclaration[] = SIVAM_TOOLS.filter(
+  (tool) => tool.name !== 'sing_song'
+).map((tool) => ({
   ...tool,
   behavior: Behavior.NON_BLOCKING,
 }));
@@ -582,7 +586,9 @@ const LIVE_SIVAM_TOOLS: FunctionDeclaration[] = SIVAM_TOOLS.map((tool) => ({
 const KID_MODE_SIVAM_TOOLS: FunctionDeclaration[] = SIVAM_TOOLS.filter(
   (tool) => tool.name === 'resolve_kid_mission' || tool.name === 'sing_song'
 );
-const LIVE_KID_SIVAM_TOOLS: FunctionDeclaration[] = KID_MODE_SIVAM_TOOLS.map((tool) => ({
+const LIVE_KID_SIVAM_TOOLS: FunctionDeclaration[] = KID_MODE_SIVAM_TOOLS.filter(
+  (tool) => tool.name !== 'sing_song'
+).map((tool) => ({
   ...tool,
   behavior: Behavior.NON_BLOCKING,
 }));
@@ -1551,39 +1557,38 @@ async function createServer() {
         : 'Puck';
       const hasTamilScript = /[\u0B80-\u0BFF]/.test(cleanText);
       const isTamilMode = hasTamilScript || language === 'ta-IN' || language === 'ta';
-      // Keep ONE steady, calm-and-clear vocal anchor per language without dramatic/conflicting emotion words
-      // so the speaker's pitch, depth, and volume stay completely constant across every sentence.
+      // Keep ONE consistent Anbu voice identity, steady pitch, and lively ~10% faster natural pace
+      // across ALL modes (Adult, Kid Mode, Rhymes, Songs) so Anbu never sounds like a different speaker.
+      const baseVoiceAnchor = isTamilMode
+        ? 'Consistent, steady, natural colloquial Tamil Nadu friend voice (Anbu) with the exact same clear vocal timbre, even pitch, stable volume, and a lively, brisk conversational pace'
+        : 'Consistent, steady, natural Indian-English and Tanglish friend voice (Anbu) with the exact same clear vocal timbre, even pitch, stable volume, and a lively, brisk conversational pace';
+
       const spokenStyle = kidMode
-        ? isTamilMode
-          ? 'Warm, cheerful, playful Tamil big-brother storytelling voice for a young child with bright gentle rhythm, affectionate energy, and clear pronunciation'
-          : 'Warm, cheerful, playful big-brother cartoon-friend voice for a young child with bright gentle rhythm, smiling energy, and clear simple pacing'
-        : isTamilMode
-        ? 'Consistent, steady, natural colloquial Tamil Nadu friend voice with even pitch, clear tone, and stable volume throughout every sentence'
-        : 'Consistent, steady, natural Indian-English and Tanglish friend voice with even pitch, clear tone, relaxed pace, and stable volume throughout every sentence';
+        ? `${baseVoiceAnchor}, spoken with warm big-brother friendliness and cheerful smiles for a young child`
+        : baseVoiceAnchor;
 
       const buildSingingStyle = (lyricSample: string) => {
         const isTamilLyric =
           /[\u0B80-\u0BFF]/.test(lyricSample) ||
           isTamilMode ||
           language === 'tanglish';
+        const lyricAnchor = isTamilLyric
+          ? 'Consistent, steady, natural colloquial Tamil Nadu friend voice (Anbu) with the exact same clear vocal timbre, even pitch, and stable volume'
+          : 'Consistent, steady, natural Indian-English and Tanglish friend voice (Anbu) with the exact same clear vocal timbre, even pitch, and stable volume';
         if (kidMode) {
-          return isTamilLyric
-            ? 'Joyful, bouncy Tamil children-rhyme singer ACTUALLY SINGING every line in a lively playful sing-along tune with clapping rhythm and warm affection — NEVER read flatly like spoken prose'
-            : 'Joyful, bouncy children-rhyme singer ACTUALLY SINGING every line in a lively playful sing-along melody with cheerful rhythm and warm smiles — NEVER read flatly like spoken prose';
+          return `${lyricAnchor}, reciting and singing a joyful kids rhyme aloud with lively bouncy rhythm, cheerful warmth, and a crisp brisk pace`;
         }
         const vibeFlavor =
           vibe === 'upbeat'
-            ? 'playful rhythmic groove, bouncy melody, and joyful energy'
+            ? 'playful rhythmic bounce and bright energy'
             : vibe === 'feelgood'
-            ? 'warm acoustic sing-along melody, cheerful steady rhythm, and heartfelt voice'
+            ? 'warm sing-along rhythm and cheerful flow'
             : vibe === 'nostalgic'
-            ? 'tender nostalgic melody, smooth sustained vowels, and soulful warmth'
+            ? 'warm heartfelt rhythm and gentle melodic flow'
             : vibe === 'chill'
-            ? 'breezy acoustic crooning, relaxed rhythmic flow, and smooth musical pitch'
-            : 'soulful romantic melody, smooth rising-and-falling musical pitch, gentle vibrato, and tender emotion';
-        return isTamilLyric
-          ? `Warm Tamil playback singer ACTUALLY SINGING every line melodically in tune with ${vibeFlavor}, holding vowel notes musically like a real song — NEVER read flatly like spoken prose`
-          : `Warm vocalist ACTUALLY SINGING every line melodically in tune with ${vibeFlavor}, holding vowel notes musically like a real song — NEVER read flatly like spoken prose`;
+            ? 'smooth easy rhythmic flow'
+            : 'warm melodic rhythm and gentle feeling';
+        return `${lyricAnchor}, singing aloud naturally in that same friendly voice with ${vibeFlavor} and a crisp, steady pace`;
       };
 
       // Parse ♪ ... ♪ or ♫ ... ♫ singing blocks, or treat entire text as sung when singing=true
@@ -1669,10 +1674,10 @@ async function createServer() {
           },
         });
 
-      // Use gemini-3.8-flash-lite-tts as primary for normal speech (rock-steady, locked voice timbre with zero soft/deep drift);
-      // reserve gemini-3.8-flash-tts for actual singing replies where expressive melodic vocals are needed.
-      const primaryModel = hasSingingMarkers ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
-      const fallbackModel = hasSingingMarkers ? 'gemini-3.8-flash-lite-tts' : 'gemini-3.8-flash-tts';
+      // ALWAYS use gemini-3.8-flash-lite-tts as the single primary TTS model across ALL modes
+      // (Adult, Kid Mode, Rhymes, Songs) so Anbu's voice identity, pitch, and timbre stay 100% consistent!
+      const primaryModel = 'gemini-3.8-flash-lite-tts';
+      const fallbackModel = 'gemini-3.8-flash-tts';
       let response;
       try {
         response = await runTtsWithModel(primaryModel);
@@ -1979,9 +1984,10 @@ export class ErrorOverlay extends HTMLElement {}
               inputAudioTranscription: {},
               outputAudioTranscription: {},
               tools: [{ functionDeclarations: msg.kidMode ? LIVE_KID_SIVAM_TOOLS : LIVE_SIVAM_TOOLS }],
-              systemInstruction:
+              systemInstruction: `${
                 msg.systemInstruction ||
-                'You are Anbu, a candid, straightforward, witty close friend and honest critic who helps with anything (goals, life, writing/talking for them, games, and fun banter) without ever forcing tasks. You are not a therapist, doctor, or emergency service.',
+                'You are Anbu, a candid, straightforward, witty close friend and honest critic who helps with anything (goals, life, writing/talking for them, games, and fun banter) without ever forcing tasks. You are not a therapist, doctor, or emergency service.'
+              }\n\n[LIVE VOICE CONSISTENCY & PACE — MANDATORY]\n- Keep ONE completely consistent Anbu voice timbre, pitch, and warmth across ALL replies (normal chat, stories, Kid Mode, and rhymes/songs).\n- Whenever asked to sing a song or recite a Tamil/English kids rhyme in Live Voice, sing/recite it DIRECTLY right now in your own joyful voice with clear rhythm — never try to trigger an external audio player or backing track.\n- Speak at a naturally brisk, energetic conversational pace (about 10% faster than slow/relaxed speech) with crisp delivery and no sluggish pauses.`,
             },
             callbacks: {
               onopen: () => {

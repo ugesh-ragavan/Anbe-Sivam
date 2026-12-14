@@ -314,6 +314,7 @@ export class HerbaVoiceEngine {
   private synthKeepAliveTimer: number | null = null;
   private kidModeActive = false;
   private kidSilenceTimer: number | null = null;
+  private ttsPlaybackActive = false;
   private songAccompaniment = new AnbuSongAccompaniment();
   private callbacks: VoiceCallbacks;
 
@@ -321,6 +322,10 @@ export class HerbaVoiceEngine {
   private static readonly SPEECH_CHUNK_CHARS = 1800;
   private static readonly MAX_SPEECH_CHUNKS = 8;
   private static readonly TTS_FETCH_TIMEOUT_MS = 22_000;
+  // Overall ~10% faster natural speaking pace across Neural TTS, rhymes/songs, lectures, and browser fallback
+  private static readonly BASE_SPEECH_SPEED = 1.1;
+  // Subtle 5% PCM rate boost (paired with brisk Live prompt cadence) for ~10% faster Live Voice without pitch drift
+  private static readonly LIVE_PCM_PLAYBACK_RATE = 1.05;
 
   constructor(callbacks: VoiceCallbacks) {
     this.callbacks = callbacks;
@@ -437,6 +442,20 @@ export class HerbaVoiceEngine {
     }
     try {
       this.ws.send(JSON.stringify({ type: 'image', image: base64Data, mimeType }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Send an in-session text control note directly into an active Gemini Live voice session */
+  public sendLiveSystemNote(text: string): boolean {
+    const clean = text.trim();
+    if (!clean || !this.liveModeActive || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      this.ws.send(JSON.stringify({ type: 'text', text: clean }));
       return true;
     } catch {
       return false;
@@ -959,7 +978,7 @@ export class HerbaVoiceEngine {
         }
 
         if (msg.type === 'audio' && msg.data) {
-          if (this.ignoreLiveAudioUntilNextTurn) {
+          if (this.ignoreLiveAudioUntilNextTurn || this.ttsPlaybackActive) {
             return;
           }
           if (!this.isSpeakerMuted) {
@@ -980,26 +999,30 @@ export class HerbaVoiceEngine {
         }
 
         if (msg.type === 'input_transcript' && msg.text) {
-          // New user speech unlocks audio for the upcoming response
-          this.ignoreLiveAudioUntilNextTurn = false;
+          // New user speech unlocks audio for the upcoming response unless TTS/song playback owns the speaker
+          if (!this.ttsPlaybackActive) {
+            this.ignoreLiveAudioUntilNextTurn = false;
+          }
           this.callbacks.onUserTranscript(msg.text);
           return;
         }
 
         if (msg.type === 'output_transcript' && msg.text) {
-          if (this.ignoreLiveAudioUntilNextTurn) return;
+          if (this.ignoreLiveAudioUntilNextTurn || this.ttsPlaybackActive) return;
           this.outputTranscriptBuffer += msg.text;
           this.callbacks.onAssistantTranscript(this.outputTranscriptBuffer, false);
           return;
         }
 
         if (msg.type === 'turn_complete') {
-          this.ignoreLiveAudioUntilNextTurn = false;
+          if (!this.ttsPlaybackActive) {
+            this.ignoreLiveAudioUntilNextTurn = false;
+          }
           if (this.outputTranscriptBuffer.trim()) {
             this.callbacks.onAssistantTranscript(this.outputTranscriptBuffer.trim(), true);
             this.outputTranscriptBuffer = '';
           }
-          if (this.activeSources.length === 0) {
+          if (this.activeSources.length === 0 && !this.ttsPlaybackActive) {
             this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
           }
           return;
@@ -1011,15 +1034,21 @@ export class HerbaVoiceEngine {
           if (this.kidModeActive && this.activeSources.length > 0 && Date.now() - this.interruptedAt > 1500) {
             return;
           }
-          this.ignoreLiveAudioUntilNextTurn = false;
+          if (!this.ttsPlaybackActive) {
+            this.ignoreLiveAudioUntilNextTurn = false;
+          }
           this.clearAudioQueue();
           this.outputTranscriptBuffer = '';
-          this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
+          if (!this.ttsPlaybackActive) {
+            this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
+          }
           return;
         }
 
         if (msg.type === 'tool_call' && msg.functionCalls?.length) {
-          this.ignoreLiveAudioUntilNextTurn = false;
+          if (!this.ttsPlaybackActive) {
+            this.ignoreLiveAudioUntilNextTurn = false;
+          }
           const calls = msg.functionCalls;
           // Execute background tools asynchronously so Anbu's live voice flow never stalls
           void (async () => {
@@ -1087,7 +1116,8 @@ export class HerbaVoiceEngine {
         !this.isSpeakerMuted &&
         this.lastOutputEndedAt > 0 &&
         Date.now() - this.lastOutputEndedAt < 320;
-      const isAnbuSpeakingNow = this.activeSources.length > 0 && !this.isSpeakerMuted;
+      const isAnbuSpeakingNow =
+        (this.activeSources.length > 0 || this.ttsPlaybackActive) && !this.isSpeakerMuted;
 
       if (speakerSafeNoAec && (isAnbuSpeakingNow || inReverbTail)) {
         if (this.userVoiceActive) {
@@ -1158,14 +1188,16 @@ export class HerbaVoiceEngine {
     const audioBuf = this.outputCtx.createBuffer(1, floats.length, 24000);
     audioBuf.copyToChannel(floats, 0);
 
+    const liveRate = HerbaVoiceEngine.LIVE_PCM_PLAYBACK_RATE;
     const src = this.outputCtx.createBufferSource();
     src.buffer = audioBuf;
+    src.playbackRate.value = liveRate;
     src.connect(this.outputAnalyser);
 
     const now = this.outputCtx.currentTime;
     if (this.nextStartTime < now) this.nextStartTime = now + 0.035;
     src.start(this.nextStartTime);
-    this.nextStartTime += audioBuf.duration;
+    this.nextStartTime += audioBuf.duration / liveRate;
 
     this.activeSources.push(src);
     src.onended = () => {
@@ -1455,8 +1487,39 @@ export class HerbaVoiceEngine {
     }
   }
 
-  private activeVoiceRate = 1.0;
+  private activeVoiceRate = HerbaVoiceEngine.BASE_SPEECH_SPEED;
   private activeVoicePitch = 1.0;
+
+  private computeEffectiveRate(requestedRate?: number): number {
+    const base =
+      typeof requestedRate === 'number' && Number.isFinite(requestedRate) ? requestedRate : 1.0;
+    return Math.max(0.85, Math.min(1.45, base * HerbaVoiceEngine.BASE_SPEECH_SPEED));
+  }
+
+  /**
+   * Hard-silence any active Gemini Live audio stream before TTS/song playback begins
+   * so two voices can NEVER overlap on the speaker.
+   */
+  private silenceLiveForTts(): void {
+    if (this.liveModeActive) {
+      this.ignoreLiveAudioUntilNextTurn = true;
+      this.interruptedAt = Date.now();
+      this.outputTranscriptBuffer = '';
+      if (this.outputGain && this.outputCtx) {
+        this.outputGain.gain.cancelScheduledValues(this.outputCtx.currentTime);
+        this.outputGain.gain.setValueAtTime(0, this.outputCtx.currentTime);
+      }
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        try {
+          this.ws.send(JSON.stringify({ type: 'interrupt' }));
+        } catch {
+          // ignore
+        }
+      }
+    } else {
+      setBrowserAudioSessionType('playback');
+    }
+  }
 
   /**
    * Speak text seamlessly using pipelined Gemini 3.8 Neural TTS (/api/herba/tts)
@@ -1468,10 +1531,7 @@ export class HerbaVoiceEngine {
     language = 'auto',
     opts?: { rate?: number; pitch?: number; kidMode?: boolean }
   ): Promise<void> {
-    this.activeVoiceRate =
-      typeof opts?.rate === 'number' && Number.isFinite(opts.rate)
-        ? Math.max(0.75, Math.min(1.35, opts.rate))
-        : 1.0;
+    this.activeVoiceRate = this.computeEffectiveRate(opts?.rate);
     this.activeVoicePitch =
       typeof opts?.pitch === 'number' && Number.isFinite(opts.pitch)
         ? Math.max(0.8, Math.min(1.25, opts.pitch))
@@ -1484,16 +1544,10 @@ export class HerbaVoiceEngine {
     if (!cleanSpeech || this.isSpeakerMuted) return;
 
     // Prevent overlap with any active Live voice turn
-    if (this.liveModeActive) {
-      this.ignoreLiveAudioUntilNextTurn = true;
-      this.interruptedAt = Date.now();
-    } else {
-      // Ensure iOS uses primary loudspeaker (and ignores mute switch) for TTS replies
-      setBrowserAudioSessionType('playback');
-    }
-
+    this.silenceLiveForTts();
     this.stopPlaybackOnly();
     const token = ++this.speakToken;
+    this.ttsPlaybackActive = true;
 
     // Pause browser speech recognition while Herba speaks so the mic doesn't echo Herba's own voice
     const hadRec = this.recognition as { stop?: () => void; start?: () => void } | null;
@@ -1591,6 +1645,8 @@ export class HerbaVoiceEngine {
       await this.speakWithBrowserSynthesis(cleanSpeech, language, token);
     } finally {
       if (this.speakToken === token) {
+        this.ttsPlaybackActive = false;
+        this.lastOutputEndedAt = Date.now();
         this.callbacks.onStateChange(
           this.isVoiceRunning() ? (this.isMicMuted ? 'muted' : 'listening') : 'idle'
         );
@@ -1600,8 +1656,8 @@ export class HerbaVoiceEngine {
   }
 
   /**
-   * Sing a song aloud with warm musical Web Audio accompaniment + melodic Gemini 3.8 singing vocals.
-   * Returns true if the song finished naturally, or false if stopped/interrupted.
+   * Sing or recite a song/rhyme aloud using ONLY Anbu's single consistent voice (no competing synth/second audio track).
+   * Returns true if finished naturally, or false if stopped/interrupted.
    */
   public async speakSong(params: {
     intro?: string;
@@ -1620,8 +1676,7 @@ export class HerbaVoiceEngine {
       voiceName = 'Puck',
       language = 'auto',
       vibe = 'romantic',
-      bpm,
-      rate = 0.96,
+      rate = 1.0,
       kidMode = false,
       onVocalStart,
     } = params;
@@ -1632,18 +1687,13 @@ export class HerbaVoiceEngine {
       .trim();
     if (!cleanLyrics || this.isSpeakerMuted) return false;
 
-    this.activeVoiceRate = Math.max(0.85, Math.min(1.15, rate));
+    this.activeVoiceRate = this.computeEffectiveRate(rate);
     this.activeVoicePitch = 1.0;
 
-    if (this.liveModeActive) {
-      this.ignoreLiveAudioUntilNextTurn = true;
-      this.interruptedAt = Date.now();
-    } else {
-      setBrowserAudioSessionType('playback');
-    }
-
+    this.silenceLiveForTts();
     this.stopPlaybackOnly();
     const token = ++this.speakToken;
+    this.ttsPlaybackActive = true;
 
     const hadRec = this.recognition as { stop?: () => void; start?: () => void } | null;
     if (hadRec) {
@@ -1676,34 +1726,16 @@ export class HerbaVoiceEngine {
     try {
       this.callbacks.onStateChange('speaking', 'Singing for you...');
 
-      // Kick off singing vocal synthesis immediately (and optional short intro in parallel)
+      // Synthesize intro + lyrics inside ONE single consistent Anbu voice request (zero voice switch, zero dual audio)
       const cleanIntro = intro.replace(/[*_~`#♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
-      const songAudioPromise = this.fetchNeuralTtsAudio(cleanLyrics, voiceName, language, token, {
+      const combinedText = cleanIntro ? `${cleanIntro} ... ${cleanLyrics}` : cleanLyrics;
+      const songAudio = await this.fetchNeuralTtsAudio(combinedText, voiceName, language, token, {
         singing: true,
         vibe,
         kidMode,
       });
-
-      if (cleanIntro) {
-        const introAudio = await this.fetchNeuralTtsAudio(cleanIntro, voiceName, language, token, {
-          kidMode,
-        });
-        if (this.speakToken !== token || this.isSpeakerMuted) return false;
-        if (introAudio) {
-          try {
-            await this.playWavWithAnalyser(introAudio, false, token);
-          } catch {
-            // continue straight into song
-          }
-        }
-      }
-
-      if (this.speakToken !== token || this.isSpeakerMuted) return false;
-      const songAudio = await songAudioPromise;
       if (this.speakToken !== token || this.isSpeakerMuted) return false;
 
-      // Start warm musical backing right as vocals enter!
-      this.songAccompaniment.start(vibe, bpm);
       onVocalStart?.();
 
       if (songAudio) {
@@ -1711,18 +1743,19 @@ export class HerbaVoiceEngine {
           await this.playWavWithAnalyser(songAudio, true, token);
         } catch {
           if (this.speakToken === token && !this.isSpeakerMuted) {
-            await this.speakWithBrowserSynthesis(cleanLyrics, language, token);
+            await this.speakWithBrowserSynthesis(combinedText, language, token);
           }
         }
       } else {
-        await this.speakWithBrowserSynthesis(cleanLyrics, language, token);
+        await this.speakWithBrowserSynthesis(combinedText, language, token);
       }
 
-      this.songAccompaniment.stop(false);
       return this.speakToken === token;
     } finally {
-      this.songAccompaniment.stop(false);
+      this.songAccompaniment.stop(true);
       if (this.speakToken === token) {
+        this.ttsPlaybackActive = false;
+        this.lastOutputEndedAt = Date.now();
         this.callbacks.onStateChange(
           this.isVoiceRunning() ? (this.isMicMuted ? 'muted' : 'listening') : 'idle'
         );
@@ -1748,13 +1781,12 @@ export class HerbaVoiceEngine {
       .trim();
     if (!cleanSpeech) return true;
 
-    if (!this.liveModeActive) {
-      // Ensure iOS uses primary loudspeaker (and ignores mute switch) for Lecture Time
-      setBrowserAudioSessionType('playback');
-    }
-
+    this.activeVoiceRate = this.computeEffectiveRate(1.0);
+    this.activeVoicePitch = 1.0;
+    this.silenceLiveForTts();
     this.stopPlaybackOnly();
     const token = ++this.speakToken;
+    this.ttsPlaybackActive = true;
 
     if (this.isSpeakerMuted) {
       // Visual-reading pace if speaker output is muted: hold briefly then allow manual navigation
@@ -1798,6 +1830,8 @@ export class HerbaVoiceEngine {
       return this.speakToken === token && !this.isSpeakerMuted;
     } finally {
       if (this.speakToken === token) {
+        this.ttsPlaybackActive = false;
+        this.lastOutputEndedAt = Date.now();
         this.callbacks.onStateChange(
           this.isVoiceRunning() ? (this.isMicMuted ? 'muted' : 'listening') : 'idle'
         );
@@ -1818,17 +1852,16 @@ export class HerbaVoiceEngine {
 
     this.unlockAudio();
 
-    // On mobile (iPhone & Android), prefer direct <audio playsinline> playback over Web Audio
-    // AudioContext.destination so TTS & Lecture Time ALWAYS play through the primary bottom loudspeaker
-    // at full media volume (never earpiece, and bypassing the iPhone hardware mute switch).
-    if (isMobileDevice()) {
-      try {
-        await this.playWavViaSpeakerElement(bytes, resetStateOnEnd, token);
-        return;
-      } catch (err) {
-        if (this.speakToken !== token || this.isSpeakerMuted) return;
-        console.warn('[HerbaVoice] Mobile <audio playsinline> playback fallback to Web Audio:', err);
-      }
+    // Prefer direct <audio playsinline> playback across desktop & mobile because:
+    // 1. HTMLAudioElement supports preservesPitch=true so 1.10x speech speed keeps Anbu's EXACT pitch & timbre locked
+    // 2. On iPhone/Android it routes cleanly through the primary bottom loudspeaker (never earpiece)
+    // 3. extractWavRmsEnvelope drives accurate real-time lip-sync synced to audio.currentTime
+    try {
+      await this.playWavViaSpeakerElement(bytes, resetStateOnEnd, token);
+      return;
+    } catch (err) {
+      if (this.speakToken !== token || this.isSpeakerMuted) return;
+      console.warn('[HerbaVoice] <audio playsinline> playback fallback to Web Audio:', err);
     }
 
     const ctx = this.ttsCtx;
@@ -1873,7 +1906,8 @@ export class HerbaVoiceEngine {
 
       await new Promise<void>((resolve) => {
         let done = false;
-        const safetyMs = Math.max(4000, Math.ceil(buffer.duration * 1000) + 2500);
+        const effectiveDurationMs = Math.ceil((buffer.duration / Math.max(0.5, this.activeVoiceRate)) * 1000);
+        const safetyMs = Math.max(4000, effectiveDurationMs + 2500);
         const safetyTimer = window.setTimeout(() => finish(), safetyMs);
 
         const finish = () => {
@@ -1937,6 +1971,14 @@ export class HerbaVoiceEngine {
       (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
       audio.volume = 1;
       audio.muted = this.isSpeakerMuted;
+      const pitchAudio = audio as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+      };
+      if ('preservesPitch' in pitchAudio) pitchAudio.preservesPitch = true;
+      if ('webkitPreservesPitch' in pitchAudio) pitchAudio.webkitPreservesPitch = true;
+      if ('mozPreservesPitch' in pitchAudio) pitchAudio.mozPreservesPitch = true;
       audio.playbackRate = this.activeVoiceRate;
       void preferPrimarySpeakerSink(audio);
       this.activeTtsAudio = audio;
@@ -2102,6 +2144,7 @@ export class HerbaVoiceEngine {
 
   public stopPlaybackOnly(): void {
     this.speakToken++;
+    this.ttsPlaybackActive = false;
     this.songAccompaniment.stop(true);
     if (this.activeTtsFetchAbort) {
       this.activeTtsFetchAbort.abort();
@@ -2169,6 +2212,7 @@ export class HerbaVoiceEngine {
   private stopLiveResources(): void {
     this.isLiveConnected = false;
     this.liveModeActive = false;
+    this.ttsPlaybackActive = false;
     this.ignoreLiveAudioUntilNextTurn = false;
     this.stopLiveWatchdogs();
     this.stopAnalyserLoop();

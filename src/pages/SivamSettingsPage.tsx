@@ -1002,9 +1002,35 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 placeholder={`e.g., Convince ${kidNameDraft.trim() || 'Moni'} to get a haircut`}
                 className="w-full min-h-[42px] rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-sm text-sanctuary-deep placeholder:text-sanctuary-subtle focus:outline-none focus:border-sanctuary-deep"
               />
-              <p className="text-[11px] text-sanctuary-subtle">
-                3-Strike Trust Rule: playful persuasion up to 3 tries, then Anbu takes your child’s side so trust stays strong.
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <p className="text-[11px] text-sanctuary-subtle">
+                  Gentle Trust Rule: try playfully 2 or 3 times max — never force your child.
+                </p>
+                <div className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-border bg-sanctuary-paper p-0.5">
+                  {([2, 3] as const).map((tries) => {
+                    const activeTries = (kidMode.missionMaxTries === 2 ? 2 : 3) === tries;
+                    return (
+                      <button
+                        key={tries}
+                        type="button"
+                        onClick={() =>
+                          updateKidMode(
+                            { missionMaxTries: tries },
+                            `Gentle limit set to ${tries} tries`
+                          )
+                        }
+                        className={`min-h-[28px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                          activeTries
+                            ? 'bg-sanctuary-deep text-sanctuary-light'
+                            : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                        }`}
+                      >
+                        {tries} tries max
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1053,12 +1079,17 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 <span className="inline-flex items-center gap-1.5 text-sanctuary-deep font-medium">
                   <Sparkles className="w-3.5 h-3.5 text-sanctuary-pine shrink-0" />
                   <span className="truncate">
-                    Active mission · Gentle tries left: {Math.max(0, 3 - kidMode.missionRefusalCount)}/3
+                    Active mission · Gentle tries left:{' '}
+                    {Math.max(
+                      0,
+                      (kidMode.missionMaxTries === 2 ? 2 : 3) - kidMode.missionRefusalCount
+                    )}
+                    /{kidMode.missionMaxTries === 2 ? 2 : 3}
                   </span>
                 </span>
               ) : kidMode.missionStatus === 'deferred' ? (
                 <span className="text-sanctuary-muted">
-                  Previous mission paused kindly after 3 tries to protect trust.
+                  Previous mission paused kindly without forcing so trust stays strong.
                 </span>
               ) : kidMode.missionStatus === 'resolved' ? (
                 <span className="text-sanctuary-pine font-medium">

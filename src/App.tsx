@@ -154,6 +154,7 @@ import {
   detectKidMissionAgreement,
   detectKidRefusalOrDistress,
   detectKidRhymeRequest,
+  detectKidStrongDistress,
   pickKidRhyme,
 } from './services/kidMode';
 import {
@@ -412,6 +413,7 @@ export function App() {
   const [crisisAssessment, setCrisisAssessment] = useState<CrisisAssessment | null>(null);
   const [nudgeToast, setNudgeToast] = useState<{ text: string; tone?: ReminderTone } | null>(null);
   const [kidExitGateOpen, setKidExitGateOpen] = useState(false);
+  const kidMissionTriedOnceRef = useRef<string>('');
   const firedNudgeKeysRef = useRef<Set<string>>(new Set());
   const tempPhotoWipeTimerRef = useRef<number | null>(null);
 
@@ -2236,7 +2238,7 @@ export function App() {
           language: ttsLang,
           vibe: params.vibe,
           bpm: params.bpm,
-          rate: Math.max(0.88, Math.min(1.06, (currentSettings.voiceRate ?? 1.0) * 0.96)),
+          rate: Math.max(0.9, Math.min(1.25, currentSettings.voiceRate ?? 1.0)),
           kidMode: Boolean(currentSettings.kidMode?.enabled),
           onVocalStart: () => {
             if (songRunTokenRef.current === runToken) {
@@ -2613,6 +2615,32 @@ export function App() {
               action: 'add',
             });
           }
+          // Never layer a separate TTS song audio stream on top of an active Live Voice turn
+          if (voiceRef.current?.isLiveActive()) {
+            setActiveSong({
+              id: `live-song-${Date.now()}`,
+              title: songInput.title,
+              artist: songInput.artist || 'Performed by Anbu',
+              language: songInput.language,
+              vibe: songInput.vibe,
+              bpm: songInput.vibe === 'upbeat' ? 106 : songInput.vibe === 'feelgood' ? 92 : 82,
+              lyrics: songInput.lyrics,
+              intro: songInput.intro || '',
+              status: 'playing',
+              isAnbuFavorite: ANBU_FAVORITE_SONGS.some(
+                (s) => s.title.toLowerCase() === songInput.title.toLowerCase()
+              ),
+              isUserFavorite:
+                Boolean(songInput.saveAsUserFavorite) ||
+                normalizeUserPersona(dbRef.current.userPersona).favoriteSongs.some(
+                  (s) => s.toLowerCase() === songInput.title.toLowerCase()
+                ),
+            });
+            triggerAvatarEmote(
+              songInput.vibe === 'upbeat' || songInput.vibe === 'feelgood' ? 'dance' : 'heart'
+            );
+            return;
+          }
           void playSongNow({
             id: `tool-song-${Date.now()}`,
             title: songInput.title,
@@ -2915,20 +2943,40 @@ export function App() {
         ...(currentDb.settings.kidMode || {}),
       };
       const activeKidMission = isKidModeNow ? kidCfg.parentMission.trim() : '';
+      const kidMaxTries: 2 | 3 = kidCfg.missionMaxTries === 2 ? 2 : 3;
       let effectiveKidRefusalCount = kidCfg.missionRefusalCount || 0;
       let kidAgreedMission = false;
+      let kidShouldDeferMission = false;
       if (isKidModeNow && activeKidMission) {
         if (detectKidMissionAgreement(effectiveText)) {
           kidAgreedMission = true;
-        } else if (detectKidRefusalOrDistress(effectiveText)) {
-          effectiveKidRefusalCount = Math.min(3, effectiveKidRefusalCount + 1);
-          void handleUpdateSettings({
-            kidMode: {
-              ...kidCfg,
-              missionRefusalCount: effectiveKidRefusalCount,
-              missionStatus: effectiveKidRefusalCount >= 3 ? 'deferred' : 'active',
-            },
-          });
+          kidMissionTriedOnceRef.current = '';
+        } else {
+          const isRefusal = detectKidRefusalOrDistress(effectiveText);
+          const isStrongDistress = detectKidStrongDistress(effectiveText);
+          const alreadyTriedOnce =
+            kidMissionTriedOnceRef.current === activeKidMission || effectiveKidRefusalCount > 0;
+          if (!isRefusal && !alreadyTriedOnce) {
+            // Child's opening greeting before Anbu has made Try #1 — let Anbu make gentle Try #1 first
+            kidMissionTriedOnceRef.current = activeKidMission;
+          } else {
+            kidMissionTriedOnceRef.current = activeKidMission;
+            // Count refusals AND repeated deflections after Try #1 so Anbu tries 2–3 times max and never forces
+            const nextCount = Math.min(kidMaxTries, effectiveKidRefusalCount + 1);
+            const hitDistressEarlyStop = isStrongDistress && nextCount >= 2;
+            effectiveKidRefusalCount = hitDistressEarlyStop ? kidMaxTries : nextCount;
+            kidShouldDeferMission = effectiveKidRefusalCount >= kidMaxTries;
+            if (kidShouldDeferMission) {
+              kidMissionTriedOnceRef.current = '';
+            }
+            void handleUpdateSettings({
+              kidMode: {
+                ...kidCfg,
+                missionRefusalCount: effectiveKidRefusalCount,
+                missionStatus: kidShouldDeferMission ? 'deferred' : 'active',
+              },
+            });
+          }
         }
       }
 
@@ -3042,8 +3090,8 @@ export function App() {
           }
         }
 
-        // Kid Mode 3-Strike Trust Rule: auto-clear persuasion mission after Strike 3 or child agreement
-        if (isKidModeNow && activeKidMission && (effectiveKidRefusalCount >= 3 || kidAgreedMission)) {
+        // Kid Mode 2–3 Try Gentle Trust Rule: auto-clear persuasion mission once limit is reached or child agrees
+        if (isKidModeNow && activeKidMission && (kidShouldDeferMission || kidAgreedMission)) {
           const latestKid = {
             ...DEFAULT_KID_MODE_CONFIG,
             ...(dbRef.current.settings.kidMode || {}),
@@ -3250,13 +3298,17 @@ export function App() {
           triggerAvatarEmoteRef.current(userEmote);
         }
         if (kidActive) {
-          // Track Kid Mode 3-Strike Trust Rule during live voice as well
+          // Enforce Kid Mode 2–3 Try Gentle Trust Rule during Live Voice too (never force the child)
           const kidCfg = {
             ...DEFAULT_KID_MODE_CONFIG,
             ...(dbRef.current.settings.kidMode || {}),
           };
           if (kidCfg.parentMission.trim()) {
+            const activeMission = kidCfg.parentMission.trim();
+            const maxTries: 2 | 3 = kidCfg.missionMaxTries === 2 ? 2 : 3;
+            const childLabel = kidCfg.childName.trim() || 'the child';
             if (detectKidMissionAgreement(cleaned)) {
+              kidMissionTriedOnceRef.current = '';
               void handleUpdateSettingsRef.current({
                 kidMode: {
                   ...kidCfg,
@@ -3265,15 +3317,43 @@ export function App() {
                   missionStatus: 'resolved',
                 },
               });
-            } else if (detectKidRefusalOrDistress(cleaned)) {
-              const nextStrikes = Math.min(3, (kidCfg.missionRefusalCount || 0) + 1);
-              void handleUpdateSettingsRef.current({
-                kidMode: {
-                  ...kidCfg,
-                  missionRefusalCount: nextStrikes,
-                  missionStatus: nextStrikes >= 3 ? 'deferred' : 'active',
-                },
-              });
+              engine.sendLiveSystemNote(
+                `[SYSTEM NOTE: ${childLabel} happily agreed to the parent mission! Celebrate warmly and stop bringing up the mission.]`
+              );
+            } else {
+              const isRefusal = detectKidRefusalOrDistress(cleaned);
+              const isStrongDistress = detectKidStrongDistress(cleaned);
+              const alreadyTriedOnce =
+                kidMissionTriedOnceRef.current === activeMission || (kidCfg.missionRefusalCount || 0) > 0;
+              if (!isRefusal && !alreadyTriedOnce) {
+                kidMissionTriedOnceRef.current = activeMission;
+              } else {
+                kidMissionTriedOnceRef.current = activeMission;
+                const nextTries = Math.min(maxTries, (kidCfg.missionRefusalCount || 0) + 1);
+                const reachedLimit = nextTries >= maxTries || (isStrongDistress && nextTries >= 2);
+                if (reachedLimit) {
+                  kidMissionTriedOnceRef.current = '';
+                  void handleUpdateSettingsRef.current({
+                    kidMode: {
+                      ...kidCfg,
+                      parentMission: '',
+                      missionRefusalCount: 0,
+                      missionStatus: 'deferred',
+                    },
+                  });
+                  engine.sendLiveSystemNote(
+                    `[SYSTEM NOTE: Gentle try limit reached (${nextTries} tries). DO NOT force or ask ${childLabel} about "${activeMission}" again! Immediately reassure ${childLabel} warmly ("That's totally okay, no forcing at all!"), kindly let the parent know we'll try again later, and switch happily to fun play, stories, or rhymes.]`
+                  );
+                } else {
+                  void handleUpdateSettingsRef.current({
+                    kidMode: {
+                      ...kidCfg,
+                      missionRefusalCount: nextTries,
+                      missionStatus: 'active',
+                    },
+                  });
+                }
+              }
             }
           }
           return;

@@ -243,6 +243,7 @@ export interface KidModeConfig {
   childName: string;
   parentMission: string;
   missionRefusalCount: number;
+  missionMaxTries?: 2 | 3;
   missionStatus: 'idle' | 'active' | 'resolved' | 'deferred';
   parentExitPin: string;
   requireParentExitGate: boolean;

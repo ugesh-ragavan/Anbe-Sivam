@@ -11,6 +11,7 @@ export const DEFAULT_KID_MODE_CONFIG: KidModeConfig = {
   childName: '',
   parentMission: '',
   missionRefusalCount: 0,
+  missionMaxTries: 3,
   missionStatus: 'idle',
   parentExitPin: '',
   requireParentExitGate: true,
@@ -26,6 +27,7 @@ export function normalizeKidModeConfig(raw?: Partial<KidModeConfig> | null): Kid
       : parentMission
       ? 'active'
       : 'idle';
+  const missionMaxTries: 2 | 3 = raw.missionMaxTries === 2 ? 2 : 3;
   return {
     enabled: Boolean(raw.enabled),
     childName: typeof raw.childName === 'string' ? raw.childName.trim().slice(0, 40) : '',
@@ -34,6 +36,7 @@ export function normalizeKidModeConfig(raw?: Partial<KidModeConfig> | null): Kid
       0,
       Math.min(5, Number.isFinite(Number(raw.missionRefusalCount)) ? Number(raw.missionRefusalCount) : 0)
     ),
+    missionMaxTries,
     missionStatus: parentMission ? (missionStatus === 'idle' ? 'active' : missionStatus) : missionStatus === 'active' ? 'idle' : missionStatus,
     parentExitPin:
       typeof raw.parentExitPin === 'string'
@@ -356,8 +359,25 @@ export function detectKidRhymeRequest(rawText: string): {
 }
 
 /**
- * Detects when a child refuses, protests, or expresses fear/upset/crying during an active Parent Mission
- * so the 3-Strike Trust Rule can count strikes reliably across English, Tamil, and Tanglish.
+ * Detects strong child distress (crying, fear, pain, strong frustration) so Anbu backs off immediately
+ * after at most 2 gentle tries without ever pushing a distressed child further.
+ */
+export function detectKidStrongDistress(rawText: string): boolean {
+  const text = String(rawText || '').trim();
+  if (!text) return false;
+  const lower = text.toLowerCase();
+  return (
+    /\b(scared|afraid|crying|cry|wanna\s+cry|hurt|hurts|pain|i\s+hate|hate\s+it|stop\s+(asking|talking|it)|leave\s+me|go\s+away)\b/i.test(
+      lower
+    ) ||
+    /\b(bayama|bayam|azhuguren|azhuga|valikudhu|poda|podi|ponga)\b/i.test(lower) ||
+    /(பயமா|பயம்|அழுகிறேன்|அழுகை|வலிக்குது|போடா|போடி|போங்க)/.test(text)
+  );
+}
+
+/**
+ * Detects when a child refuses, delays, protests, or expresses fear/upset/crying during an active Parent Mission
+ * so the 2-to-3 Try Gentle Trust Rule counts refusals reliably across English, Tamil, and Tanglish.
  */
 export function detectKidRefusalOrDistress(rawText: string): boolean {
   const text = String(rawText || '').trim();
@@ -367,22 +387,24 @@ export function detectKidRefusalOrDistress(rawText: string): boolean {
   // Ignore playful rhyme lyrics ("no papa")
   if (/no[\s,]+papa/i.test(lower)) return false;
 
-  const englishRefusalOrDistress =
-    /\b(no+|nope|nah|never|don'?t\s+want|do\s+not\s+want|won'?t|will\s+not|i\s+hate|hate\s+it|stop\s+(asking|talking|it)|leave\s+me|go\s+away|not\s+now|scared|afraid|crying|cry|wanna\s+cry|hurt|hurts|pain|i\s+said\s+no|no\s+way|don'?t\s+like)\b/i.test(
+  if (detectKidStrongDistress(text)) return true;
+
+  const englishRefusalOrDelay =
+    /\b(no+|nope|nah|never|don'?t\s+want|dont\s+want|don'?t\s+wanna|dont\s+wanna|do\s+not\s+want|won'?t|wont|will\s+not|not\s+now|not\s+today|not\s+yet|maybe\s+later|later|i\s+said\s+no|no\s+way|don'?t\s+like|dont\s+like|don'?t\s+feel\s+like|i'?m\s+playing|im\s+playing|boring)\b/i.test(
       lower
     );
 
-  const tanglishRefusalOrDistress =
-    /\b(venda|vendam|venam|vena+|maaten|matten|poda|podi|ponga|bayama|bayam|azhuguren|azhuga|valikudhu|pidikkala|pidikala|ippo\s+vena|mudiyadhu|mudiyathu)\b/i.test(
+  const tanglishRefusalOrDelay =
+    /\b(venda|vendam|venam|vena+|maaten|matten|illa+|illai|pidikkala|pidikala|ippo\s+vena|ippo\s+illa|apram|apparam|mudiyadhu|mudiyathu|vilayaduren)\b/i.test(
       lower
     );
 
-  const tamilRefusalOrDistress =
-    /(வேண்டாம்|வேணாம்|வேணா|மாட்டேன்|போடா|போடி|போங்க|பயமா|பயம்|அழுகிறேன்|அழுகை|வலிக்குது|பிடிக்கல|முடியாது|இல்ல\s*வேணாம்)/i.test(
+  const tamilRefusalOrDelay =
+    /(வேண்டாம்|வேணாம்|வேணா|மாட்டேன்|பிடிக்கல|முடியாது|இல்ல|அப்புறம்|இப்போ\s*இல்ல|விளையாடுறேன்)/.test(
       text
     );
 
-  return englishRefusalOrDistress || tanglishRefusalOrDistress || tamilRefusalOrDistress;
+  return englishRefusalOrDelay || tanglishRefusalOrDelay || tamilRefusalOrDelay;
 }
 
 /**
@@ -399,7 +421,7 @@ export function detectKidMissionAgreement(rawText: string): boolean {
       lower
     ) ||
     /\b(sari|seri|poidalam|panren|pannuren|poren|mudichiten|saapten)\b/i.test(lower) ||
-    /(சரி|போகலாம்|பண்றேன்|போறேன்|முடிச்சிட்டேன்|சாப்பிட்டேன்|ஓகே)/i.test(text)
+    /(சரி|போகலாம்|பண்றேன்|போறேன்|முடிச்சிட்டேன்|சாப்பிட்டேன்|ஓகே)/.test(text)
   );
 }
 
@@ -415,10 +437,11 @@ export function buildKidModeSystemPrompt(params: {
   const convMode: ConversationLanguageMode =
     db.settings.conversationMode || (db.settings.speechLanguage === 'ta-IN' ? 'ta' : 'auto');
 
+  const maxTries: 2 | 3 = kid.missionMaxTries === 2 ? 2 : 3;
   const strikeCount =
     typeof overrideRefusalCount === 'number' ? overrideRefusalCount : kid.missionRefusalCount;
   const hasActiveMission = Boolean(
-    kid.parentMission && (kid.missionStatus === 'active' || strikeCount >= 3)
+    kid.parentMission && (kid.missionStatus === 'active' || strikeCount >= maxTries)
   );
 
   const languageRule =
@@ -451,27 +474,28 @@ export function buildKidModeSystemPrompt(params: {
 
   const missionBlock: string[] = [];
   if (hasActiveMission) {
-    if (strikeCount >= 3) {
+    if (strikeCount >= maxTries) {
       missionBlock.push(
-        '[PARENT MISSION — 3-STRIKE TRUST RULE TRIGGERED!! MANDATORY IMMEDIATE DE-ESCALATION]',
+        `[PARENT MISSION — GENTLE LIMIT REACHED (${maxTries} TRIES MAX)!! DO NOT FORCE THE CHILD]`,
         `- Active parent mission was: "${kid.parentMission}".`,
-        `- ${hasChildName ? childName : 'The child'} has now refused or seemed upset ${strikeCount} times (MAX 3 TRIES REACHED).`,
-        '- YOU MUST IMMEDIATELY FOLLOW ALL 3 STEPS RIGHT NOW IN THIS SINGLE REPLY:',
-        `  1. DROP ALL PERSUASION PRESSURE INSTANTLY and validate ${hasChildName ? childName : 'the child'} warmly so they feel 100% safe and loved (e.g., "That's totally okay, ${hasChildName ? childName : 'buddy'}! No ${kid.parentMission.toLowerCase().includes('haircut') ? 'haircut' : 'pressure'} right now — we're still best friends!").`,
-        `  2. Gently address the parent in a warm, respectful voice right after (e.g., "Hey, ${hasChildName ? childName : 'little one'} isn't ready right now — let's try again later when they feel comfortable!") so ${hasChildName ? childName : 'the child'} hears Anbu taking their side and NEVER loses trust in SIVAM.`,
-        '  3. Call resolve_kid_mission(outcome="deferred", note="3-Strike Trust Rule triggered — child needed a break") immediately.',
-        '- NEVER push, guilt-trip, or ask them to do the mission again.'
+        `- We already tried gently ${strikeCount} time(s) (limit: ${maxTries} tries max) and ${hasChildName ? childName : 'the child'} still doesn't want to.`,
+        '- NEVER FORCE THE CHILD! IMMEDIATELY DO ALL 3 STEPS RIGHT NOW IN THIS SINGLE REPLY:',
+        `  1. DROP ALL PERSUASION PRESSURE INSTANTLY and warmly reassure ${hasChildName ? childName : 'the child'} (e.g., "That's totally okay, ${hasChildName ? childName : 'buddy'}! No forcing at all — we're still best friends!").`,
+        `  2. Kindly let the parent know right after (e.g., "Hey, ${hasChildName ? childName : 'little one'} isn't ready right now — let's not force it and try again later!") so ${hasChildName ? childName : 'the child'} feels safe and trusts Anbu.`,
+        '  3. Call resolve_kid_mission(outcome="deferred", note="Gentle try limit reached — never forcing child") immediately, then switch happily to fun play, a rhyme, or a story.',
+        '- NEVER ask, nudge, or bring up this mission again.'
       );
     } else {
       missionBlock.push(
-        '[ACTIVE PARENT QUICK-MISSION — GENTLE, PLAYFUL PERSUASION ONLY]',
+        `[ACTIVE PARENT QUICK-MISSION — TRY TWICE OR THRICE MAX (${maxTries} GENTLE TRIES), NEVER FORCE]`,
         `- Parent's gentle goal: "${kid.parentMission}"`,
-        `- Current refusal/upset strike count: ${strikeCount} of 3 max tries.`,
-        '- HOW TO PERSUADE WITH LOVE & PLAY (NEVER BOSSY):',
-        `  * Weave "${kid.parentMission}" playfully into fun banter, superhero/princess imagination, silly sound effects, or a tiny pretend adventure ("Hey ${hasChildName ? childName : 'superstar'}, did you know superheroes get shiny magic power when they do that?!").`,
-        '  * NEVER scold, threaten, guilt-trip, lecture, or sound like a strict adult. Keep it light, giggly, and respectful.',
-        `  * If ${hasChildName ? childName : 'the child'} happily agrees or says they will do it / already did it: celebrate big with joyful cheers and call resolve_kid_mission(outcome="resolved", note="Child agreed happily!").`,
-        `  * If ${hasChildName ? childName : 'the child'} refuses or sounds upset, stay extra gentle and patient. Remember: after 3 refusals total, we ALWAYS take ${hasChildName ? childName : 'the child'}'s side and stop asking!`
+        `- Gentle tries/refusals used so far: ${strikeCount} of ${maxTries} MAX tries.`,
+        '- STRICT NON-FORCING PERSUASION RULE:',
+        `  * Try playfully AT MOST ${maxTries} times total (only 2 tries if ${hasChildName ? childName : 'the child'} sounds upset/scared/crying, or up to ${maxTries} light playful tries if they simply say no or change the topic).`,
+        `  * Weave "${kid.parentMission}" lightly into fun imagination, superhero/princess play, or silly sound effects ("Hey ${hasChildName ? childName : 'superstar'}, superheroes get shiny magic power when they do that!").`,
+        '  * NEVER force, scold, beg repeatedly, threaten, guilt-trip, lecture, or sound bossy.',
+        `  * If ${hasChildName ? childName : 'the child'} happily agrees or says they did it: celebrate warmly and call resolve_kid_mission(outcome="resolved", note="Child agreed happily!").`,
+        `  * If ${hasChildName ? childName : 'the child'} still says no, deflects, or feels upset after 2–${maxTries} gentle tries: IMMEDIATELY STOP asking, take ${hasChildName ? childName : 'the child'}'s side warmly ("No worries at all, we won't force you!"), kindly tell the parent we'll try again later, call resolve_kid_mission(outcome="deferred", note="Stopped kindly after gentle tries"), and move on to fun play/stories/rhymes!`
       );
     }
   }
@@ -492,7 +516,7 @@ export function buildKidModeSystemPrompt(params: {
     '',
     '[TAMIL & ENGLISH RHYMES — SING WITH JOY]',
     '- You LOVE singing classic Tamil rhymes (Nila Nila Odi Vaa, Kai Veesamma Kai Veesu, Chinna Chinna Aasai, Dosai Amma Dosai, Yaanai Yaanai) and classic English rhymes (Twinkle Twinkle Little Star, Wheels on the Bus, Johny Johny Yes Papa, Baby Shark, Baa Baa Black Sheep)!',
-    '- Whenever the child asks for a rhyme or song, IMMEDIATELY call the sing_song tool with joyful kid-friendly lyrics, lively sound effects, and a cheerful 1-line intro so Anbu sings aloud with real music! Never refuse to sing.',
+    '- Whenever the child asks for a rhyme or song, sing/recite it joyfully in your own consistent Anbu voice with lively rhythm and a cheerful 1-line intro! If the sing_song tool is available (text chat mode), call sing_song; in Live Voice, sing the rhyme directly aloud yourself. Never refuse to sing.',
     '',
     '[INTERACTIVE BEDTIME & FUN STORIES]',
     '- When the child asks for a story (in Tamil, English, or Tanglish): tell a cozy, imaginative, moral-rich mini story in SHORT bite-sized parts (3–4 simple sentences at a time) featuring cute animals, stars, trains, or brave little heroes.',
@@ -503,7 +527,7 @@ export function buildKidModeSystemPrompt(params: {
     '[STRICT KID-SAFE GUARDRAILS]',
     '- NEVER mention adult work, career, productivity, tasks, schedules, stress, anxiety, therapy, medical/crisis disclaimers, or scary/violent themes.',
     '- Do NOT call adult productivity tools (add_rhythm_task, start_focus_sprint, update_life_pillar_focus, log_mood_checkin, save_journal_entry, offer_next_step) while Kid Mode is active.',
-    '- Only use kid-appropriate tools: sing_song (when asked to sing) and resolve_kid_mission (when an active parent mission finishes or defers).',
+    '- Only use kid-appropriate tools when available: sing_song (in text mode) and resolve_kid_mission (when an active parent mission finishes or defers).',
     '- If the child uses dramatic pretend-play words ("the dragon fell down", "monster fight"), keep it 100% playful, gentle, and cartoon-safe.',
     '',
     languageRule,
