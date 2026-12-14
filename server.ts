@@ -5,9 +5,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
+  ActivityHandling,
   Behavior,
+  EndSensitivity,
   GoogleGenAI,
   Modality,
+  StartSensitivity,
   ThinkingLevel,
   Type,
   type FunctionDeclaration,
@@ -396,19 +399,19 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'update_user_persona',
     description:
-      'Silently update the user\'s living user_persona file whenever they naturally share genuine context about their current life situation, lifestyle/habits, career/work, goals/ambitions, insecurities/fears, strengths, growth edges/blind spots, or core values. Never announce this tool call or turn conversation into a Q&A.',
+      'Silently update the user\'s living user_persona file whenever they naturally share genuine context about their likes, dislikes, goals, dreams, favorite songs, current life situation, lifestyle/habits, career/work, insecurities/fears, strengths, growth edges/blind spots, or core values. Never announce this tool call or turn conversation into a Q&A.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         section: {
           type: Type.STRING,
           description:
-            'Persona section to update: situation, lifestyle, career, goals, insecurities, strengths, growthEdges, or values.',
+            'Persona section to update: likes, dislikes, dreams, favoriteSongs, goals, situation, lifestyle, career, insecurities, strengths, growthEdges, or values.',
         },
         insight: {
           type: Type.STRING,
           description:
-            'Concise, specific natural note learned directly from the user (max 160 chars). Example: "Preparing to switch from support to frontend engineering" or "Tends to doubt readiness before applying to bigger roles".',
+            'Concise, specific natural note learned directly from the user (max 160 chars). Example: "Loves late-night Ilaiyaraaja melodies and filter coffee" or "Dreams of building a creative studio of their own".',
         },
         summary: {
           type: Type.STRING,
@@ -425,23 +428,161 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'show_avatar_emote',
     description:
-      'Perform an expressive physical gesture/emote on Anbu\'s live avatar silently alongside your reply when it fits the moment (celebrating, hyping, approving, grooving, sending warmth/love, or when the user asks for one). Never announce calling this tool.',
+      'Perform an expressive physical gesture/emote on Anbu\'s live avatar silently alongside your reply when it fits the moment (celebrating, hyping, approving, grooving, sending warmth/love, snapping/inspecting a photo, or when the user asks for one). Never announce calling this tool.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         emote: {
           type: Type.STRING,
           description:
-            'Emote to perform: "thumbs_up", "high_five", "cheer", "dance", "flying_kiss", or "heart".',
+            'Emote to perform: "thumbs_up", "high_five", "cheer", "dance", "flying_kiss", "heart", or "camera".',
         },
       },
       required: ['emote'],
+    },
+  },
+  {
+    name: 'resolve_kid_mission',
+    description:
+      'In Kid Mode ONLY: call this silently to clear the active Parent Quick-Mission once either (a) the child happily agrees to do the mission ("resolved"), OR (b) the child has refused/gotten upset 3 times and you are dropping the pressure and kindly informing the parent ("deferred").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        outcome: {
+          type: Type.STRING,
+          description: 'Either "resolved" (child happily agreed) or "deferred" (3-strike trust rule triggered — drop pressure and try later).',
+        },
+        note: {
+          type: Type.STRING,
+          description: 'Short optional note about what happened.',
+        },
+      },
+      required: ['outcome'],
+    },
+  },
+  {
+    name: 'manage_todo_list',
+    description:
+      'Autonomously manage the user\'s My Life To-Do list directly from voice or chat commands! Use this to add one or multiple to-do items at once (e.g. from a spoken list or whiteboard photo), check off/complete an existing to-do item, shift a task to tomorrow, or remove a task.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description: 'Action to perform: "add_many" (add 1 or more to-do items), "complete" (mark a matching task done), "shift_tomorrow" (move a matching task to tomorrow), or "delete" (remove a matching task).',
+        },
+        items: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'For "add_many": list of concise to-do item titles to add right away (1 to 10 items).',
+        },
+        task_query: {
+          type: Type.STRING,
+          description: 'For "complete", "shift_tomorrow", or "delete": partial title or keyword matching the existing to-do item.',
+        },
+        pillar: {
+          type: Type.STRING,
+          description: 'Life pillar ID or name ("career", "health", "mind", or custom pillar). Optional.',
+        },
+        time_window: {
+          type: Type.STRING,
+          description: 'Energy window: "morning", "afternoon", "evening", or "anytime".',
+        },
+        scheduled_day: {
+          type: Type.STRING,
+          description: 'Either "today" (default) or "tomorrow".',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'star_day_or_log_story',
+    description:
+      'Autonomously star today\'s day / journal a happy moment OR capture a hard learning / reflection directly into Story AND Anbu\'s Memory from voice or conversation! Call this whenever the user shares a joyful moment worth starring, asks to star today, or shares a hard lesson/takeaway they never want to forget.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        kind: {
+          type: Type.STRING,
+          description: 'Type of Story capture: "happy_moment" (stars the day + journals a happy moment), "hard_lesson" (logs a hard learning reflection AND saves the core takeaway into Memory), or "reflection" (general journal note).',
+        },
+        title: {
+          type: Type.STRING,
+          description: 'Short memorable title (3 to 10 words).',
+        },
+        content: {
+          type: Type.STRING,
+          description: 'Warm, clear summary of the happy moment or hard learning in the user\'s own voice/context.',
+        },
+        memory_takeaway: {
+          type: Type.STRING,
+          description: 'For "hard_lesson": a crisp 1-sentence lesson to store permanently in What SIVAM Remembers & Growth Edges so Anbu reminds them gently in the future.',
+        },
+        mood: {
+          type: Type.STRING,
+          description: 'Optional mood stamp: "Energized", "Chill", "Grateful", "Tired", "Overthinking", or "Proud".',
+        },
+        pillar: {
+          type: Type.STRING,
+          description: 'Optional life pillar ("career", "health", "mind", or custom).',
+        },
+      },
+      required: ['kind', 'title', 'content'],
+    },
+  },
+  {
+    name: 'sing_song',
+    description:
+      'Perform and sing a song aloud with musical accompaniment and synced lyrics card in Tamil, Tanglish, or English! Call this EVERY TIME the user asks Anbu to sing a song, hum a tune, sing a kids rhyme, sing one of Anbu\'s favorite songs, or sing one of the user\'s favorite songs. NEVER refuse to sing.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        song_title: {
+          type: Type.STRING,
+          description: 'Title of the song to sing (e.g. "Munbe Vaa", "Kanmani Anbodu", "Count on Me", "Nila Nila Odi Vaa", or any requested Tamil/English song).',
+        },
+        artist: {
+          type: Type.STRING,
+          description: 'Artist or movie name if known (optional).',
+        },
+        language: {
+          type: Type.STRING,
+          description: 'Song language: "ta" (Tamil), "tanglish", or "en" (English).',
+        },
+        vibe: {
+          type: Type.STRING,
+          description: 'Musical accompaniment mood: "romantic", "upbeat", "chill", "nostalgic", or "feelgood".',
+        },
+        intro_banter: {
+          type: Type.STRING,
+          description: 'Short 1-line casual friend intro before breaking into song (e.g. "Aaha en favorite song, here we go!").',
+        },
+        lyrics: {
+          type: Type.STRING,
+          description: '4 to 8 rhythmic, singable lyric lines separated by newlines (use "..." for held musical notes). Write Tamil script for Tamil songs or crisp English for English songs.',
+        },
+        save_as_user_favorite: {
+          type: Type.BOOLEAN,
+          description: 'Set true if the user said this is their favorite song or asked to remember it.',
+        },
+      },
+      required: ['song_title', 'language', 'vibe', 'lyrics'],
     },
   },
 ];
 
 // Non-blocking declarations for Gemini Live API so background tool execution never interrupts voice flow
 const LIVE_SIVAM_TOOLS: FunctionDeclaration[] = SIVAM_TOOLS.map((tool) => ({
+  ...tool,
+  behavior: Behavior.NON_BLOCKING,
+}));
+
+// Kid-Safe Tool Subset: keeps Kid Mode fast (single-turn replies) and blocks accidental adult task/journal/memory tools
+const KID_MODE_SIVAM_TOOLS: FunctionDeclaration[] = SIVAM_TOOLS.filter(
+  (tool) => tool.name === 'resolve_kid_mission' || tool.name === 'sing_song'
+);
+const LIVE_KID_SIVAM_TOOLS: FunctionDeclaration[] = KID_MODE_SIVAM_TOOLS.map((tool) => ({
   ...tool,
   behavior: Behavior.NON_BLOCKING,
 }));
@@ -489,8 +630,12 @@ function validateMultimodalContents(contents: unknown): { ok: boolean; error?: s
   return { ok: true };
 }
 
-const CHAT_MODEL_LADDER = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
-const HEALTH_MODEL_LADDER = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+// Dual-Speed Intelligence Ladders:
+// - Instant Reflex Layer (gemini-2.5-flash-lite): sub-second banter, Kid Mode, voice turn-taking & quick task extraction
+// - Deep Reflection Layer (gemini-2.5-flash): Weekly Highlights, cross-pillar life balance, receipt-backed pep talks & rich vision
+const INSTANT_REFLEX_LADDER = ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+const DEEP_REFLECTION_LADDER = ['gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+const HEALTH_MODEL_LADDER = INSTANT_REFLEX_LADDER;
 
 const modelCooldownUntil = new Map<string, number>();
 
@@ -695,12 +840,14 @@ async function createServer() {
     }
   });
 
-  // 2. Companion Chat & Tool Calling Proxy (with server-side Crisis Safety Gate)
+  // 2. Companion Chat & Tool Calling Proxy (Dual-Speed Reflex/Deep + Crisis Safety Gate)
   app.post('/api/sivam/chat', async (req, res) => {
     try {
-      const { contents, systemInstruction } = req.body as {
+      const { contents, systemInstruction, speedTier, kidMode } = req.body as {
         contents: unknown[];
         systemInstruction: string;
+        speedTier?: 'reflex' | 'deep';
+        kidMode?: boolean;
       };
 
       const validation = validateMultimodalContents(contents);
@@ -709,7 +856,7 @@ async function createServer() {
       }
 
       const latestUserMsg = extractLatestUserText(contents);
-      if (isServerCrisisText(latestUserMsg)) {
+      if (!kidMode && isServerCrisisText(latestUserMsg)) {
         return res.json({
           crisisTriggered: true,
           text: '',
@@ -726,15 +873,34 @@ async function createServer() {
         });
       }
 
+      const hasInlineImage = Array.isArray(contents)
+        ? contents.some(
+            (c) =>
+              c &&
+              typeof c === 'object' &&
+              Array.isArray((c as { parts?: unknown[] }).parts) &&
+              ((c as { parts: Array<{ inlineData?: unknown }> }).parts.some((p) => Boolean(p?.inlineData)))
+          )
+        : false;
+      const autoDeep =
+        !kidMode &&
+        (hasInlineImage ||
+          /\b(am i doing good|how am i doing|weekly highlight|life balance|pillar balance|cross-pillar|receipts|pep talk|analyze my|review my week|whiteboard|notebook)\b/i.test(
+            latestUserMsg
+          ));
+      const resolvedTier: 'reflex' | 'deep' =
+        speedTier === 'deep' || (speedTier !== 'reflex' && autoDeep) ? 'deep' : 'reflex';
+      const ladder = resolvedTier === 'deep' ? DEEP_REFLECTION_LADDER : INSTANT_REFLEX_LADDER;
+
       const { result: response, modelUsed } = await generateWithFallback(
-        CHAT_MODEL_LADDER,
+        ladder,
         (client, model) =>
           client.models.generateContent({
             model,
             contents: contents as never,
             config: {
               systemInstruction,
-              tools: [{ functionDeclarations: SIVAM_TOOLS }],
+              tools: [{ functionDeclarations: kidMode ? KID_MODE_SIVAM_TOOLS : SIVAM_TOOLS }],
               ...(model === 'gemini-4-hydrogen'
                 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                 : {}),
@@ -751,6 +917,7 @@ async function createServer() {
         functionCalls,
         modelContent,
         modelUsed,
+        speedTier: resolvedTier,
       });
     } catch (err: unknown) {
       const parsed = parseGeminiError(err);
@@ -833,7 +1000,7 @@ async function createServer() {
         .join('\n');
 
       const { result: response, modelUsed } = await generateWithFallback(
-        CHAT_MODEL_LADDER,
+        DEEP_REFLECTION_LADDER,
         (client, model) =>
           client.models.generateContent({
             model,
@@ -929,7 +1096,7 @@ async function createServer() {
         ? 'Write in natural Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script — e.g. "Saptingala", not "சாப்பிட்டீங்களா"), mostly everyday spoken Tamil grammar mixed with normalized casual English words like bus, win, office, break, time.'
         : 'Write in warm, grounded, natural English.';
 
-      const { result: response } = await generateWithFallback(CHAT_MODEL_LADDER, (client, model) =>
+      const { result: response } = await generateWithFallback(DEEP_REFLECTION_LADDER, (client, model) =>
         client.models.generateContent({
           model,
           contents: `Journal entry${moodEmotion ? ` (user selected mood: ${moodEmotion})` : ''}:\n"""\n${cleanEntry}\n"""`,
@@ -1012,7 +1179,7 @@ async function createServer() {
         )
         .join('\n');
 
-      const { result: response } = await generateWithFallback(CHAT_MODEL_LADDER, (client, model) =>
+      const { result: response } = await generateWithFallback(DEEP_REFLECTION_LADDER, (client, model) =>
         client.models.generateContent({
           model,
           contents: `User: ${userName}\nRecent Mood: ${moodSummary || 'Calm / neutral'}\nActive Life Pillars:\n${snapshot}`,
@@ -1069,7 +1236,7 @@ async function createServer() {
         return res.status(400).json({ error: 'Please share a goal to shape.' });
       }
 
-      const { result: response } = await generateWithFallback(CHAT_MODEL_LADDER, (client, model) =>
+      const { result: response } = await generateWithFallback(DEEP_REFLECTION_LADDER, (client, model) =>
         client.models.generateContent({
           model,
           contents: `Life Pillar: ${pillarName}\nPillar Intention: ${intention}\nBroad Goal: "${cleanGoal}"`,
@@ -1154,7 +1321,7 @@ async function createServer() {
         if (!cleanText) {
           return res.status(400).json({ error: 'Input text is empty.' });
         }
-        const { result: response } = await generateWithFallback(CHAT_MODEL_LADDER, (client, model) =>
+        const { result: response } = await generateWithFallback(INSTANT_REFLEX_LADDER, (client, model) =>
           client.models.generateContent({
             model,
             contents: `Available Life Pillars: ${pillarCatalog}\nUser natural-language plan:\n"${cleanText}"`,
@@ -1207,7 +1374,7 @@ async function createServer() {
         .map((t) => `[${t.id}] (${t.flow} · ${t.pillar}) ${t.title}`)
         .join('\n');
 
-      const { result: response } = await generateWithFallback(CHAT_MODEL_LADDER, (client, model) =>
+      const { result: response } = await generateWithFallback(DEEP_REFLECTION_LADDER, (client, model) =>
         client.models.generateContent({
           model,
           contents: `User current mood/energy: ${mood}\nPending tasks today:\n${taskSummary || '(no pending tasks)'}`,
@@ -1281,7 +1448,7 @@ async function createServer() {
         ? 'Write the story in authentic Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script — e.g. "Saptingala", not "சாப்பிட்டீங்களா"), mostly natural spoken Tamil grammar mixed with casual normalized English words like win, office, bus, focus, break.'
         : 'Write in warm, intimate, grounded second-person or first-person reflective English.';
 
-      const { result: response } = await generateWithFallback(CHAT_MODEL_LADDER, (client, model) =>
+      const { result: response } = await generateWithFallback(DEEP_REFLECTION_LADDER, (client, model) =>
         client.models.generateContent({
           model,
           contents: [
@@ -1341,10 +1508,20 @@ async function createServer() {
       if (!getApiKey()) {
         return res.status(503).json({ error: 'GEMINI_API_KEY is missing.' });
       }
-      const { text, voiceName = 'Zephyr', language = 'auto' } = req.body as {
+      const {
+        text,
+        voiceName = 'Zephyr',
+        language = 'auto',
+        singing = false,
+        vibe = 'romantic',
+        kidMode = false,
+      } = req.body as {
         text: string;
         voiceName?: string;
         language?: string;
+        singing?: boolean;
+        vibe?: string;
+        kidMode?: boolean;
       };
       const rawText = String(text || '').trim();
       let cleanText = rawText;
@@ -1376,7 +1553,11 @@ async function createServer() {
       const isTamilMode = hasTamilScript || language === 'ta-IN' || language === 'ta';
       // Keep ONE steady, calm-and-clear vocal anchor per language without dramatic/conflicting emotion words
       // so the speaker's pitch, depth, and volume stay completely constant across every sentence.
-      const spokenStyle = isTamilMode
+      const spokenStyle = kidMode
+        ? isTamilMode
+          ? 'Warm, cheerful, playful Tamil big-brother storytelling voice for a young child with bright gentle rhythm, affectionate energy, and clear pronunciation'
+          : 'Warm, cheerful, playful big-brother cartoon-friend voice for a young child with bright gentle rhythm, smiling energy, and clear simple pacing'
+        : isTamilMode
         ? 'Consistent, steady, natural colloquial Tamil Nadu friend voice with even pitch, clear tone, and stable volume throughout every sentence'
         : 'Consistent, steady, natural Indian-English and Tanglish friend voice with even pitch, clear tone, relaxed pace, and stable volume throughout every sentence';
 
@@ -1385,16 +1566,37 @@ async function createServer() {
           /[\u0B80-\u0BFF]/.test(lyricSample) ||
           isTamilMode ||
           language === 'tanglish';
+        if (kidMode) {
+          return isTamilLyric
+            ? 'Joyful, bouncy Tamil children-rhyme singer ACTUALLY SINGING every line in a lively playful sing-along tune with clapping rhythm and warm affection — NEVER read flatly like spoken prose'
+            : 'Joyful, bouncy children-rhyme singer ACTUALLY SINGING every line in a lively playful sing-along melody with cheerful rhythm and warm smiles — NEVER read flatly like spoken prose';
+        }
+        const vibeFlavor =
+          vibe === 'upbeat'
+            ? 'playful rhythmic groove, bouncy melody, and joyful energy'
+            : vibe === 'feelgood'
+            ? 'warm acoustic sing-along melody, cheerful steady rhythm, and heartfelt voice'
+            : vibe === 'nostalgic'
+            ? 'tender nostalgic melody, smooth sustained vowels, and soulful warmth'
+            : vibe === 'chill'
+            ? 'breezy acoustic crooning, relaxed rhythmic flow, and smooth musical pitch'
+            : 'soulful romantic melody, smooth rising-and-falling musical pitch, gentle vibrato, and tender emotion';
         return isTamilLyric
-          ? 'Steady, warm Tamil playback singer singing melodically in tune with clear musical pitch and smooth consistent vocal tone'
-          : 'Steady, warm vocalist singing melodically in tune with clear musical pitch and smooth consistent vocal tone';
+          ? `Warm Tamil playback singer ACTUALLY SINGING every line melodically in tune with ${vibeFlavor}, holding vowel notes musically like a real song — NEVER read flatly like spoken prose`
+          : `Warm vocalist ACTUALLY SINGING every line melodically in tune with ${vibeFlavor}, holding vowel notes musically like a real song — NEVER read flatly like spoken prose`;
       };
 
-      // Parse ♪ ... ♪ or ♫ ... ♫ singing blocks so spoken banter and sung verses get distinct vocal styles in one seamless audio clip
-      const hasSingingMarkers = /[♪♫]/.test(cleanText);
+      // Parse ♪ ... ♪ or ♫ ... ♫ singing blocks, or treat entire text as sung when singing=true
+      const hasSingingMarkers = Boolean(singing) || /[♪♫]/.test(cleanText);
       const ttsParts: Array<{ text: string; speechMetadata: { style: string } }> = [];
 
-      if (hasSingingMarkers) {
+      if (singing) {
+        const sanitizedSong = cleanText.replace(/[♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
+        ttsParts.push({
+          text: sanitizedSong || cleanText,
+          speechMetadata: { style: buildSingingStyle(sanitizedSong || cleanText) },
+        });
+      } else if (hasSingingMarkers) {
         const segmentRegex = /[♪♫]([^♪♫]+)[♪♫]/g;
         let lastIdx = 0;
         let match: RegExpExecArray | null;
@@ -1422,7 +1624,6 @@ async function createServer() {
           .replace(/\s+/g, ' ')
           .trim();
         if (after) {
-          // If there was an unclosed ♪ marker in the tail, treat the remaining lines as sung
           const hadUnclosedNote = /[♪♫]/.test(cleanText.slice(lastIdx));
           ttsParts.push({
             text: after,
@@ -1468,8 +1669,8 @@ async function createServer() {
           },
         });
 
-      // Use gemini-3.8-flash-lite-tts as primary for normal speech (much steadier, locked voice timbre with zero soft/deep drift);
-      // reserve gemini-3.8-flash-tts for actual singing replies (♪ ... ♪) where expressive multi-part melody is needed.
+      // Use gemini-3.8-flash-lite-tts as primary for normal speech (rock-steady, locked voice timbre with zero soft/deep drift);
+      // reserve gemini-3.8-flash-tts for actual singing replies where expressive melodic vocals are needed.
       const primaryModel = hasSingingMarkers ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
       const fallbackModel = hasSingingMarkers ? 'gemini-3.8-flash-lite-tts' : 'gemini-3.8-flash-tts';
       let response;
@@ -1493,6 +1694,83 @@ async function createServer() {
 
   app.post('/api/sivam/tts', handleTts);
   app.post('/api/herba/tts', handleTts);
+
+  // 4b. Prepare a singable song clip (Tamil / Tanglish / English) for any requested or user-favorite song
+  app.post('/api/sivam/prepare-song', async (req, res) => {
+    try {
+      if (!getApiKey()) {
+        return res.status(503).json({ error: 'GEMINI_API_KEY is missing.' });
+      }
+      const { query, language = 'auto', userName = 'Friend' } = req.body as {
+        query?: string;
+        language?: string;
+        userName?: string;
+      };
+      const cleanQuery = String(query || '').trim().slice(0, 140);
+      if (!cleanQuery) {
+        return res.status(400).json({ error: 'Song query is required.' });
+      }
+      const prompt = [
+        `You are Anbu, a warm, fun best friend who LOVES singing Tamil and English songs for ${String(userName).slice(0, 40)}.`,
+        `The user asked you to sing: "${cleanQuery}".`,
+        `Language preference: ${language}.`,
+        'Return ONLY valid JSON with keys: title (string), artist (string), language ("ta" | "tanglish" | "en"), vibe ("romantic" | "upbeat" | "chill" | "nostalgic" | "feelgood"), bpm (number 72-116), intro (short 1-line casual spoken friend intro before singing), lyrics (4 to 6 short, rhythmic, joyful singable lines separated by \\n with "..." for held musical notes).',
+        'CRITICAL RULES:',
+        '- NEVER refuse or say you cannot sing.',
+        '- If it is a well-known Tamil or English song, provide a short iconic sing-along chorus/snippet (4-6 brief lines) OR if needed, craft a faithful musical tribute verse in that exact song\'s feel, language, and rhythm so Anbu can sing it right away!',
+        '- If the song is Tamil and language is not explicitly "tanglish", write lyrics in clean Tamil Unicode script so Tamil vocal pronunciation sounds authentic.',
+      ].join('\n');
+
+      const { result: response } = await generateWithFallback(
+        INSTANT_REFLEX_LADDER,
+        (client, model) =>
+          client.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              ...(model === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  artist: { type: Type.STRING },
+                  language: { type: Type.STRING },
+                  vibe: { type: Type.STRING },
+                  bpm: { type: Type.NUMBER },
+                  intro: { type: Type.STRING },
+                  lyrics: { type: Type.STRING },
+                },
+                required: ['title', 'language', 'vibe', 'intro', 'lyrics'],
+              },
+            },
+          })
+      );
+      const parsed = JSON.parse(response.text || '{}') as Record<string, unknown>;
+      return res.json({
+        title: String(parsed.title || cleanQuery).slice(0, 80),
+        artist: String(parsed.artist || 'Requested Song').slice(0, 80),
+        language:
+          parsed.language === 'en' || parsed.language === 'tanglish' ? parsed.language : 'ta',
+        vibe:
+          parsed.vibe === 'upbeat' ||
+          parsed.vibe === 'chill' ||
+          parsed.vibe === 'nostalgic' ||
+          parsed.vibe === 'feelgood'
+            ? parsed.vibe
+            : 'romantic',
+        bpm: typeof parsed.bpm === 'number' && parsed.bpm >= 68 && parsed.bpm <= 125 ? parsed.bpm : 84,
+        intro: String(parsed.intro || 'Alright, mic ready — here we go!').slice(0, 160),
+        lyrics: String(parsed.lyrics || '').slice(0, 700),
+      });
+    } catch (err: unknown) {
+      const parsed = parseGeminiError(err);
+      console.error('[Anbe-SIVAM /api/sivam/prepare-song]', parsed.statusCode, parsed.message);
+      return res.status(parsed.statusCode).json({ error: parsed.message });
+    }
+  });
 
   // Runtime Firebase client config for anbesivam-9fc48 (reads Web API key from Secrets)
   app.get('/api/firebase-env.js', (_req, res) => {
@@ -1597,6 +1875,7 @@ export class ErrorOverlay extends HTMLElement {}
     let isAlive = true;
     let suppressModelTurnAudio = false;
     let rollingInputTranscript = '';
+    let isKidModeSession = false;
 
     const sendJson = (payload: Record<string, unknown>) => {
       if (!isClosed && clientWs.readyState === WebSocket.OPEN) {
@@ -1635,6 +1914,7 @@ export class ErrorOverlay extends HTMLElement {}
           type: string;
           systemInstruction?: string;
           voiceName?: string;
+          kidMode?: boolean;
           audio?: string;
           image?: string;
           mimeType?: string;
@@ -1655,6 +1935,7 @@ export class ErrorOverlay extends HTMLElement {}
           }
           suppressModelTurnAudio = false;
           rollingInputTranscript = '';
+          isKidModeSession = Boolean(msg.kidMode);
           if (liveSession) {
             try {
               liveSession.close();
@@ -1681,9 +1962,23 @@ export class ErrorOverlay extends HTMLElement {}
                   prebuiltVoiceConfig: { voiceName: safeLiveVoice },
                 },
               },
+              ...(isKidModeSession
+                ? {
+                    realtimeInputConfig: {
+                      automaticActivityDetection: {
+                        disabled: false,
+                        startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+                        endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
+                        prefixPaddingMs: 120,
+                        silenceDurationMs: 800,
+                      },
+                      activityHandling: ActivityHandling.NO_INTERRUPTION,
+                    },
+                  }
+                : {}),
               inputAudioTranscription: {},
               outputAudioTranscription: {},
-              tools: [{ functionDeclarations: LIVE_SIVAM_TOOLS }],
+              tools: [{ functionDeclarations: msg.kidMode ? LIVE_KID_SIVAM_TOOLS : LIVE_SIVAM_TOOLS }],
               systemInstruction:
                 msg.systemInstruction ||
                 'You are Anbu, a candid, straightforward, witty close friend and honest critic who helps with anything (goals, life, writing/talking for them, games, and fun banter) without ever forcing tasks. You are not a therapist, doctor, or emergency service.',
@@ -1700,7 +1995,7 @@ export class ErrorOverlay extends HTMLElement {}
                 }
                 if (sc?.inputTranscription?.text) {
                   rollingInputTranscript = `${rollingInputTranscript} ${sc.inputTranscription.text}`.slice(-500);
-                  if (isServerCrisisText(rollingInputTranscript)) {
+                  if (!isKidModeSession && isServerCrisisText(rollingInputTranscript)) {
                     suppressModelTurnAudio = true;
                     sendJson({ type: 'crisis_detected', text: rollingInputTranscript.trim() });
                     try {
@@ -1775,7 +2070,7 @@ export class ErrorOverlay extends HTMLElement {}
         }
 
         if (msg.type === 'text' && liveSession && msg.text) {
-          if (isServerCrisisText(msg.text)) {
+          if (!isKidModeSession && isServerCrisisText(msg.text)) {
             suppressModelTurnAudio = true;
             sendJson({ type: 'crisis_detected', text: msg.text });
             try {

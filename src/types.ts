@@ -68,6 +68,7 @@ export type AvatarEmoteType =
   | 'heart'
   | 'thinking'
   | 'laugh'
+  | 'camera'
   | 'rps_countdown'
   | 'rps_stone'
   | 'rps_paper'
@@ -237,6 +238,16 @@ export type UiThemeId =
   | 'peach_oat'
   | 'obsidian_crimson';
 
+export interface KidModeConfig {
+  enabled: boolean;
+  childName: string;
+  parentMission: string;
+  missionRefusalCount: number;
+  missionStatus: 'idle' | 'active' | 'resolved' | 'deferred';
+  parentExitPin: string;
+  requireParentExitGate: boolean;
+}
+
 export interface CompanionSettings {
   voiceName: string;
   speechLanguage: 'auto' | 'ta-IN' | 'en-IN' | 'en-US';
@@ -257,6 +268,7 @@ export interface CompanionSettings {
   personaCalibration?: PersonaCalibration;
   checkInSchedule?: CheckInSchedule;
   trustedContacts?: TrustedContact[];
+  kidMode?: KidModeConfig;
 }
 
 export interface MemoryItem {
@@ -293,8 +305,15 @@ export interface JournalEntry {
   moodStamp?: StoryMoodStamp | null;
   moodIntensity?: number | null;
   pinned?: boolean;
+  starred?: boolean;
   followUpQuestions: string[];
-  entryType?: 'freeform' | 'auto_story' | 'receipt' | 'weekly_highlight';
+  entryType?:
+    | 'freeform'
+    | 'auto_story'
+    | 'receipt'
+    | 'weekly_highlight'
+    | 'happy_moment'
+    | 'hard_lesson';
   linkedPillars?: string[];
   aiReflection?: string;
   createdAt: string;
@@ -426,6 +445,7 @@ export interface PillarFocusItem {
 export interface AgenticActionNotice {
   kind:
     | 'quest'
+    | 'todo_completed'
     | 'goal_created'
     | 'goal_completed'
     | 'win'
@@ -433,6 +453,8 @@ export interface AgenticActionNotice {
     | 'task'
     | 'pillar'
     | 'journal'
+    | 'star_day'
+    | 'hard_lesson'
     | 'mood';
   taskId: string;
   taskTitle: string;
@@ -510,6 +532,10 @@ export interface NextStepSuggestion {
 }
 
 export type UserPersonaSection =
+  | 'likes'
+  | 'dislikes'
+  | 'dreams'
+  | 'favoriteSongs'
   | 'situation'
   | 'lifestyle'
   | 'career'
@@ -521,6 +547,10 @@ export type UserPersonaSection =
 
 export interface UserPersonaFile {
   summary: string;
+  likes: string[];
+  dislikes: string[];
+  dreams: string[];
+  favoriteSongs: string[];
   situation: string[];
   lifestyle: string[];
   career: string[];

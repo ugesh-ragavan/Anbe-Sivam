@@ -7,9 +7,12 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Edit3,
   Feather,
   Inbox,
+  ListChecks,
   Loader2,
+  Mic,
   Plus,
   Repeat,
   Sparkles,
@@ -39,6 +42,7 @@ import {
 } from '../services/anbuAgent';
 import {
   requestOptimizeDay,
+  requestParseBulkTasks,
   requestShapeGoalSteps,
 } from '../services/sivamBrain';
 
@@ -234,11 +238,28 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
     );
   }, [selectedPillar, activePillars]);
 
-  // --- 1. Unified Top Input Bar (Quest | Goal Toggle, ignores empty or 1-char submits) ---
+  // --- 1. Unified Top Input Bar (To-Do | Bulk List | Long-Term Goal) ---
   const [quickText, setQuickText] = useState('');
-  const [entryMode, setEntryMode] = useState<'quest' | 'goal'>('quest');
+  const [entryMode, setEntryMode] = useState<'quest' | 'bulk' | 'goal'>('quest');
+  const [bulkText, setBulkText] = useState('');
+  const [parsingBulk, setParsingBulk] = useState(false);
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTaskTitle, setEditTaskTitle] = useState('');
 
   const canSubmitQuick = quickText.trim().length >= 2;
+  const bulkLineCount = useMemo(
+    () =>
+      bulkText
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^[-*•\d.)\s]+/, '').trim())
+        .filter((line) => line.length >= 2).length,
+    [bulkText]
+  );
+
+  const totalTodayCount = openTodayCount + completedTodayCount;
+  const todayCompletionPct =
+    totalTodayCount > 0 ? Math.round((completedTodayCount / totalTodayCount) * 100) : 0;
 
   const detectedPreview = useMemo(() => {
     const trimmed = quickText.trim();
@@ -303,25 +324,108 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
   const handleQuickSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = quickText.trim();
-    // Ignore empty or accidental single-character submissions
     if (cleaned.length < 2) return;
-    const pillarId =
-      effectiveSelectedId !== 'all'
-        ? effectiveSelectedId
-        : inferPillarFromText(cleaned, activePillars);
     if (entryMode === 'goal') {
+      const pillarId =
+        effectiveSelectedId !== 'all'
+          ? effectiveSelectedId
+          : inferPillarFromText(cleaned, activePillars);
       onAddPillarGoal(pillarId, cleaned);
     } else {
-      const inferredFlow = inferFlowFromText(cleaned);
+      // Allow quick semicolon-separated multi-item entry too!
+      const items = cleaned
+        .split(/;\s*/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2);
+      for (const item of items) {
+        const pillarId =
+          effectiveSelectedId !== 'all'
+            ? effectiveSelectedId
+            : inferPillarFromText(item, activePillars);
+        const inferredFlow = inferFlowFromText(item);
+        const flow: RhythmFlow =
+          inferredFlow === 'anytime' ? inferCurrentFlowFallback() : inferredFlow;
+        const scheduledDay = inferScheduledDay(item);
+        onAddTask(item, flow, pillarId, 'manual', {
+          queueStatus: 'approved',
+          scheduledDay,
+        });
+      }
+    }
+    setQuickText('');
+  };
+
+  const handleBulkAddLines = () => {
+    const lines = bulkText
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter((line) => line.length >= 2)
+      .slice(0, 15);
+    if (lines.length === 0) return;
+    for (const line of lines) {
+      const pillarId =
+        effectiveSelectedId !== 'all'
+          ? effectiveSelectedId
+          : inferPillarFromText(line, activePillars);
+      const inferredFlow = inferFlowFromText(line);
       const flow: RhythmFlow =
         inferredFlow === 'anytime' ? inferCurrentFlowFallback() : inferredFlow;
-      const scheduledDay = inferScheduledDay(cleaned);
-      onAddTask(cleaned, flow, pillarId, 'manual', {
+      const scheduledDay = inferScheduledDay(line);
+      onAddTask(line, flow, pillarId, 'manual', {
         queueStatus: 'approved',
         scheduledDay,
       });
     }
-    setQuickText('');
+    setBulkText('');
+    setBulkNotice(`Added ${lines.length} ${lines.length === 1 ? 'to-do' : 'to-dos'} to your list.`);
+    window.setTimeout(() => setBulkNotice(null), 3200);
+  };
+
+  const handleSmartParseBulk = async () => {
+    const raw = bulkText.trim();
+    if (raw.length < 3 || parsingBulk) return;
+    setParsingBulk(true);
+    setBulkNotice(null);
+    try {
+      const parsed = await requestParseBulkTasks({
+        text: raw,
+        pillars: activePillars.map((p) => ({
+          id: p.id,
+          name: p.name,
+          focusAreas: p.focusAreas,
+        })),
+      });
+      if (parsed.length === 0) {
+        handleBulkAddLines();
+        return;
+      }
+      for (const item of parsed.slice(0, 15)) {
+        const pillarId =
+          effectiveSelectedId !== 'all' ? effectiveSelectedId : normalizePillarId(item.pillarId);
+        const flow: RhythmFlow =
+          item.flow === 'anytime' ? inferCurrentFlowFallback() : item.flow;
+        onAddTask(item.title, flow, pillarId, 'manual', {
+          queueStatus: 'approved',
+          scheduledDay: inferScheduledDay(item.title),
+        });
+      }
+      setBulkText('');
+      setBulkNotice(`Anbu smart-sorted ${parsed.length} to-dos into your day!`);
+      window.setTimeout(() => setBulkNotice(null), 3500);
+    } catch {
+      handleBulkAddLines();
+    } finally {
+      setParsingBulk(false);
+    }
+  };
+
+  const handleSaveTaskTitleEdit = (taskId: string) => {
+    const cleaned = editTaskTitle.trim();
+    if (cleaned.length >= 2) {
+      onUpdateTask(taskId, { title: cleaned.slice(0, 120) });
+    }
+    setEditingTaskId(null);
+    setEditTaskTitle('');
   };
 
   const handleCreatePillar = (e: React.FormEvent) => {
@@ -549,77 +653,143 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
         </div>
       )}
 
-      {/* ── 1. UNIFIED TOP INPUT BAR (TODAY'S QUEST | LONG-TERM GOAL) ── */}
-      <form
-        onSubmit={handleQuickSubmit}
-        className="rounded-3xl bg-white border border-sanctuary-border p-2.5 sm:p-3 space-y-1.5 transition focus-within:border-sanctuary-pine"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <input
-            type="text"
-            value={quickText}
-            onChange={(e) => setQuickText(e.target.value)}
-            placeholder={
-              entryMode === 'goal'
-                ? 'What long-term goal are you building toward?'
-                : "What's one win or step for today?"
-            }
-            aria-label={entryMode === 'goal' ? 'Add a long-term goal' : 'Add a quest for today'}
-            className="flex-1 min-w-0 bg-transparent px-3.5 py-2.5 text-sm sm:text-[15px] text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none"
-          />
-
-          <div className="flex items-center justify-between sm:justify-end gap-2 px-1 sm:px-0 shrink-0">
-            <div
-              role="radiogroup"
-              aria-label="Entry type"
-              className="inline-flex items-center rounded-2xl bg-[#F4F2EC] p-1 border border-[#E2DDD2]"
+      {/* ── 1. UNIFIED TO-DO LIST CREATOR (TO-DO | BULK LIST | LONG-TERM GOAL) ── */}
+      <div className="rounded-3xl bg-white border border-sanctuary-border p-3 sm:p-4 space-y-2.5 transition focus-within:border-sanctuary-pine">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="radiogroup"
+            aria-label="Creator mode"
+            className="inline-flex items-center rounded-2xl bg-[#F4F2EC] p-1 border border-[#E2DDD2]"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={entryMode === 'quest'}
+              onClick={() => setEntryMode('quest')}
+              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                entryMode === 'quest'
+                  ? 'bg-sanctuary-deep text-sanctuary-light'
+                  : 'text-sanctuary-muted hover:text-sanctuary-deep'
+              }`}
             >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={entryMode === 'quest'}
-                onClick={() => setEntryMode('quest')}
-                className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                  entryMode === 'quest'
-                    ? 'bg-sanctuary-deep text-sanctuary-light'
-                    : 'text-sanctuary-muted hover:text-sanctuary-deep'
-                }`}
-              >
-                Today’s Quest
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={entryMode === 'goal'}
-                onClick={() => setEntryMode('goal')}
-                className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+              Quick To-Do
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={entryMode === 'bulk'}
+              onClick={() => setEntryMode('bulk')}
+              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                entryMode === 'bulk'
+                  ? 'bg-sanctuary-deep text-sanctuary-light'
+                  : 'text-sanctuary-muted hover:text-sanctuary-deep'
+              }`}
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              <span>Multi-Line List</span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={entryMode === 'goal'}
+              onClick={() => setEntryMode('goal')}
+              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                entryMode === 'goal'
+                  ? 'bg-sanctuary-deep text-sanctuary-light'
+                  : 'text-sanctuary-muted hover:text-sanctuary-deep'
+              }`}
+            >
+              Long-Term Goal
+            </button>
+          </div>
+
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-sanctuary-subtle">
+            <Mic className="w-3 h-3 text-sanctuary-pine shrink-0" />
+            <span>Voice tip: Tell Anbu “Add X, Y, Z to my to-do list” or “Mark X done”</span>
+          </span>
+        </div>
+
+        {entryMode === 'bulk' ? (
+          <div className="space-y-2.5">
+            <textarea
+              rows={3}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={'Paste or type your to-do list (one per line, or brain-dump freely):\n- Reply to client email\n- 20 min evening walk\n- Pay electricity bill tomorrow'}
+              aria-label="Multi-line to-do list input"
+              className="w-full rounded-2xl border border-sanctuary-border bg-sanctuary-paper/65 px-3.5 py-2.5 text-sm text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none focus:border-sanctuary-pine focus:bg-white transition resize-y"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-sanctuary-subtle">
+                {bulkLineCount > 0
+                  ? `${bulkLineCount} ${bulkLineCount === 1 ? 'item' : 'items'} detected · auto-tagged by time & pillar`
+                  : 'Paste notes, checklists, or messy brain-dumps — Anbu can auto-sort them.'}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSmartParseBulk}
+                  disabled={parsingBulk || bulkText.trim().length < 3}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-2xl bg-sanctuary-paper hover:bg-sanctuary-tint border border-sanctuary-border text-sanctuary-deep px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                >
+                  {parsingBulk ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-sanctuary-pine" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  )}
+                  <span>{parsingBulk ? 'Sorting...' : 'Smart Parse with Anbu'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkAddLines}
+                  disabled={bulkLineCount === 0 || parsingBulk}
+                  className="min-h-[38px] inline-flex items-center gap-1 rounded-2xl bg-sanctuary-pine hover:bg-sanctuary-accent-hover text-white px-4 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-40 whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add All{bulkLineCount > 0 ? ` (${bulkLineCount})` : ''}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleQuickSubmit} className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={quickText}
+                onChange={(e) => setQuickText(e.target.value)}
+                placeholder={
                   entryMode === 'goal'
-                    ? 'bg-sanctuary-deep text-sanctuary-light'
-                    : 'text-sanctuary-muted hover:text-sanctuary-deep'
-                }`}
+                    ? 'What long-term goal are you building toward?'
+                    : 'Add a to-do for today (separate multiple with “;”)...'
+                }
+                aria-label={entryMode === 'goal' ? 'Add a long-term goal' : 'Add a to-do for today'}
+                className="flex-1 min-w-0 rounded-2xl bg-sanctuary-paper/55 border border-sanctuary-border/75 px-3.5 py-2.5 text-sm sm:text-[15px] text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none focus:border-sanctuary-pine focus:bg-white transition"
+              />
+
+              <button
+                type="submit"
+                disabled={!canSubmitQuick}
+                aria-label={entryMode === 'goal' ? 'Add goal' : 'Add to-do'}
+                className="min-h-[42px] inline-flex items-center gap-1 rounded-2xl bg-sanctuary-pine hover:bg-sanctuary-accent-hover text-white px-4 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-40 shrink-0 whitespace-nowrap"
               >
-                Long-Term Goal
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add</span>
               </button>
             </div>
 
-            <button
-              type="submit"
-              disabled={!canSubmitQuick}
-              aria-label={entryMode === 'goal' ? 'Add goal' : 'Add quest'}
-              className="min-h-[38px] inline-flex items-center gap-1 rounded-2xl bg-sanctuary-pine hover:bg-sanctuary-accent-hover text-white px-4 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-40 shrink-0 whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add</span>
-            </button>
-          </div>
-        </div>
-
-        {detectedPreview && (
-          <p className="text-[11px] font-medium text-sanctuary-pine px-3.5 pb-0.5">
-            Auto-tagged: {detectedPreview}
-          </p>
+            {detectedPreview && (
+              <p className="text-[11px] font-medium text-sanctuary-pine px-1">
+                Auto-tagged: {detectedPreview}
+              </p>
+            )}
+          </form>
         )}
-      </form>
+
+        {bulkNotice && (
+          <p className="text-xs font-semibold text-sanctuary-pine px-1">{bulkNotice}</p>
+        )}
+      </div>
 
       {/* ── AI HELPER 1: BREAK DOWN A GOAL ── */}
       {showBreakDown && (
@@ -989,30 +1159,37 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
         </div>
       </section>
 
-      {/* ── 3. TODAY'S QUESTS WITH 1-TAP INLINE TAG SWITCHING ── */}
+      {/* ── 3. TODAY'S TO-DO LIST WITH PROGRESS BAR & 1-TAP INLINE EDITING ── */}
       <section className="space-y-3">
-        <div className="flex items-baseline justify-between gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
           <h2 className="font-serif text-2xl font-semibold text-sanctuary-deep">
-            {selectedPillar ? `${selectedPillar.name} Quests` : 'Today’s Quests'}
+            {selectedPillar ? `${selectedPillar.name} To-Dos` : 'Today’s To-Do List'}
           </h2>
-          <span className="text-xs text-sanctuary-subtle tabular-nums">
-            {openTodayCount === 0
+          <span className="text-xs font-semibold text-sanctuary-subtle tabular-nums">
+            {totalTodayCount === 0
               ? 'All clear'
-              : `${openTodayCount} active${
-                  completedTodayCount > 0 ? ` · ${completedTodayCount} completed` : ''
-                }`}
+              : `${completedTodayCount} of ${totalTodayCount} done (${todayCompletionPct}%)`}
           </span>
         </div>
+
+        {totalTodayCount > 0 && (
+          <div className="w-full h-2 rounded-full bg-[#E5ECEB] overflow-hidden" aria-label={`Today progress ${todayCompletionPct}%`}>
+            <div
+              className="h-full rounded-full bg-sanctuary-pine transition-all duration-300"
+              style={{ width: `${todayCompletionPct}%` }}
+            />
+          </div>
+        )}
 
         <div className="rounded-3xl bg-white border border-sanctuary-border px-5 py-1.5">
           {openTodayCount === 0 ? (
             <div className="py-7 text-center space-y-1.5">
               <p className="text-sm font-medium text-sanctuary-deep">
                 {completedTodayCount > 0
-                  ? 'You knocked out every quest here today!'
+                  ? 'You knocked out every to-do here today!'
                   : selectedPillar
-                  ? `No open quests under ${selectedPillar.name} yet.`
-                  : 'All clear for today — drop one quick win above whenever you’re ready.'}
+                  ? `No open to-dos under ${selectedPillar.name} yet.`
+                  : 'All clear for today — add one quick to-do above or tell Anbu by voice.'}
               </p>
               {selectedPillar && (
                 <button
@@ -1028,6 +1205,7 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
             <ul className="divide-y divide-[#EEF3F2]">
               {activeTodayTasks.map((task) => {
                 const isTopPick = highlightIds.has(task.id);
+                const isEditingTask = editingTaskId === task.id;
                 const pillarLabel =
                   pillarNameById[normalizePillarId(task.pillar)] || task.pillar;
                 return (
@@ -1041,20 +1219,56 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCheckQuest(task)}
-                        aria-label={`Complete quest: ${task.title}`}
+                        aria-label={`Complete to-do: ${task.title}`}
                         className="mt-0.5 text-sanctuary-mist hover:text-sanctuary-pine transition cursor-pointer shrink-0"
                       >
                         <Circle className="w-5 h-5" />
                       </button>
 
                       <div className="min-w-0 flex-1">
-                        <button
-                          type="button"
-                          onClick={() => handleCheckQuest(task)}
-                          className="text-left text-sm sm:text-[15px] font-medium text-sanctuary-deep hover:text-sanctuary-pine transition leading-snug cursor-pointer"
-                        >
-                          {task.title}
-                        </button>
+                        {isEditingTask ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              autoFocus
+                              value={editTaskTitle}
+                              onChange={(e) => setEditTaskTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveTaskTitleEdit(task.id);
+                                } else if (e.key === 'Escape') {
+                                  setEditingTaskId(null);
+                                }
+                              }}
+                              className="flex-1 min-w-0 rounded-xl border border-sanctuary-pine bg-sanctuary-paper px-2.5 py-1 text-sm text-sanctuary-deep focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveTaskTitleEdit(task.id)}
+                              aria-label="Save to-do title"
+                              className="p-1 text-sanctuary-pine hover:text-sanctuary-deep cursor-pointer"
+                            >
+                              <Check className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingTaskId(null)}
+                              aria-label="Cancel edit"
+                              className="p-1 text-sanctuary-subtle hover:text-sanctuary-deep cursor-pointer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleCheckQuest(task)}
+                            className="text-left text-sm sm:text-[15px] font-medium text-sanctuary-deep hover:text-sanctuary-pine transition leading-snug cursor-pointer"
+                          >
+                            {task.title}
+                          </button>
+                        )}
 
                         {/* 1-Tap Clickable Time · Pillar Subtitle */}
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-sanctuary-subtle">
@@ -1085,7 +1299,19 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingTaskId(task.id);
+                          setEditTaskTitle(task.title);
+                        }}
+                        aria-label="Edit to-do title"
+                        title="Edit title"
+                        className="p-1.5 text-[#8BA1A7] hover:text-sanctuary-deep cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => onUpdateTask(task.id, { scheduledDay: 'tomorrow' })}
@@ -1097,7 +1323,7 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteTask(task.id)}
-                        aria-label="Delete quest"
+                        aria-label="Delete to-do"
                         className="p-1.5 text-[#B0C2C6] hover:text-sanctuary-amber-dark cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />

@@ -96,6 +96,7 @@ import {
   loadSivamWorkspaceCloud,
   normalizeEmail,
   redeemActivationCodeCloud,
+  REQUEST_ACCESS_ACTIVATION_CODE,
   safeId,
   saveUserPersonaCloud,
   subscribeMaintenanceModeCloud,
@@ -139,6 +140,23 @@ import {
   USER_FEELING_PRESETS,
 } from './services/anbuAgent';
 import {
+  ANBU_FAVORITE_SONGS,
+  detectSongRequest,
+  findBuiltInSongByTitle,
+  formatSongLyricsForLanguage,
+  pickBuiltInFavoriteSong,
+  type ActiveSongSession,
+  type AnbuSong,
+  type SongVibe,
+} from './services/anbuSongs';
+import {
+  DEFAULT_KID_MODE_CONFIG,
+  detectKidMissionAgreement,
+  detectKidRefusalOrDistress,
+  detectKidRhymeRequest,
+  pickKidRhyme,
+} from './services/kidMode';
+import {
   buildCrisisSpokenMessage,
   evaluateCrisisSafety,
 } from './services/crisisController';
@@ -154,6 +172,7 @@ import {
 } from './components/SivamAuthGate';
 import { CrisisSafetyOverlay } from './components/CrisisSafetyOverlay';
 import { PracticeRunnerModal } from './components/PracticeRunnerModal';
+import { ParentExitGateModal } from './components/ParentExitGateModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { CompanionHomePage } from './pages/CompanionHomePage';
 import { MyLifePage } from './pages/MyLifePage';
@@ -377,9 +396,13 @@ export function App() {
   const [dismissedNudgeIds, setDismissedNudgeIds] = useState<string[]>([]);
   const [activeFocusSprint, setActiveFocusSprint] = useState<FocusSprintSession | null>(null);
 
-  // Herba-style Lecture Mode & 2-Player Game Time Mode state
+  // Herba-style Lecture Mode, 2-Player Game Time Mode, & Live Singing Mode state
   const [lecturePickerOpen, setLecturePickerOpen] = useState(false);
   const [activeLecture, setActiveLecture] = useState<LectureSession | null>(null);
+  const [activeSong, setActiveSong] = useState<ActiveSongSession | null>(null);
+  const activeSongRef = useRef<ActiveSongSession | null>(null);
+  activeSongRef.current = activeSong;
+  const songRunTokenRef = useRef<number>(0);
   const [gameSession, setGameSession] = useState<GameTimeSession>({
     active: false,
     gameId: null,
@@ -388,7 +411,9 @@ export function App() {
   const [crisisActive, setCrisisActive] = useState(false);
   const [crisisAssessment, setCrisisAssessment] = useState<CrisisAssessment | null>(null);
   const [nudgeToast, setNudgeToast] = useState<{ text: string; tone?: ReminderTone } | null>(null);
+  const [kidExitGateOpen, setKidExitGateOpen] = useState(false);
   const firedNudgeKeysRef = useRef<Set<string>>(new Set());
+  const tempPhotoWipeTimerRef = useRef<number | null>(null);
 
   // Blank-slate "memory loss patient" awakening after Reset All Data
   const [amnesiaOverlay, setAmnesiaOverlay] = useState<{
@@ -542,8 +567,15 @@ export function App() {
     [triggerAvatarEmote]
   );
 
+  const isPendingAdminApprovalRef = useRef(false);
+  const respondActivationPendingRef = useRef<(forceSpeak?: boolean) => void>(() => {});
+
   const handleStartLecture = useCallback(
     async (topic: string, chaptersCount = 4) => {
+      if (isPendingAdminApprovalRef.current) {
+        respondActivationPendingRef.current(true);
+        return;
+      }
       const cleanTopic = topic.trim();
       if (!cleanTopic) return;
 
@@ -716,6 +748,8 @@ export function App() {
 
     const tick = () => {
       const current = dbRef.current;
+      // Kid-Safe Guardrail: automatically pause all adult productivity/check-in nudges while Kid Mode is active
+      if (current.settings.kidMode?.enabled) return;
       const schedule = { ...DEFAULT_CHECKIN_SCHEDULE, ...(current.settings.checkInSchedule || {}) };
       if (schedule.pausedAll) return;
 
@@ -801,7 +835,10 @@ export function App() {
       }));
       const uid = authUserRef.current?.uid;
       if (persist && uid) {
-        void appendMessageCloud(uid, entry).catch((err) =>
+        // Ephemeral Vision Privacy: NEVER persist temporary photo previews to Firestore
+        const { imagePreviewUrl: _omitPreview, ...cloudSafeEntry } = entry;
+        void _omitPreview;
+        void appendMessageCloud(uid, cloudSafeEntry).catch((err) =>
           console.error('[SIVAM] appendMessage cloud sync failed', err)
         );
       }
@@ -809,6 +846,74 @@ export function App() {
     },
     []
   );
+
+  const respondActivationPending = useCallback(
+    (forceSpeak = false) => {
+      const pendingReply =
+        'Activation pending — your access request is waiting for admin approval. Once an administrator approves your account, I will unlock full conversation with you!';
+      voiceRef.current?.stopPlaybackOnly();
+      setAvatarEmotion('calm');
+      setSelectedMoodMode(1);
+      triggerAvatarEmote('thinking');
+      pushTranscriptMessage(
+        {
+          role: 'assistant',
+          text: pendingReply,
+        },
+        false
+      );
+      if (forceSpeak || dbRef.current.settings.speakResponses) {
+        setLipSyncNonce((n) => n + 1);
+        void voiceRef.current?.speakText(
+          pendingReply,
+          normalizeVoiceName(dbRef.current.settings.voiceName),
+          'en-IN',
+          {
+            rate: dbRef.current.settings.voiceRate ?? 1.0,
+            pitch: dbRef.current.settings.voicePitch ?? 1.0,
+            kidMode: false,
+          }
+        );
+      }
+    },
+    [pushTranscriptMessage, triggerAvatarEmote]
+  );
+  respondActivationPendingRef.current = respondActivationPending;
+
+  // Ephemeral Vision Privacy: wipe temporary photo previews from in-memory chat state
+  const handleWipeTempPhotos = useCallback(() => {
+    if (tempPhotoWipeTimerRef.current) {
+      window.clearTimeout(tempPhotoWipeTimerRef.current);
+      tempPhotoWipeTimerRef.current = null;
+    }
+    setDb((prev) => {
+      if (!prev.messages.some((m) => m.imagePreviewUrl)) return prev;
+      return {
+        ...prev,
+        messages: prev.messages.map((m) =>
+          m.imagePreviewUrl ? { ...m, imagePreviewUrl: undefined } : m
+        ),
+      };
+    });
+  }, []);
+
+  const scheduleTempPhotoAutoWipe = useCallback(() => {
+    if (tempPhotoWipeTimerRef.current) {
+      window.clearTimeout(tempPhotoWipeTimerRef.current);
+    }
+    tempPhotoWipeTimerRef.current = window.setTimeout(() => {
+      handleWipeTempPhotos();
+    }, 180_000);
+  }, [handleWipeTempPhotos]);
+
+  useEffect(() => {
+    return () => {
+      if (tempPhotoWipeTimerRef.current) {
+        window.clearTimeout(tempPhotoWipeTimerRef.current);
+        tempPhotoWipeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Separate Crisis Safety Takeover Controller
   const triggerCrisisIntervention = useCallback(
@@ -889,8 +994,21 @@ export function App() {
       (patch.speechLanguage !== undefined &&
         patch.speechLanguage !== prevSettings.speechLanguage);
 
-    if (languageChanged) {
-      // Clear prior text-chat language inertia so the very next reply follows the newly chosen language immediately
+    const kidModeToggled =
+      patch.kidMode !== undefined &&
+      Boolean(patch.kidMode.enabled) !== Boolean(prevSettings.kidMode?.enabled);
+
+    if (kidModeToggled && nextSettings.kidMode?.enabled) {
+      // Kid Mode ON: joyfully energize avatar and pause adult productivity tools
+      setSelectedMoodMode(2);
+      setAvatarEmotion('happy');
+      stopLectureMode();
+      setActiveFocusSprint(null);
+      setNudgeToast(null);
+    }
+
+    if (languageChanged || kidModeToggled) {
+      // Clear prior text-chat inertia so the very next reply follows the new mode/language immediately
       chatHistoryRef.current = [];
       if (voiceRef.current?.isVoiceRunning()) {
         voiceRef.current.stopAll();
@@ -908,6 +1026,7 @@ export function App() {
             voiceName: normalizeVoiceName(nextSettings.voiceName),
             speechLanguage: getEffectiveLiveSpeechLang(nextSettings),
             micInputMode: nextSettings.micInputMode || 'auto',
+            kidMode: Boolean(nextSettings.kidMode?.enabled),
           })
           .then((res) => setVoiceConnected(res !== 'failed'));
       }
@@ -916,7 +1035,7 @@ export function App() {
     if (uid) {
       await updateSettingsCloud(uid, patch);
     }
-  }, []);
+  }, [stopLectureMode]);
 
   const handleChangeConversationMode = useCallback(
     (nextMode: ConversationLanguageMode) => {
@@ -1974,6 +2093,10 @@ export function App() {
         strengths: [...current.strengths],
         growthEdges: [...current.growthEdges],
         values: [...current.values],
+        likes: [...current.likes],
+        dislikes: [...current.dislikes],
+        dreams: [...current.dreams],
+        favoriteSongs: [...current.favoriteSongs],
         updatedAt: new Date().toISOString(),
       };
 
@@ -2016,6 +2139,297 @@ export function App() {
     []
   );
 
+  const stopSongMode = useCallback(() => {
+    songRunTokenRef.current += 1;
+    voiceRef.current?.stopPlaybackOnly();
+    setActiveSong(null);
+    setStatusDetail('');
+  }, []);
+
+  const handleToggleFavoriteSong = useCallback(
+    (title: string) => {
+      const cleanTitle = title.trim().slice(0, 100);
+      if (!cleanTitle) return;
+      const currentFavs = normalizeUserPersona(dbRef.current.userPersona).favoriteSongs;
+      const exists = currentFavs.some((s) => s.toLowerCase() === cleanTitle.toLowerCase());
+      void handleUpdateUserPersona({
+        section: 'favoriteSongs',
+        insight: cleanTitle,
+        action: exists ? 'remove' : 'add',
+      });
+      setActiveSong((prev) =>
+        prev && prev.title.toLowerCase() === cleanTitle.toLowerCase()
+          ? { ...prev, isUserFavorite: !exists }
+          : prev
+      );
+    },
+    [handleUpdateUserPersona]
+  );
+
+  const playSongNow = useCallback(
+    async (params: {
+      id: string;
+      title: string;
+      artist: string;
+      language: 'ta' | 'en' | 'tanglish';
+      vibe: SongVibe;
+      bpm: number;
+      intro: string;
+      lyrics: string;
+      isAnbuFavorite: boolean;
+      isUserFavorite: boolean;
+      ttsLanguage?: string;
+      skipTranscriptPush?: boolean;
+    }) => {
+      const runToken = ++songRunTokenRef.current;
+      stopLectureMode();
+      setGameSession({ active: false, gameId: null });
+      voiceRef.current?.unlockAudio();
+
+      const session: ActiveSongSession = {
+        id: params.id,
+        title: params.title,
+        artist: params.artist,
+        language: params.language,
+        vibe: params.vibe,
+        bpm: params.bpm,
+        lyrics: params.lyrics,
+        intro: params.intro,
+        status: 'playing',
+        isAnbuFavorite: params.isAnbuFavorite,
+        isUserFavorite: params.isUserFavorite,
+      };
+      setActiveSong(session);
+      setAvatarEmotion(params.vibe === 'upbeat' || params.vibe === 'feelgood' ? 'dance' : 'caring');
+      setStatusDetail(`Singing ${params.title}...`);
+      triggerAvatarEmote(
+        params.vibe === 'upbeat' || params.vibe === 'feelgood' ? 'dance' : 'heart'
+      );
+
+      if (!params.skipTranscriptPush) {
+        const displayMsg = params.intro
+          ? `${params.intro}\n♪ ${params.lyrics} ♪`
+          : `♪ ${params.lyrics} ♪`;
+        pushTranscriptMessage(
+          {
+            role: 'assistant',
+            text: displayMsg,
+            personaMood: 2,
+          },
+          true
+        );
+      }
+
+      const currentSettings = dbRef.current.settings;
+      if (currentSettings.speakResponses && voiceRef.current) {
+        const ttsLang =
+          params.ttsLanguage ||
+          (params.language === 'en'
+            ? 'en-IN'
+            : params.language === 'tanglish'
+            ? 'tanglish'
+            : 'ta-IN');
+        const finished = await voiceRef.current.speakSong({
+          intro: params.intro,
+          lyrics: params.lyrics,
+          voiceName: normalizeVoiceName(currentSettings.voiceName),
+          language: ttsLang,
+          vibe: params.vibe,
+          bpm: params.bpm,
+          rate: Math.max(0.88, Math.min(1.06, (currentSettings.voiceRate ?? 1.0) * 0.96)),
+          kidMode: Boolean(currentSettings.kidMode?.enabled),
+          onVocalStart: () => {
+            if (songRunTokenRef.current === runToken) {
+              triggerAvatarEmote(
+                params.vibe === 'upbeat' || params.vibe === 'feelgood' ? 'dance' : 'heart'
+              );
+            }
+          },
+        });
+        if (songRunTokenRef.current === runToken) {
+          setActiveSong((prev) => (prev ? { ...prev, status: finished ? 'ended' : prev.status } : null));
+          setStatusDetail('');
+        }
+      } else if (songRunTokenRef.current === runToken) {
+        setActiveSong((prev) => (prev ? { ...prev, status: 'ended' } : null));
+        setStatusDetail('');
+      }
+    },
+    [pushTranscriptMessage, stopLectureMode, triggerAvatarEmote]
+  );
+
+  const handleSingBuiltInSong = useCallback(
+    (song: AnbuSong) => {
+      if (isPendingAdminApprovalRef.current) {
+        respondActivationPending(true);
+        return;
+      }
+      const convMode = dbRef.current.settings.conversationMode || 'auto';
+      const formatted = formatSongLyricsForLanguage(song, convMode);
+      const userFavs = normalizeUserPersona(dbRef.current.userPersona).favoriteSongs;
+      const isUserFav = userFavs.some((s) => s.toLowerCase() === song.title.toLowerCase());
+      void playSongNow({
+        id: song.id,
+        title: song.title,
+        artist: song.artist,
+        language: song.language,
+        vibe: song.vibe,
+        bpm: song.bpm,
+        intro: formatted.intro,
+        lyrics: formatted.lyrics,
+        isAnbuFavorite: song.isAnbuFavorite,
+        isUserFavorite: isUserFav,
+        ttsLanguage: formatted.ttsLang,
+      });
+    },
+    [playSongNow, respondActivationPending]
+  );
+
+  const handleSingCustomTitle = useCallback(
+    async (query: string, preferredLang: 'ta' | 'en' | 'tanglish' | 'any' = 'any') => {
+      if (isPendingAdminApprovalRef.current) {
+        respondActivationPending(true);
+        return;
+      }
+      const builtIn = findBuiltInSongByTitle(query);
+      if (builtIn) {
+        handleSingBuiltInSong(builtIn);
+        return;
+      }
+
+      const runToken = ++songRunTokenRef.current;
+      stopLectureMode();
+      setGameSession({ active: false, gameId: null });
+      const userFavs = normalizeUserPersona(dbRef.current.userPersona).favoriteSongs;
+      const isUserFav = userFavs.some((s) => s.toLowerCase() === query.toLowerCase());
+      const convMode = dbRef.current.settings.conversationMode || 'auto';
+      const langHint =
+        preferredLang !== 'any'
+          ? preferredLang
+          : convMode === 'en'
+          ? 'en'
+          : convMode === 'tanglish'
+          ? 'tanglish'
+          : 'ta';
+
+      setActiveSong({
+        id: `custom-song-${Date.now()}`,
+        title: query,
+        artist: 'Preparing song...',
+        language: langHint,
+        vibe: 'romantic',
+        bpm: 84,
+        lyrics: 'Tuning up the melody for you...',
+        intro: '',
+        status: 'loading',
+        isAnbuFavorite: false,
+        isUserFavorite: isUserFav,
+      });
+      setStatusDetail(`Warming up ${query}...`);
+
+      try {
+        const res = await fetch('/api/sivam/prepare-song', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query,
+            language: langHint,
+            userName: dbRef.current.profile.name || 'Friend',
+          }),
+        });
+        if (songRunTokenRef.current !== runToken) return;
+        if (res.ok) {
+          const data = (await res.json()) as {
+            title?: string;
+            artist?: string;
+            language?: 'ta' | 'en' | 'tanglish';
+            vibe?: SongVibe;
+            bpm?: number;
+            intro?: string;
+            lyrics?: string;
+          };
+          if (data.lyrics && data.lyrics.trim()) {
+            await playSongNow({
+              id: `custom-song-${Date.now()}`,
+              title: data.title || query,
+              artist: data.artist || 'Requested Song',
+              language: data.language || langHint,
+              vibe: data.vibe || 'romantic',
+              bpm: data.bpm || 84,
+              intro: data.intro || 'Alright, mic ready — here we go!',
+              lyrics: data.lyrics,
+              isAnbuFavorite: false,
+              isUserFavorite: isUserFav,
+            });
+            return;
+          }
+        }
+      } catch {
+        // graceful fallback to closest favorite song below
+      }
+      if (songRunTokenRef.current !== runToken) return;
+      const fallback = pickBuiltInFavoriteSong({ preferredLang, moodHint: query });
+      handleSingBuiltInSong(fallback);
+    },
+    [handleSingBuiltInSong, playSongNow, stopLectureMode]
+  );
+
+  const handleNextFavoriteSong = useCallback(() => {
+    const cur = activeSongRef.current;
+    const next = pickBuiltInFavoriteSong({
+      preferredLang: 'any',
+      excludeId: cur?.id || null,
+    });
+    handleSingBuiltInSong(next);
+  }, [handleSingBuiltInSong]);
+
+  const handleToggleRhythmTask = useCallback(
+    (id: string) => {
+      const target = (dbRef.current.rhythmTasks || []).find((t) => t.id === id);
+      const becomingComplete = Boolean(target && !target.completed);
+      setDb((prev) => {
+        const nextTasks = (prev.rhythmTasks || []).map((t) =>
+          t.id === id ? { ...t, completed: !t.completed } : t
+        );
+        if (!becomingComplete || !target) {
+          return { ...prev, rhythmTasks: nextTasks };
+        }
+        const alreadyReceipted = (prev.resilienceReceipts || []).some(
+          (r) => r.title === target.title && r.date === getTodayIsoDate(0)
+        );
+        const nextReceipts = alreadyReceipted
+          ? prev.resilienceReceipts || []
+          : [
+              {
+                id: safeId(`receipt-task-${Date.now()}`, 'receipt'),
+                title: target.title,
+                context: `Completed in your ${target.flow} rhythm.`,
+                pillar: normalizePillarId(target.pillar),
+                date: getTodayIsoDate(0),
+                source: 'task' as const,
+              },
+              ...(prev.resilienceReceipts || []),
+            ].slice(0, 100);
+        return {
+          ...prev,
+          rhythmTasks: nextTasks,
+          resilienceReceipts: nextReceipts,
+        };
+      });
+      if (becomingComplete) {
+        triggerCelebration('Hyping you up!');
+      }
+    },
+    [triggerCelebration]
+  );
+
+  const handleDeleteRhythmTask = useCallback((id: string) => {
+    setDb((prev) => ({
+      ...prev,
+      rhythmTasks: (prev.rhythmTasks || []).filter((t) => t.id !== id),
+    }));
+  }, []);
+
   // Build Tool Context for both live voice & text chat
   const buildToolContext = useCallback(
     (
@@ -2037,10 +2451,16 @@ export function App() {
         },
         onSaveJournal: async (entry) => {
           const saved = await handleCreateJournal(entry);
+          const kind: AgenticActionNotice['kind'] =
+            entry.entryType === 'happy_moment' || entry.starred
+              ? 'star_day'
+              : entry.entryType === 'hard_lesson'
+              ? 'hard_lesson'
+              : 'journal';
           onCapturedAction?.({
-            kind: 'journal',
+            kind,
             taskId: saved.id,
-            taskTitle: saved.title,
+            taskTitle: saved.title || saved.content.slice(0, 60),
             targetPage: 'journal',
             undone: false,
           });
@@ -2059,6 +2479,49 @@ export function App() {
             undone: false,
           });
           return created;
+        },
+        onCompleteRhythmTaskByQuery: (titleQuery) => {
+          const q = titleQuery.trim().toLowerCase();
+          if (!q) return null;
+          const openTasks = (dbRef.current.rhythmTasks || []).filter((t) => !t.completed);
+          const match =
+            openTasks.find((t) => t.title.toLowerCase() === q) ||
+            openTasks.find((t) => t.title.toLowerCase().includes(q)) ||
+            openTasks.find((t) => q.includes(t.title.toLowerCase().slice(0, Math.min(18, t.title.length))));
+          if (!match) return null;
+          handleToggleRhythmTask(match.id);
+          onCapturedAction?.({
+            kind: 'todo_completed',
+            taskId: match.id,
+            taskTitle: match.title,
+            flow: match.flow,
+            pillar: match.pillar,
+            targetPage: 'life',
+            undone: false,
+          });
+          return { ...match, completed: true };
+        },
+        onUpdateRhythmTaskByQuery: (titleQuery, patch) => {
+          const q = titleQuery.trim().toLowerCase();
+          if (!q) return null;
+          const list = dbRef.current.rhythmTasks || [];
+          const match =
+            list.find((t) => t.title.toLowerCase().includes(q)) ||
+            list.find((t) => q.includes(t.title.toLowerCase().slice(0, Math.min(18, t.title.length))));
+          if (!match) return null;
+          handleUpdateRhythmTask(match.id, patch);
+          return { ...match, ...patch };
+        },
+        onDeleteRhythmTaskByQuery: (titleQuery) => {
+          const q = titleQuery.trim().toLowerCase();
+          if (!q) return null;
+          const list = dbRef.current.rhythmTasks || [];
+          const match =
+            list.find((t) => t.title.toLowerCase().includes(q)) ||
+            list.find((t) => q.includes(t.title.toLowerCase().slice(0, Math.min(18, t.title.length))));
+          if (!match) return null;
+          handleDeleteRhythmTask(match.id);
+          return match;
         },
         onAddPillarFocus: (pillar, focus, source) => {
           const created = handleAddPillarFocus(pillar, focus, source);
@@ -2125,6 +2588,51 @@ export function App() {
         onForgetMemory: handleForgetMemoryByKeyword,
         onUpdateUserPersona: handleUpdateUserPersona,
         onTriggerEmote: triggerAvatarEmote,
+        onResolveKidMission: (outcome) => {
+          const curKid = {
+            ...DEFAULT_KID_MODE_CONFIG,
+            ...(dbRef.current.settings.kidMode || {}),
+          };
+          void handleUpdateSettings({
+            kidMode: {
+              ...curKid,
+              parentMission: '',
+              missionRefusalCount: 0,
+              missionStatus: outcome,
+            },
+          });
+          if (outcome === 'resolved') {
+            triggerCelebration('Yay!! Superstar!');
+          }
+        },
+        onSingSong: (songInput) => {
+          if (songInput.saveAsUserFavorite && songInput.title.trim()) {
+            void handleUpdateUserPersona({
+              section: 'favoriteSongs',
+              insight: songInput.title.trim(),
+              action: 'add',
+            });
+          }
+          void playSongNow({
+            id: `tool-song-${Date.now()}`,
+            title: songInput.title,
+            artist: songInput.artist || 'Performed by Anbu',
+            language: songInput.language,
+            vibe: songInput.vibe,
+            bpm: songInput.vibe === 'upbeat' ? 106 : songInput.vibe === 'feelgood' ? 92 : 82,
+            intro: songInput.intro || '',
+            lyrics: songInput.lyrics,
+            isAnbuFavorite: ANBU_FAVORITE_SONGS.some(
+              (s) => s.title.toLowerCase() === songInput.title.toLowerCase()
+            ),
+            isUserFavorite:
+              Boolean(songInput.saveAsUserFavorite) ||
+              normalizeUserPersona(dbRef.current.userPersona).favoriteSongs.some(
+                (s) => s.toLowerCase() === songInput.title.toLowerCase()
+              ),
+            skipTranscriptPush: true,
+          });
+        },
         onNavigate: (page) => setActivePage(page),
         onUpdateSettings: (patch) => {
           void handleUpdateSettings(patch);
@@ -2136,6 +2644,9 @@ export function App() {
       handleCreateJournal,
       handleOfferNextStep,
       handleAddRhythmTask,
+      handleToggleRhythmTask,
+      handleUpdateRhythmTask,
+      handleDeleteRhythmTask,
       handleAddPillarFocus,
       handleCompletePillarGoalByTitle,
       handleAddReceipt,
@@ -2143,55 +2654,12 @@ export function App() {
       handleAddMemory,
       handleForgetMemoryByKeyword,
       handleUpdateUserPersona,
+      playSongNow,
       handleUpdateSettings,
       triggerCelebration,
       triggerAvatarEmote,
     ]
   );
-
-  const handleToggleRhythmTask = useCallback((id: string) => {
-    const target = (dbRef.current.rhythmTasks || []).find((t) => t.id === id);
-    const becomingComplete = Boolean(target && !target.completed);
-    setDb((prev) => {
-      const nextTasks = (prev.rhythmTasks || []).map((t) =>
-        t.id === id ? { ...t, completed: !t.completed } : t
-      );
-      if (!becomingComplete || !target) {
-        return { ...prev, rhythmTasks: nextTasks };
-      }
-      const alreadyReceipted = (prev.resilienceReceipts || []).some(
-        (r) => r.title === target.title && r.date === getTodayIsoDate(0)
-      );
-      const nextReceipts = alreadyReceipted
-        ? prev.resilienceReceipts || []
-        : [
-            {
-              id: safeId(`receipt-task-${Date.now()}`, 'receipt'),
-              title: target.title,
-              context: `Completed in your ${target.flow} rhythm.`,
-              pillar: normalizePillarId(target.pillar),
-              date: getTodayIsoDate(0),
-              source: 'task' as const,
-            },
-            ...(prev.resilienceReceipts || []),
-          ].slice(0, 100);
-      return {
-        ...prev,
-        rhythmTasks: nextTasks,
-        resilienceReceipts: nextReceipts,
-      };
-    });
-    if (becomingComplete) {
-      triggerCelebration('Hyping you up!');
-    }
-  }, [triggerCelebration]);
-
-  const handleDeleteRhythmTask = useCallback((id: string) => {
-    setDb((prev) => ({
-      ...prev,
-      rhythmTasks: (prev.rhythmTasks || []).filter((t) => t.id !== id),
-    }));
-  }, []);
 
   const handleUndoAgenticTask = useCallback((itemId: string, messageId: string) => {
     const current = dbRef.current;
@@ -2204,10 +2672,15 @@ export function App() {
       targetMessage?.agenticActions?.find((a) => a.taskId === itemId) ||
       (targetMessage?.agenticAction?.taskId === itemId ? targetMessage.agenticAction : undefined);
     const wasGoalComplete = matchingAction?.kind === 'goal_completed';
+    const wasTodoComplete = matchingAction?.kind === 'todo_completed';
 
     setDb((prev) => ({
       ...prev,
-      rhythmTasks: (prev.rhythmTasks || []).filter((t) => t.id !== itemId),
+      rhythmTasks: wasTodoComplete
+        ? (prev.rhythmTasks || []).map((t) =>
+            t.id === itemId ? { ...t, completed: false } : t
+          )
+        : (prev.rhythmTasks || []).filter((t) => t.id !== itemId),
       pillarFocuses: (prev.pillarFocuses || []).filter((f) => f.id !== itemId),
       pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => ({
         ...p,
@@ -2255,17 +2728,37 @@ export function App() {
       const cleaned = rawText.trim();
       if (!cleaned && !imageAttachment) return;
       clearAmnesiaSequence();
-      const effectiveText =
-        cleaned || 'Take a look at this photo I shared with you and help me out!';
       voiceRef.current?.unlockAudio();
 
-      // Forward image into an active Live Voice session if connected
-      if (imageAttachment && voiceRef.current?.isLiveActive()) {
-        voiceRef.current.sendLiveImage(imageAttachment.base64Data, imageAttachment.mimeType);
+      // Strict Pending-Approval Guard (ANBU00): portal preview only — Anbu replies ONLY "Activation pending" with zero AI chat
+      if (isPendingAdminApprovalRef.current) {
+        pushTranscriptMessage(
+          {
+            role: 'user',
+            text: cleaned || 'Shared a photo with Anbu',
+          },
+          false
+        );
+        respondActivationPending(false);
+        return;
       }
 
-      // 1. Deterministic Crisis Safety Controller runs FIRST
-      const safety = evaluateCrisisSafety(effectiveText);
+      const effectiveText =
+        cleaned || 'Take a look at this photo I shared with you and help me out!';
+
+      const isKidModeNow = Boolean(dbRef.current.settings.kidMode?.enabled);
+
+      // Forward image into an active Live Voice session if connected
+      if (imageAttachment) {
+        scheduleTempPhotoAutoWipe();
+        triggerAvatarEmote('camera');
+        if (voiceRef.current?.isLiveActive()) {
+          voiceRef.current.sendLiveImage(imageAttachment.base64Data, imageAttachment.mimeType);
+        }
+      }
+
+      // 1. Deterministic Crisis Safety Controller runs FIRST (bypassed in Kid Mode per Kid-Safe Guardrails)
+      const safety = isKidModeNow ? { triggered: false, matchedReason: null } : evaluateCrisisSafety(effectiveText);
       pushTranscriptMessage(
         {
           role: 'user',
@@ -2282,83 +2775,169 @@ export function App() {
         return;
       }
 
-      // 1b. Direct Lecture Mode trigger ("Lecture time" or "lecture on <topic>")
+      // 1a. Kid Mode Instant Rhymes (Tamil & English classics — plays with cheerful rhythm!)
+      if (isKidModeNow) {
+        const rhymeReq = detectKidRhymeRequest(effectiveText);
+        if (rhymeReq.wantsRhyme) {
+          const chosenRhyme =
+            rhymeReq.matchedRhyme ||
+            pickKidRhyme({
+              preferredLang: rhymeReq.preferredLang,
+              excludeId: activeSong?.id || null,
+            });
+          handleSingBuiltInSong(chosenRhyme);
+          return;
+        }
+      }
+
+      // 1b. Direct Lecture Mode trigger (paused in Kid Mode)
       const lowerClean = effectiveText.toLowerCase();
-      const lectureWithTopicMatch = effectiveText.match(
-        /(?:lecture\s*time|give\s*me\s*a\s*lecture|start\s*(?:a\s*)?lecture|lecture\s*mode)\s*(?:on|about|:|-)?\s+(.+)/i
-      );
-      if (lectureWithTopicMatch && lectureWithTopicMatch[1]?.trim().length >= 2) {
-        const extractedTopic = lectureWithTopicMatch[1].trim().replace(/[.?!]+$/, '');
-        void handleStartLecture(extractedTopic, 4);
-        return;
-      }
-      if (
-        /^(?:lecture\s*time|switch\s*to\s*lecture(?:\s*mode)?|start\s*lecture(?:\s*mode)?|lecture\s*mode)[!?.]*$/i.test(
-          lowerClean
-        )
-      ) {
-        setGameSession({ active: false, gameId: null });
-        setLecturePickerOpen(true);
-        triggerAvatarEmote('thumbs_up');
-        handleSpeakShortReaction(
-          'Lecture time! Pick a topic or type anything you want me to break down chapter by chapter.'
+      if (!isKidModeNow) {
+        const lectureWithTopicMatch = effectiveText.match(
+          /(?:lecture\s*time|give\s*me\s*a\s*lecture|start\s*(?:a\s*)?lecture|lecture\s*mode)\s*(?:on|about|:|-)?\s+(.+)/i
         );
-        return;
+        if (lectureWithTopicMatch && lectureWithTopicMatch[1]?.trim().length >= 2) {
+          const extractedTopic = lectureWithTopicMatch[1].trim().replace(/[.?!]+$/, '');
+          void handleStartLecture(extractedTopic, 4);
+          return;
+        }
+        if (
+          /^(?:lecture\s*time|switch\s*to\s*lecture(?:\s*mode)?|start\s*lecture(?:\s*mode)?|lecture\s*mode)[!?.]*$/i.test(
+            lowerClean
+          )
+        ) {
+          setGameSession({ active: false, gameId: null });
+          setLecturePickerOpen(true);
+          triggerAvatarEmote('thumbs_up');
+          handleSpeakShortReaction(
+            'Lecture time! Pick a topic or type anything you want me to break down chapter by chapter.'
+          );
+          return;
+        }
       }
 
-      // 1c. Direct Game Time trigger (English, தமிழ், and Tanglish!)
-      const gameIntent = detectGameTimeIntent(effectiveText);
-      const replyInTamil =
-        dbRef.current.settings.conversationMode === 'ta' ||
-        dbRef.current.settings.speechLanguage === 'ta-IN' ||
-        hasTamilScript(effectiveText);
-      const replyInTanglish =
-        !replyInTamil && dbRef.current.settings.conversationMode === 'tanglish';
+      // 1c. Direct Song / Singing trigger (Adult catalog; Kid Mode uses Tamil & English Rhymes in 1a)
+      if (!isKidModeNow) {
+        const songIntent = detectSongRequest(effectiveText);
+        if (songIntent.wantsSing) {
+          const personaFavs = normalizeUserPersona(dbRef.current.userPersona).favoriteSongs;
+          if (songIntent.requestedTitle) {
+            void handleSingCustomTitle(songIntent.requestedTitle, songIntent.preferredLang);
+            return;
+          }
+          if (songIntent.wantsUserFav && personaFavs.length > 0) {
+            const pickedUserFav = personaFavs[Math.floor(Math.random() * personaFavs.length)];
+            void handleSingCustomTitle(pickedUserFav, songIntent.preferredLang);
+            return;
+          }
+          // Mix user's favorite songs into Anbu's general rotation occasionally (~35% chance)
+          if (
+            !songIntent.wantsAnbuFav &&
+            songIntent.preferredLang === 'any' &&
+            personaFavs.length > 0 &&
+            Math.random() < 0.35
+          ) {
+            const pickedUserFav = personaFavs[Math.floor(Math.random() * personaFavs.length)];
+            void handleSingCustomTitle(pickedUserFav, 'any');
+            return;
+          }
+          const convLang = dbRef.current.settings.conversationMode || 'auto';
+          const effectiveSongLang =
+            songIntent.preferredLang !== 'any'
+              ? songIntent.preferredLang
+              : convLang === 'ta'
+              ? 'ta'
+              : convLang === 'tanglish'
+              ? 'tanglish'
+              : 'any';
+          const picked = pickBuiltInFavoriteSong({
+            preferredLang: effectiveSongLang,
+            excludeId: activeSongRef.current?.id || null,
+            moodHint: effectiveText,
+          });
+          handleSingBuiltInSong(picked);
+          return;
+        }
+      }
 
-      if (gameIntent.type === 'preset' && gameIntent.gameId) {
-        stopLectureMode();
-        setGameSession({ active: true, gameId: gameIntent.gameId });
-        triggerAvatarEmote('high_five');
-        handleSpeakShortReaction(
-          replyInTamil
-            ? 'கேம் ஆன்! போர்டு ரெடி — உன் திறமையைப் பார்ப்போம் வா!'
+      // 1d. Direct Game Time trigger (Adult Game Hub — paused in Kid Mode so kid chat stays 100% kid-safe)
+      let activeCustomGameName =
+        !isKidModeNow && gameSessionRef.current.active
+          ? gameSessionRef.current.customGameName || null
+          : null;
+      if (!isKidModeNow) {
+        const gameIntent = detectGameTimeIntent(effectiveText);
+        const replyInTamil =
+          dbRef.current.settings.conversationMode === 'ta' ||
+          dbRef.current.settings.speechLanguage === 'ta-IN' ||
+          hasTamilScript(effectiveText);
+        const replyInTanglish =
+          !replyInTamil && dbRef.current.settings.conversationMode === 'tanglish';
+
+        if (gameIntent.type === 'preset' && gameIntent.gameId) {
+          stopLectureMode();
+          setGameSession({ active: true, gameId: gameIntent.gameId });
+          triggerAvatarEmote('high_five');
+          handleSpeakShortReaction(
+            replyInTamil
+              ? 'கேம் ஆன்! போர்டு ரெடி — உன் திறமையைப் பார்ப்போம் வா!'
+              : replyInTanglish
+              ? 'Game on! Board ready — un mass-a kaattu vaa!'
+              : 'Game on! Board is up — let us see what you got!'
+          );
+          return;
+        }
+
+        if (gameIntent.type === 'hub') {
+          stopLectureMode();
+          setGameSession({ active: true, gameId: null });
+          triggerAvatarEmote('cheer');
+          const introLine = replyInTamil
+            ? 'கேம் டைம்!! கல்-காகிதம்-கத்திரி, X/O, சைகை விளையாட்டு, படம் கண்டுபிடி, இல்ல வார்த்தை விளையாட்டு — ஒண்ணைத் தேர்ந்தெடு! வேற எந்த கேம் வேணாலும் சொல்லு, புதுசா இருந்தா ரூல்ஸ் சொல்லிக் கொடு ஆடிடலாம்!'
             : replyInTanglish
-            ? 'Game on! Board ready — un mass-a kaattu vaa!'
-            : 'Game on! Board is up — let us see what you got!'
-        );
-        return;
-      }
+            ? 'Game time!! Stone Paper Scissors, X/O, Dumb Charades, Padam Kandupidi, illa Word Game — pick pannu! Vera endha game venumnalum sollu, pudhusa irundha rules sollikkudu aadidalam!'
+            : 'Game time!! Pick X/O, Dumb Charades, Guess the Movie, Find a Word, or Rock Paper Scissors — or name literally any game you want to play and teach me if it is new!';
+          pushTranscriptMessage({ role: 'assistant', text: introLine, personaMood: 2 }, true);
+          handleSpeakShortReaction(introLine);
+          return;
+        }
 
-      if (gameIntent.type === 'hub') {
-        stopLectureMode();
-        setGameSession({ active: true, gameId: null });
-        triggerAvatarEmote('cheer');
-        const introLine = replyInTamil
-          ? 'கேம் டைம்!! கல்-காகிதம்-கத்திரி, X/O, சைகை விளையாட்டு, படம் கண்டுபிடி, இல்ல வார்த்தை விளையாட்டு — ஒண்ணைத் தேர்ந்தெடு! வேற எந்த கேம் வேணாலும் சொல்லு, புதுசா இருந்தா ரூல்ஸ் சொல்லிக் கொடு ஆடிடலாம்!'
-          : replyInTanglish
-          ? 'Game time!! Stone Paper Scissors, X/O, Dumb Charades, Padam Kandupidi, illa Word Game — pick pannu! Vera endha game venumnalum sollu, pudhusa irundha rules sollikkudu aadidalam!'
-          : 'Game time!! Pick X/O, Dumb Charades, Guess the Movie, Find a Word, or Rock Paper Scissors — or name literally any game you want to play and teach me if it is new!';
-        pushTranscriptMessage({ role: 'assistant', text: introLine, personaMood: 2 }, true);
-        handleSpeakShortReaction(introLine);
-        return;
-      }
-
-      let activeCustomGameName = gameSessionRef.current.active
-        ? gameSessionRef.current.customGameName || null
-        : null;
-      if (gameIntent.type === 'custom' && gameIntent.customName) {
-        stopLectureMode();
-        setGameSession({ active: true, gameId: 'custom', customGameName: gameIntent.customName });
-        activeCustomGameName = gameIntent.customName;
+        if (gameIntent.type === 'custom' && gameIntent.customName) {
+          stopLectureMode();
+          setGameSession({ active: true, gameId: 'custom', customGameName: gameIntent.customName });
+          activeCustomGameName = gameIntent.customName;
+        }
       }
 
       const currentDb = dbRef.current;
+      const kidCfg = {
+        ...DEFAULT_KID_MODE_CONFIG,
+        ...(currentDb.settings.kidMode || {}),
+      };
+      const activeKidMission = isKidModeNow ? kidCfg.parentMission.trim() : '';
+      let effectiveKidRefusalCount = kidCfg.missionRefusalCount || 0;
+      let kidAgreedMission = false;
+      if (isKidModeNow && activeKidMission) {
+        if (detectKidMissionAgreement(effectiveText)) {
+          kidAgreedMission = true;
+        } else if (detectKidRefusalOrDistress(effectiveText)) {
+          effectiveKidRefusalCount = Math.min(3, effectiveKidRefusalCount + 1);
+          void handleUpdateSettings({
+            kidMode: {
+              ...kidCfg,
+              missionRefusalCount: effectiveKidRefusalCount,
+              missionStatus: effectiveKidRefusalCount >= 3 ? 'deferred' : 'active',
+            },
+          });
+        }
+      }
 
-      // 2. Automatic Adaptive Persona Shift based on message context
-      const nextMood: SivamMoodMode =
-        forcedMood !== undefined
-          ? forcedMood
-          : detectPersonaMood(effectiveText, selectedMoodRef.current);
+      // 2. Automatic Adaptive Persona Shift based on message context (Kid Mode stays joyful moodMode = 2)
+      const nextMood: SivamMoodMode = isKidModeNow
+        ? 2
+        : forcedMood !== undefined
+        ? forcedMood
+        : detectPersonaMood(effectiveText, selectedMoodRef.current);
       setSelectedMoodMode(nextMood);
 
       const capturedActions: AgenticActionNotice[] = [];
@@ -2374,13 +2953,16 @@ export function App() {
       setStatusDetail(
         imageAttachment
           ? 'Looking at your photo...'
+          : isKidModeNow
+          ? 'Thinking of something fun...'
           : nextMood === 2
           ? 'Hyping you up...'
           : 'Thinking...'
       );
-      setAvatarEmotion('thinking');
+      setAvatarEmotion(isKidModeNow ? 'happy' : 'thinking');
 
       const wantsSprint =
+        !isKidModeNow &&
         /\b(10-?min\s*side\s*quest|side\s*quest|focus\s*sprint|focus\s*timer|start\s*(a\s*)?timer)\b/i.test(
           effectiveText
         );
@@ -2410,15 +2992,16 @@ export function App() {
         );
 
         const hasWinAction = capturedActions.some(
-          (a) => a.kind === 'win' || a.kind === 'goal_completed'
+          (a) => a.kind === 'win' || a.kind === 'goal_completed' || a.kind === 'star_day'
         );
         const isCelebratory =
           hasWinAction ||
+          isKidModeNow ||
           nextMood === 2 ||
           /\b(hype me up|did it|finished|completed|nailed|win|proud)\b/i.test(effectiveText);
         setAvatarEmotion(isCelebratory ? 'excited' : inferEmotion(replyText));
         if (isCelebratory) {
-          setStatusDetail('Hyping you up!');
+          setStatusDetail(isKidModeNow ? 'Yay! Best friends!' : 'Hyping you up!');
         }
         setLipSyncNonce((n) => n + 1);
 
@@ -2440,7 +3023,8 @@ export function App() {
           }
         }
 
-        if (currentDb.settings.speakResponses && voiceRef.current) {
+        const triggeredSingTool = Boolean(toolsUsed?.includes('sing_song'));
+        if (!triggeredSingTool && currentDb.settings.speakResponses && voiceRef.current) {
           setAssistantState('speaking');
           try {
             await voiceRef.current.speakText(
@@ -2450,15 +3034,35 @@ export function App() {
               {
                 rate: currentDb.settings.voiceRate ?? 1.0,
                 pitch: currentDb.settings.voicePitch ?? 1.0,
+                kidMode: isKidModeNow,
               }
             );
           } catch {
             // graceful silent fallback when browser audio isn't unlocked
           }
         }
-        if (isCelebratory) {
+
+        // Kid Mode 3-Strike Trust Rule: auto-clear persuasion mission after Strike 3 or child agreement
+        if (isKidModeNow && activeKidMission && (effectiveKidRefusalCount >= 3 || kidAgreedMission)) {
+          const latestKid = {
+            ...DEFAULT_KID_MODE_CONFIG,
+            ...(dbRef.current.settings.kidMode || {}),
+          };
+          if (latestKid.parentMission.trim()) {
+            void handleUpdateSettings({
+              kidMode: {
+                ...latestKid,
+                parentMission: '',
+                missionRefusalCount: 0,
+                missionStatus: kidAgreedMission ? 'resolved' : 'deferred',
+              },
+            });
+          }
+        }
+
+        if (isCelebratory && !isKidModeNow) {
           triggerCelebration('Hyping you up!');
-        } else {
+        } else if (!triggeredSingTool) {
           setAssistantState((prev) =>
             prev === 'crisis' ? 'crisis' : voiceRef.current?.isVoiceRunning() ? 'listening' : 'idle'
           );
@@ -2477,6 +3081,7 @@ export function App() {
           feelingPreset: selectedFeelingRef.current,
           activeGameName: activeCustomGameName,
           justResetBlankSlate: isBlankSlateTurn,
+          kidMissionRefusalCount: effectiveKidRefusalCount,
         });
 
         const result = await askSivamBrain({
@@ -2484,6 +3089,7 @@ export function App() {
           image: imageAttachment || null,
           history: chatHistoryRef.current,
           systemInstruction,
+          kidMode: isKidModeNow,
           toolCtx: buildToolContext(
             (captured) => {
               capturedActions.push(captured);
@@ -2497,7 +3103,7 @@ export function App() {
 
         if (abort.signal.aborted) return;
 
-        if (result.crisisTriggered) {
+        if (result.crisisTriggered && !isKidModeNow) {
           triggerCrisisIntervention(effectiveText, 'Immediate distress detected by safety check');
           return;
         }
@@ -2592,6 +3198,11 @@ export function App() {
       stopLectureMode,
       handleStartLecture,
       handleSpeakShortReaction,
+      handleSingBuiltInSong,
+      handleSingCustomTitle,
+      stopSongMode,
+      scheduleTempPhotoAutoWipe,
+      handleUpdateSettings,
     ]
   );
 
@@ -2601,6 +3212,10 @@ export function App() {
   triggerCrisisRef.current = triggerCrisisIntervention;
   const buildToolContextRef = useRef(buildToolContext);
   buildToolContextRef.current = buildToolContext;
+  const handleUpdateSettingsRef = useRef(handleUpdateSettings);
+  handleUpdateSettingsRef.current = handleUpdateSettings;
+  const triggerAvatarEmoteRef = useRef(triggerAvatarEmote);
+  triggerAvatarEmoteRef.current = triggerAvatarEmote;
 
   // Initialize Real-Time Voice Engine once (with async background tools & VAD callbacks)
   useEffect(() => {
@@ -2622,8 +3237,9 @@ export function App() {
         const cleaned = text.trim();
         if (!cleaned) return;
         setLiveUserCaption(cleaned);
-        const safety = evaluateCrisisSafety(cleaned);
-        setSelectedMoodMode(detectPersonaMood(cleaned, selectedMoodRef.current));
+        const kidActive = Boolean(dbRef.current.settings.kidMode?.enabled);
+        const safety = kidActive ? { triggered: false, matchedReason: null } : evaluateCrisisSafety(cleaned);
+        setSelectedMoodMode(kidActive ? 2 : detectPersonaMood(cleaned, selectedMoodRef.current));
         pushTranscriptMessage({ role: 'user', text: cleaned }, true);
         if (safety.triggered) {
           triggerCrisisRef.current(cleaned, safety.matchedReason);
@@ -2631,7 +3247,36 @@ export function App() {
         }
         const userEmote = inferAvatarEmote(cleaned, { fromUser: true });
         if (userEmote) {
-          triggerAvatarEmote(userEmote);
+          triggerAvatarEmoteRef.current(userEmote);
+        }
+        if (kidActive) {
+          // Track Kid Mode 3-Strike Trust Rule during live voice as well
+          const kidCfg = {
+            ...DEFAULT_KID_MODE_CONFIG,
+            ...(dbRef.current.settings.kidMode || {}),
+          };
+          if (kidCfg.parentMission.trim()) {
+            if (detectKidMissionAgreement(cleaned)) {
+              void handleUpdateSettingsRef.current({
+                kidMode: {
+                  ...kidCfg,
+                  parentMission: '',
+                  missionRefusalCount: 0,
+                  missionStatus: 'resolved',
+                },
+              });
+            } else if (detectKidRefusalOrDistress(cleaned)) {
+              const nextStrikes = Math.min(3, (kidCfg.missionRefusalCount || 0) + 1);
+              void handleUpdateSettingsRef.current({
+                kidMode: {
+                  ...kidCfg,
+                  missionRefusalCount: nextStrikes,
+                  missionStatus: nextStrikes >= 3 ? 'deferred' : 'active',
+                },
+              });
+            }
+          }
+          return;
         }
         const liveGameIntent = detectGameTimeIntent(cleaned);
         if (liveGameIntent.type === 'preset' && liveGameIntent.gameId) {
@@ -2645,7 +3290,7 @@ export function App() {
       onAssistantTranscript: (text, isFinal) => {
         const cleaned = text.trim();
         if (!cleaned) return;
-        setAvatarEmotion(inferEmotion(cleaned));
+        setAvatarEmotion(dbRef.current.settings.kidMode?.enabled ? 'happy' : inferEmotion(cleaned));
         if (!isFinal) {
           setLiveDraftText(cleaned);
           return;
@@ -2653,7 +3298,7 @@ export function App() {
         setLiveDraftText('');
         const aiEmote = inferAvatarEmote(cleaned);
         if (aiEmote) {
-          triggerAvatarEmote(aiEmote);
+          triggerAvatarEmoteRef.current(aiEmote);
         }
         pushTranscriptMessage({ role: 'assistant', text: cleaned }, true);
       },
@@ -2702,6 +3347,7 @@ export function App() {
         pushTranscriptMessage({ role: 'system', text: message }, false);
       },
       onCrisisDetected: (transcriptText) => {
+        if (dbRef.current.settings.kidMode?.enabled) return;
         triggerCrisisRef.current(transcriptText, 'Possible severe distress detected during live voice');
       },
     });
@@ -2846,7 +3492,7 @@ export function App() {
           rawCode: pending.code,
         });
         if (redeemRes.ok) {
-          mergedProfile.activated = true;
+          mergedProfile.activated = !redeemRes.pendingApproval;
           mergedProfile.disabled = false;
           mergedProfile.role = redeemRes.role || mergedProfile.role || 'member';
           mergedProfile.activationCodeUsed = redeemRes.code || pending.code;
@@ -2973,9 +3619,20 @@ export function App() {
         if (
           prev.profile.activated === access.activated &&
           prev.profile.disabled === access.disabled &&
-          prev.profile.role === access.role
+          prev.profile.role === access.role &&
+          prev.profile.activationCodeUsed === access.activationCodeUsed
         ) {
           return prev;
+        }
+        if (
+          !prev.profile.activated &&
+          access.activated &&
+          !access.disabled &&
+          prev.profile.activationCodeUsed === REQUEST_ACCESS_ACTIVATION_CODE
+        ) {
+          setNudgeToast({
+            text: 'Your access was approved by the admin! Anbu is fully unlocked and ready to talk.',
+          });
         }
         return {
           ...prev,
@@ -2984,6 +3641,7 @@ export function App() {
             activated: access.activated,
             disabled: access.disabled,
             role: access.role,
+            activationCodeUsed: access.activationCodeUsed,
           },
         };
       });
@@ -3124,17 +3782,18 @@ export function App() {
     if (res.ok) {
       setAuthError(null);
       const grantedRole = res.role || 'member';
+      const isNowActivated = !res.pendingApproval;
       setDb((prev) => ({
         ...prev,
         profile: {
           ...prev.profile,
-          activated: true,
+          activated: isNowActivated,
           disabled: false,
           role: grantedRole,
           activationCodeUsed: res.code || rawCode.trim().toUpperCase(),
         },
       }));
-      if (grantedRole === 'admin') {
+      if (isNowActivated && grantedRole === 'admin') {
         void Promise.all([
           listActivationCodesCloud().then((codes) => setActivationCodes(codes)),
           listAllUsersCloud().then((users) => setAdminUsers(users)),
@@ -3237,9 +3896,14 @@ export function App() {
   const handleStartVoice = async () => {
     clearAmnesiaSequence();
     stopLectureMode();
+    stopSongMode();
     const currentDb = dbRef.current;
     if (!voiceRef.current) return;
     voiceRef.current.unlockAudio();
+    if (isPendingAdminApprovalRef.current) {
+      respondActivationPending(true);
+      return;
+    }
     const systemInstruction = buildSivamSystemPrompt({
       db: currentDb,
       mode: modeRef.current,
@@ -3260,11 +3924,13 @@ export function App() {
       voiceName: normalizeVoiceName(currentDb.settings.voiceName),
       speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
       micInputMode: currentDb.settings.micInputMode || 'auto',
+      kidMode: Boolean(currentDb.settings.kidMode?.enabled),
     });
     setVoiceConnected(result !== 'failed');
   };
 
   const handleStopVoice = () => {
+    stopSongMode();
     voiceRef.current?.stopAll();
     setVoiceConnected(false);
     setMicMuted(false);
@@ -3297,6 +3963,7 @@ export function App() {
             voiceName: safeVoice,
             speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
             micInputMode: currentDb.settings.micInputMode || 'auto',
+            kidMode: Boolean(currentDb.settings.kidMode?.enabled),
           })
           .then((res) => setVoiceConnected(res !== 'failed'));
       }
@@ -3324,6 +3991,7 @@ export function App() {
           voiceName: normalizeVoiceName(currentDb.settings.voiceName),
           speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
           micInputMode: currentDb.settings.micInputMode || 'auto',
+          kidMode: Boolean(currentDb.settings.kidMode?.enabled),
         })
         .then((res) => setVoiceConnected(res !== 'failed'));
     }
@@ -3358,12 +4026,14 @@ export function App() {
     return counts;
   }, [db.practiceSessions]);
 
-  // Proactive Pattern & Overload Intelligence: surfaces ONE smart, dismissible nudge from live snapshot
+  // Proactive Pattern & Overload Intelligence: surfaces ONE smart, dismissible nudge from live snapshot (paused in Kid Mode)
   const proactiveNudge = useMemo(() => {
+    if (db.settings.kidMode?.enabled) return null;
     const candidate = analyzeProactiveNudge(db);
     if (!candidate || dismissedNudgeIds.includes(candidate.id)) return null;
     return candidate;
   }, [
+    db.settings.kidMode?.enabled,
     db.rhythmTasks,
     db.pillars,
     db.resilienceReceipts,
@@ -3440,6 +4110,15 @@ export function App() {
   const isUserActivated = Boolean(
     cloudSynced && (isUserAdmin || (profileMatchesAuth && db.profile.activated))
   );
+  const isPendingAdminApproval = Boolean(
+    cloudSynced &&
+      !isUserAdmin &&
+      !isUserDisabled &&
+      profileMatchesAuth &&
+      !db.profile.activated &&
+      db.profile.activationCodeUsed === REQUEST_ACCESS_ACTIVATION_CODE
+  );
+  isPendingAdminApprovalRef.current = isPendingAdminApproval;
 
   // 1. Calm branded loading screen while checking auth & workspace activation
   if (!authReady || (authUser && !cloudLoaded)) {
@@ -3512,8 +4191,8 @@ export function App() {
     );
   }
 
-  // 4. Full-screen Activation Code Gate for signed-in accounts not yet activated
-  if (!isUserActivated) {
+  // 4. Full-screen Activation Code Gate for signed-in accounts not yet activated (ANBU00 access requests enter portal preview)
+  if (!isUserActivated && !isPendingAdminApproval) {
     return (
       <ActivationCodeGate
         userEmail={authUser.email || db.profile.email || ''}
@@ -3543,7 +4222,7 @@ export function App() {
                 </p>
               </div>
             </div>
-            {openRhythmCount > 0 && (
+            {!db.settings.kidMode?.enabled && openRhythmCount > 0 && (
               <button
                 type="button"
                 onClick={() => setActivePage('life')}
@@ -3631,17 +4310,19 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setCrisisAssessment(null);
-                setCrisisActive(true);
-              }}
-              className="inline-flex items-center gap-1 rounded-lg bg-sanctuary-amber/25 border border-sanctuary-amber/45 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-light cursor-pointer whitespace-nowrap"
-            >
-              <ShieldAlert className="w-3 h-3" />
-              <span>Help</span>
-            </button>
+            {!db.settings.kidMode?.enabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCrisisAssessment(null);
+                  setCrisisActive(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-sanctuary-amber/25 border border-sanctuary-amber/45 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-light cursor-pointer whitespace-nowrap"
+              >
+                <ShieldAlert className="w-3 h-3" />
+                <span>Help</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleSignOut()}
@@ -3732,6 +4413,10 @@ export function App() {
               'Calming late-night overthinking',
             ].slice(0, 4)}
             onOpenLecturePicker={() => {
+              if (isPendingAdminApprovalRef.current) {
+                respondActivationPending(true);
+                return;
+              }
               setGameSession({ active: false, gameId: null });
               setLecturePickerOpen(true);
             }}
@@ -3743,8 +4428,18 @@ export function App() {
             onSelectLectureChapter={handleSelectLectureChapter}
             onStopLecture={stopLectureMode}
             gameSession={gameSession}
-            onSelectGame={handleSelectGame}
+            onSelectGame={(gameId, customName) => {
+              if (isPendingAdminApprovalRef.current) {
+                respondActivationPending(true);
+                return;
+              }
+              handleSelectGame(gameId, customName);
+            }}
             onStartCustomChatGame={(name) => {
+              if (isPendingAdminApprovalRef.current) {
+                respondActivationPending(true);
+                return;
+              }
               stopLectureMode();
               setGameSession({ active: true, gameId: 'custom', customGameName: name });
               void handleSendMessage(
@@ -3752,6 +4447,27 @@ export function App() {
               );
             }}
             onCloseGameTime={handleCloseGameTime}
+            activeSong={activeSong}
+            userFavoriteSongs={normalizeUserPersona(db.userPersona).favoriteSongs}
+            onStopSong={stopSongMode}
+            onReplaySong={() => {
+              const cur = activeSongRef.current;
+              if (cur) {
+                void playSongNow({
+                  ...cur,
+                  skipTranscriptPush: true,
+                });
+              }
+            }}
+            onNextFavoriteSong={handleNextFavoriteSong}
+            onToggleFavoriteSong={handleToggleFavoriteSong}
+            onPickSong={(picked) => {
+              if ('id' in picked) {
+                handleSingBuiltInSong(picked);
+              } else {
+                void handleSingCustomTitle(picked.title, picked.language);
+              }
+            }}
             onTriggerEmote={triggerAvatarEmote}
             onSpeakShortReaction={handleSpeakShortReaction}
             onGamePresenceChange={handleGamePresenceChange}
@@ -3799,6 +4515,23 @@ export function App() {
               setCrisisAssessment(null);
               setCrisisActive(true);
             }}
+            onRequestExitKidMode={() => {
+              const curKid = {
+                ...DEFAULT_KID_MODE_CONFIG,
+                ...(db.settings.kidMode || {}),
+              };
+              if (curKid.requireParentExitGate) {
+                setKidExitGateOpen(true);
+              } else {
+                void handleUpdateSettings({
+                  kidMode: { ...curKid, enabled: false },
+                });
+              }
+            }}
+            onWipeTempPhotos={handleWipeTempPhotos}
+            hasTempPhotosInChat={db.messages.some((m) => Boolean(m.imagePreviewUrl))}
+            isPendingApproval={isPendingAdminApproval}
+            onRedeemActivationCode={handleRedeemActivationCode}
           />
         )}
 
@@ -4047,6 +4780,24 @@ export function App() {
           </button>
         </div>
       )}
+
+      {/* PARENT EXIT GATE MODAL FOR KID MODE */}
+      <ParentExitGateModal
+        open={kidExitGateOpen}
+        parentExitPin={db.settings.kidMode?.parentExitPin || ''}
+        childName={db.settings.kidMode?.childName || ''}
+        onCancel={() => setKidExitGateOpen(false)}
+        onConfirmExit={() => {
+          const curKid = {
+            ...DEFAULT_KID_MODE_CONFIG,
+            ...(db.settings.kidMode || {}),
+          };
+          setKidExitGateOpen(false);
+          void handleUpdateSettings({
+            kidMode: { ...curKid, enabled: false },
+          });
+        }}
+      />
 
       <OfflineIndicator />
     </div>

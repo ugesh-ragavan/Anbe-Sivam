@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  BookMarked,
   CalendarRange,
   Check,
   Download,
@@ -14,6 +15,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  Star,
   Trash2,
   Trophy,
   UserCheck,
@@ -78,17 +80,22 @@ export interface JournalPageProps {
 }
 
 type StoryTab = 'journal' | 'wins' | 'persona';
-type TimelineFilter = 'all' | 'chapters' | 'pinned';
+type TimelineFilter = 'all' | 'starred' | 'lessons' | 'chapters' | 'pinned';
+type ComposerMode = 'happy_moment' | 'hard_lesson' | 'freeform';
 
 const PERSONA_SECTIONS_META: Array<{
   key: UserPersonaSection;
   label: string;
   placeholder: string;
 }> = [
+  { key: 'likes', label: 'Likes & Favorites', placeholder: 'e.g. Filter coffee, late-night rides, Tamil melodies, cricket...' },
+  { key: 'dislikes', label: 'Dislikes & Pet Peeves', placeholder: 'e.g. Fake politeness, crowded mornings, boring small talk...' },
+  { key: 'dreams', label: 'Big Dreams & Bucket List', placeholder: 'e.g. Travel solo to Japan, start my own creative studio...' },
+  { key: 'favoriteSongs', label: 'Favorite Songs (Shared with Anbu)', placeholder: 'e.g. Munbe Vaa, Nenjukkul Peidhidum, Count on Me...' },
+  { key: 'goals', label: 'Goals & Better Self', placeholder: 'e.g. Build consistent gym habit, ship side project...' },
   { key: 'situation', label: 'Current Situation', placeholder: 'e.g. Living away from home, juggling exams and work...' },
   { key: 'lifestyle', label: 'Lifestyle & Habits', placeholder: 'e.g. Night owl, skips lunch when busy, loves evening walks...' },
   { key: 'career', label: 'Career & Work', placeholder: 'e.g. Frontend developer aiming for product lead role...' },
-  { key: 'goals', label: 'Goals & Better Self', placeholder: 'e.g. Build consistent gym habit, ship side project...' },
   { key: 'insecurities', label: 'Insecurities & Self-Doubt', placeholder: 'e.g. Overthinks speaking up in meetings, compares pace...' },
   { key: 'strengths', label: 'Strengths', placeholder: 'e.g. Shows up for friends, sharp problem solver...' },
   { key: 'growthEdges', label: 'Growth Edges', placeholder: 'e.g. Delays hard conversations, waits for perfect timing...' },
@@ -180,7 +187,22 @@ export const JournalPage: React.FC<JournalPageProps> = ({
     [db.journalEntries]
   );
 
-  // --- Tab 1: Rich Quick Note Composer ---
+  const starredDayEntries = useMemo(
+    () =>
+      db.journalEntries
+        .filter((e) => e.starred || e.entryType === 'happy_moment')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [db.journalEntries]
+  );
+
+  const todayStarred = useMemo(() => {
+    const todayIso = getTodayIsoDate(0);
+    return starredDayEntries.some((e) => e.createdAt.slice(0, 10) === todayIso);
+  }, [starredDayEntries]);
+
+  // --- Tab 1: Rich 3-Mode Composer (Star Happy Moment | Hard Learning | Quick Note) ---
+  const [composerMode, setComposerMode] = useState<ComposerMode>('happy_moment');
+  const [saveLessonToMemory, setSaveLessonToMemory] = useState(true);
   const [noteContent, setNoteContent] = useState('');
   const [selectedStamp, setSelectedStamp] = useState<StoryMoodStamp | null>(null);
   const [promptIndex, setPromptIndex] = useState<number | null>(null);
@@ -189,6 +211,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
   const [askingReflect, setAskingReflect] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
   const [noteNotice, setNoteNotice] = useState<string | null>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Voice-to-text dictation inside Quick Note composer
   const [dictating, setDictating] = useState(false);
@@ -574,6 +597,14 @@ export const JournalPage: React.FC<JournalPageProps> = ({
     });
   };
 
+  const handleToggleStarEntry = async (entry: JournalEntry) => {
+    await onUpdateEntry({
+      ...entry,
+      starred: !entry.starred,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   const handleAskAnbuChimeIn = async () => {
     const trimmed = noteContent.trim();
     if (trimmed.length < 8) {
@@ -632,25 +663,61 @@ export const JournalPage: React.FC<JournalPageProps> = ({
     try {
       const stampObj = MOOD_STAMPS.find((m) => m.id === selectedStamp);
       const inferredPillar = inferPillarFromText(trimmed, activePillars);
-      const promptTitle = promptIndex !== null ? SPARK_PROMPTS[promptIndex] : 'Quick Note';
+      const defaultTitle =
+        composerMode === 'happy_moment'
+          ? 'Starred Happy Moment'
+          : composerMode === 'hard_lesson'
+          ? 'Hard Learning'
+          : promptIndex !== null
+          ? SPARK_PROMPTS[promptIndex]
+          : 'Quick Note';
+      const effectiveStamp: StoryMoodStamp | null =
+        selectedStamp || (composerMode === 'happy_moment' ? 'Grateful' : null);
+
       await onCreateEntry({
-        title: promptTitle,
+        title: defaultTitle,
         content: trimmed,
-        moodEmotion: stampObj?.mappedEmotion || null,
-        moodStamp: selectedStamp,
+        moodEmotion:
+          stampObj?.mappedEmotion || (composerMode === 'happy_moment' ? 'grateful' : null),
+        moodStamp: effectiveStamp,
         moodIntensity: null,
+        starred: composerMode === 'happy_moment',
         linkedPillars: [inferredPillar],
         followUpQuestions: noteFollowUps,
         aiReflection: noteReflection || undefined,
-        entryType: 'freeform',
+        entryType: composerMode,
       });
+
+      let extraSavedMsg = '';
+      if (composerMode === 'hard_lesson' && saveLessonToMemory) {
+        const lessonLine = `Lesson learned: ${trimmed.slice(0, 200)}`;
+        if (db.settings.memoryEnabled) {
+          await onSaveMemory(lessonLine, 'context');
+        }
+        if (onUpdateUserPersona) {
+          const nextGrowth = [trimmed.slice(0, 175), ...persona.growthEdges.filter((g) => g.toLowerCase() !== trimmed.toLowerCase())].slice(0, 12);
+          await onUpdateUserPersona({
+            ...persona,
+            growthEdges: nextGrowth,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        extraSavedMsg = ' & saved to Anbu’s Memory';
+      }
+
       setNoteContent('');
       setSelectedStamp(null);
       setPromptIndex(null);
       setNoteReflection('');
       setNoteFollowUps([]);
-      setNoteNotice('Saved privately to your timeline.');
-      window.setTimeout(() => setNoteNotice(null), 2400);
+      setNoteNotice(
+        composerMode === 'happy_moment'
+          ? 'Starred today’s happy moment in your Story!'
+          : composerMode === 'hard_lesson'
+          ? `Hard learning logged${extraSavedMsg}.`
+          : 'Saved privately to your timeline.'
+      );
+      window.setTimeout(() => setNoteNotice(null), 2800);
     } finally {
       setSavingNote(false);
     }
@@ -693,6 +760,16 @@ export const JournalPage: React.FC<JournalPageProps> = ({
     return [...db.journalEntries]
       .filter((entry) => {
         if (entry.entryType === 'receipt') return false;
+        if (
+          timelineFilter === 'starred' &&
+          !entry.starred &&
+          entry.entryType !== 'happy_moment'
+        ) {
+          return false;
+        }
+        if (timelineFilter === 'lessons' && entry.entryType !== 'hard_lesson') {
+          return false;
+        }
         if (
           timelineFilter === 'chapters' &&
           entry.entryType !== 'auto_story' &&
@@ -813,15 +890,108 @@ export const JournalPage: React.FC<JournalPageProps> = ({
       ═══════════════════════════════════════════════════════ */}
       {activeTab === 'journal' && (
         <div className="space-y-7">
-          {/* 1. Rich Quick Note Composer */}
+          {/* 0. Starred Days Ribbon (Quick 1-Tap Star Today + Recent Starred Days) */}
+          <section className="rounded-3xl bg-[#FBF7EE] border border-[#E5D7B8] px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-9 w-9 rounded-2xl bg-amber-100 border border-amber-300/70 flex items-center justify-center shrink-0">
+                <Star className="w-4 h-4 text-amber-600 fill-amber-400" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-sanctuary-deep">
+                  Starred Days · <span className="tabular-nums">{starredDayEntries.length}</span>{' '}
+                  {starredDayEntries.length === 1 ? 'happy moment' : 'happy moments'}
+                </p>
+                {starredDayEntries.length > 0 ? (
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar mt-1">
+                    {starredDayEntries.slice(0, 6).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setTimelineFilter('starred')}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white border border-[#E5D7B8] px-2.5 py-0.5 text-[11px] font-semibold text-sanctuary-deep hover:border-amber-500 transition cursor-pointer"
+                      >
+                        <Star className="w-2.5 h-2.5 text-amber-500 fill-amber-400" />
+                        <span>{formatShortDate(item.createdAt)}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-sanctuary-muted">
+                    Star a happy moment from your day — or tell Anbu “Star today because...” by voice.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setComposerMode('happy_moment');
+                composerTextareaRef.current?.focus();
+              }}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-2xl bg-amber-600 hover:bg-amber-700 text-white px-4 py-1.5 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Star className="w-3.5 h-3.5 fill-current" />
+              <span>{todayStarred ? 'Add Another Happy Moment' : 'Star Today'}</span>
+            </button>
+          </section>
+
+          {/* 1. Rich 3-Mode Composer (Star Happy Moment | Hard Learning | Quick Note) */}
           <form
             onSubmit={handleSaveQuickNote}
             className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-3.5"
           >
-            {/* Composer Header: Title + Spark a Prompt + Private indicator */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-3">
-                <h2 className="text-sm font-bold text-sanctuary-deep">Quick Note</h2>
+            {/* Mode Switcher + Spark a Prompt + Private indicator */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  role="radiogroup"
+                  aria-label="Journal entry type"
+                  className="inline-flex items-center rounded-2xl bg-[#F4F2EC] p-1 border border-[#E2DDD2]"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={composerMode === 'happy_moment'}
+                    onClick={() => setComposerMode('happy_moment')}
+                    className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      composerMode === 'happy_moment'
+                        ? 'bg-amber-600 text-white'
+                        : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                    }`}
+                  >
+                    <Star className={`w-3.5 h-3.5 ${composerMode === 'happy_moment' ? 'fill-current' : ''}`} />
+                    <span>Star Happy Moment</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={composerMode === 'hard_lesson'}
+                    onClick={() => setComposerMode('hard_lesson')}
+                    className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      composerMode === 'hard_lesson'
+                        ? 'bg-sanctuary-deep text-sanctuary-light'
+                        : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                    }`}
+                  >
+                    <BookMarked className="w-3.5 h-3.5" />
+                    <span>Hard Learning</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={composerMode === 'freeform'}
+                    onClick={() => setComposerMode('freeform')}
+                    className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                      composerMode === 'freeform'
+                        ? 'bg-sanctuary-deep text-sanctuary-light'
+                        : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                    }`}
+                  >
+                    Quick Note
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={handleSparkPrompt}
@@ -858,6 +1028,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
             {/* Textarea with Compact Voice Dictation Controls Inside */}
             <div className="relative">
               <textarea
+                ref={composerTextareaRef}
                 rows={3}
                 value={noteContent}
                 onChange={(e) => setNoteContent(e.target.value)}
@@ -866,7 +1037,11 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   dictating
                     ? `Listening (${dictateLang === 'ta-IN' ? 'தமிழ்' : 'English / Tanglish'})... speak freely`
                     : activePrompt ||
-                      'Write anything on your mind — stays private unless you ask Anbu to chime in...'
+                      (composerMode === 'happy_moment'
+                        ? 'What made today worth starring? A laugh, a small joy, a proud win...'
+                        : composerMode === 'hard_lesson'
+                        ? 'Write a hard lesson or tough realization so future-you remembers it...'
+                        : 'Write anything on your mind — stays private unless you ask Anbu to chime in...')
                 }
                 className="w-full rounded-2xl border border-sanctuary-border bg-sanctuary-paper/70 px-4 py-3 pr-24 text-sm sm:text-[15px] text-sanctuary-deep placeholder:text-[#7D979E] leading-relaxed focus:outline-none focus:border-sanctuary-pine focus:bg-white transition resize-y"
               />
@@ -900,6 +1075,19 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Hard Learning -> Save to Anbu's Memory Toggle */}
+            {composerMode === 'hard_lesson' && (
+              <label className="flex items-center gap-2 rounded-2xl bg-sanctuary-tint/70 border border-sanctuary-mist px-3.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveLessonToMemory}
+                  onChange={(e) => setSaveLessonToMemory(e.target.checked)}
+                  className="rounded border-sanctuary-pine text-sanctuary-pine focus:ring-sanctuary-pine"
+                />
+                <span>Also save this hard learning to Anbu’s Memory &amp; Growth Edges</span>
+              </label>
+            )}
 
             {/* Compact Row of Optional 1-Tap Mood Stamps */}
             <div className="flex flex-wrap items-center gap-1.5">
@@ -953,10 +1141,28 @@ export const JournalPage: React.FC<JournalPageProps> = ({
               <button
                 type="submit"
                 disabled={savingNote || noteContent.trim().length < 2}
-                className="inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-4 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                className={`inline-flex items-center gap-1.5 min-h-[40px] rounded-2xl px-4 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                  composerMode === 'happy_moment'
+                    ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                    : 'bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light'
+                }`}
               >
-                <Check className="w-3.5 h-3.5" />
-                <span>{savingNote ? 'Saving...' : 'Save Privately'}</span>
+                {composerMode === 'happy_moment' ? (
+                  <Star className="w-3.5 h-3.5 fill-current" />
+                ) : composerMode === 'hard_lesson' ? (
+                  <BookMarked className="w-3.5 h-3.5" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {savingNote
+                    ? 'Saving...'
+                    : composerMode === 'happy_moment'
+                    ? 'Star Today’s Moment'
+                    : composerMode === 'hard_lesson'
+                    ? 'Save Hard Learning'
+                    : 'Save Privately'}
+                </span>
               </button>
             </div>
           </form>
@@ -1084,7 +1290,9 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   {(
                     [
                       { id: 'all', label: 'All' },
-                      { id: 'chapters', label: 'Woven Chapters' },
+                      { id: 'starred', label: 'Starred Moments' },
+                      { id: 'lessons', label: 'Hard Learnings' },
+                      { id: 'chapters', label: 'Chapters' },
                       { id: 'pinned', label: 'Pinned' },
                     ] as Array<{ id: TimelineFilter; label: string }>
                   ).map((tab) => {
@@ -1135,6 +1343,8 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   const isChapter =
                     entry.entryType === 'auto_story' || entry.entryType === 'weekly_highlight';
                   const isWeekly = entry.entryType === 'weekly_highlight';
+                  const isHappyMoment = entry.entryType === 'happy_moment' || Boolean(entry.starred);
+                  const isHardLesson = entry.entryType === 'hard_lesson';
                   const isEditing = editingEntryId === entry.id;
                   const entryStamp = entry.moodStamp || deriveStampFromMood(entry.moodEmotion);
                   const pillarLabels = (entry.linkedPillars || []).map(
@@ -1147,6 +1357,10 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                       className={`relative rounded-3xl border p-5 sm:p-6 space-y-2.5 ${
                         isWeekly
                           ? 'bg-sanctuary-tint border-sanctuary-mist'
+                          : isHappyMoment
+                          ? 'bg-[#FFFDF6] border-[#E5D3A8]'
+                          : isHardLesson
+                          ? 'bg-[#F4F8F8] border-[#BCD4D7]'
                           : isChapter
                           ? 'bg-white border-sanctuary-border'
                           : 'bg-sanctuary-paper/90 border-[#DFD8CA]'
@@ -1156,7 +1370,11 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                       <span
                         aria-hidden="true"
                         className={`absolute -left-[21px] sm:-left-[25px] top-6 w-2.5 h-2.5 rounded-full ring-4 ring-[#F4F2EC] ${
-                          isWeekly
+                          isHappyMoment
+                            ? 'bg-amber-500'
+                            : isHardLesson
+                            ? 'bg-sanctuary-deep'
+                            : isWeekly
                             ? 'bg-sanctuary-deep'
                             : isChapter
                             ? 'bg-sanctuary-pine'
@@ -1169,9 +1387,23 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-sanctuary-muted">
                             <span>{formatTimelineDate(entry.createdAt)}</span>
                             <span aria-hidden="true">·</span>
-                            <span className={isChapter ? 'text-sanctuary-pine' : 'text-[#A66A56]'}>
+                            <span
+                              className={
+                                isHappyMoment
+                                  ? 'text-amber-700'
+                                  : isHardLesson
+                                  ? 'text-sanctuary-deep'
+                                  : isChapter
+                                  ? 'text-sanctuary-pine'
+                                  : 'text-[#A66A56]'
+                              }
+                            >
                               {isWeekly
                                 ? 'Weekly Highlight'
+                                : isHappyMoment
+                                ? 'Starred Happy Moment'
+                                : isHardLesson
+                                ? 'Hard Learning'
                                 : isChapter
                                 ? 'Daily Chapter'
                                 : 'Private Note'}
@@ -1199,6 +1431,25 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                         </div>
 
                         <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleStarEntry(entry)}
+                            aria-label={entry.starred ? 'Remove day star' : 'Star this day'}
+                            title={entry.starred ? 'Starred day' : 'Star this day'}
+                            className={`p-1.5 transition cursor-pointer ${
+                              entry.starred || entry.entryType === 'happy_moment'
+                                ? 'text-amber-500'
+                                : 'text-[#9DB0B5] hover:text-amber-600'
+                            }`}
+                          >
+                            <Star
+                              className={`w-4 h-4 ${
+                                entry.starred || entry.entryType === 'happy_moment'
+                                  ? 'fill-amber-400'
+                                  : ''
+                              }`}
+                            />
+                          </button>
                           <button
                             type="button"
                             onClick={() => void handleTogglePinEntry(entry)}
@@ -1451,11 +1702,19 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     );
                   }
 
+                  const isLessonMem = /^lesson learned:/i.test(mem.text);
                   return (
                     <span
                       key={mem.id}
-                      className="inline-flex items-center gap-1.5 max-w-full rounded-full bg-sanctuary-paper border border-sanctuary-border hover:border-sanctuary-pine pl-3.5 pr-2 py-1.5 text-xs sm:text-[13px] font-medium text-sanctuary-deep transition"
+                      className={`inline-flex items-center gap-1.5 max-w-full rounded-full border pl-3 pr-2 py-1.5 text-xs sm:text-[13px] font-medium transition ${
+                        isLessonMem
+                          ? 'bg-[#EEF6F6] border-[#9EC5C9] text-sanctuary-deep'
+                          : 'bg-sanctuary-paper border-sanctuary-border hover:border-sanctuary-pine text-sanctuary-deep'
+                      }`}
                     >
+                      {isLessonMem && (
+                        <BookMarked className="w-3.5 h-3.5 text-sanctuary-pine shrink-0" />
+                      )}
                       <button
                         type="button"
                         onClick={() => {

@@ -21,6 +21,12 @@ import {
   ChevronRight,
   ImagePlus,
   Zap,
+  Camera,
+  ShieldCheck,
+  Baby,
+  Star,
+  BookMarked,
+  Trash2,
 } from 'lucide-react';
 import type {
   AgenticActionNotice,
@@ -51,6 +57,9 @@ import { NextStepCard } from '../components/NextStepCard';
 import { FocusSprintCard } from '../components/FocusSprintCard';
 import { LecturePlayerCard, LectureTopicPicker } from '../components/LectureModeCard';
 import { GameTimeCard, type GamePresenceUpdate } from '../components/GameTimeCard';
+import { SongPlayerCard } from '../components/SongPlayerCard';
+import { LiveCameraModal } from '../components/LiveCameraModal';
+import type { ActiveSongSession, AnbuSong } from '../services/anbuSongs';
 import {
   ANBU_QUICK_PULSES,
   DEFAULT_CORE_PILLARS,
@@ -58,6 +67,7 @@ import {
   normalizeVoiceName,
   SIVAM_VOICE_OPTIONS,
 } from '../services/anbuAgent';
+import { KID_QUICK_PULSES } from '../services/kidMode';
 
 interface BrowserSpeechRecognition {
   lang: string;
@@ -113,6 +123,13 @@ export interface CompanionHomePageProps {
   onSelectGame?: (gameId: GameTimePresetId | null, customName?: string) => void;
   onStartCustomChatGame?: (gameName: string) => void;
   onCloseGameTime?: () => void;
+  activeSong?: ActiveSongSession | null;
+  userFavoriteSongs?: string[];
+  onStopSong?: () => void;
+  onReplaySong?: () => void;
+  onNextFavoriteSong?: () => void;
+  onToggleFavoriteSong?: (title: string) => void;
+  onPickSong?: (song: AnbuSong | { title: string; language: 'ta' | 'en' | 'tanglish' }) => void;
   onTriggerEmote?: (emote: AvatarEmoteType) => void;
   onSpeakShortReaction?: (line: string) => void;
   onGamePresenceChange?: (presence: GamePresenceUpdate) => void;
@@ -144,6 +161,11 @@ export interface CompanionHomePageProps {
   onToggleReducedMotion?: () => void;
   onNavigate: (page: NavPage) => void;
   onOpenCrisisHelp: () => void;
+  onRequestExitKidMode?: () => void;
+  onWipeTempPhotos?: () => void;
+  hasTempPhotosInChat?: boolean;
+  isPendingApproval?: boolean;
+  onRedeemActivationCode?: (code: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 function getBestFriendGreeting(displayName: string): { headline: string; subtitle: string } {
@@ -258,6 +280,13 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   onSelectGame,
   onStartCustomChatGame,
   onCloseGameTime,
+  activeSong = null,
+  userFavoriteSongs = [],
+  onStopSong,
+  onReplaySong,
+  onNextFavoriteSong,
+  onToggleFavoriteSong,
+  onPickSong,
   onTriggerEmote,
   onSpeakShortReaction,
   onGamePresenceChange,
@@ -282,11 +311,26 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   isGuidingExercise = false,
   onNavigate,
   onOpenCrisisHelp,
+  onRequestExitKidMode,
+  onWipeTempPhotos,
+  hasTempPhotosInChat = false,
+  isPendingApproval = false,
+  onRedeemActivationCode,
 }) => {
   const [inputText, setInputText] = useState('');
   const [attachedImage, setAttachedImage] = useState<ChatImageAttachment | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
   const [dictating, setDictating] = useState(false);
+  const [showPendingCodeBox, setShowPendingCodeBox] = useState(false);
+  const [pendingCodeInput, setPendingCodeInput] = useState('');
+  const [pendingCodeBusy, setPendingCodeBusy] = useState(false);
+  const [pendingCodeError, setPendingCodeError] = useState<string | null>(null);
+
+  const kidMode = db.settings.kidMode;
+  const isKidMode = !isPendingApproval && Boolean(kidMode?.enabled);
+  const kidName = (kidMode?.childName || '').trim();
   const activeConversationMode: ConversationLanguageMode =
     db.settings.conversationMode ||
     (db.settings.speechLanguage === 'ta-IN'
@@ -343,6 +387,15 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
     }
   }, [transcript.length, isBusy, liveDraftText, db.nextSteps.length, chatDrawerOpen]);
 
+  // Auto-wipe any staged unsent photo after 3 minutes so it never lingers in browser memory
+  useEffect(() => {
+    if (!attachedImage) return;
+    const timer = window.setTimeout(() => {
+      setAttachedImage(null);
+    }, 180_000);
+    return () => window.clearTimeout(timer);
+  }, [attachedImage]);
+
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -351,8 +404,34 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
     try {
       const prepared = await prepareImageAttachment(file);
       setAttachedImage(prepared);
+      onTriggerEmote?.('camera');
     } catch (err) {
       setImageError(err instanceof Error ? err.message : 'Could not attach image.');
+    }
+  };
+
+  const handlePasteImage = async (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        setImageError(null);
+        try {
+          const prepared = await prepareImageAttachment(file);
+          setAttachedImage({
+            ...prepared,
+            fileName: prepared.fileName || 'Pasted screenshot',
+          });
+          onTriggerEmote?.('camera');
+        } catch (err) {
+          setImageError(err instanceof Error ? err.message : 'Could not paste screenshot.');
+        }
+        return;
+      }
     }
   };
 
@@ -450,6 +529,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   const hasStageOverlay = Boolean(
     !chatDrawerOpen &&
       (gameSession.active ||
+        activeSong ||
         activeLecture ||
         lecturePickerOpen ||
         showActiveSprintOnly ||
@@ -457,7 +537,14 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   );
 
   const displayName = (db.profile.name || 'Friend').trim();
-  const greeting = getBestFriendGreeting(displayName);
+  const greeting = isKidMode
+    ? {
+        headline: kidName ? `Hi ${kidName}!` : 'Hi little buddy!',
+        subtitle:
+          'Ready for rhymes, fun stories, and silly adventures with Anbu? Tap a button or just talk to me!',
+      }
+    : getBestFriendGreeting(displayName);
+  const activeQuickPulses = isKidMode ? KID_QUICK_PULSES : ANBU_QUICK_PULSES;
   const voiceDisplayLang =
     activeConversationMode === 'ta'
       ? 'தமிழ்'
@@ -473,7 +560,12 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
       case 'quest':
       case 'task':
         return {
-          text: `Added quest (${pillarLabel}): “${act.taskTitle}”`,
+          text: `Added to-do (${pillarLabel}): “${act.taskTitle}”`,
+          destination: 'life',
+        };
+      case 'todo_completed':
+        return {
+          text: `Checked off to-do (${pillarLabel}): “${act.taskTitle}”`,
           destination: 'life',
         };
       case 'goal_created':
@@ -486,6 +578,16 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         return {
           text: `Goal completed (${pillarLabel}): “${act.taskTitle}”`,
           destination: 'life',
+        };
+      case 'star_day':
+        return {
+          text: `Starred happy moment: “${act.taskTitle}”`,
+          destination: 'journal',
+        };
+      case 'hard_lesson':
+        return {
+          text: `Saved hard learning to Story & Memory: “${act.taskTitle}”`,
+          destination: 'journal',
         };
       case 'win':
         return {
@@ -542,11 +644,25 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               : 'font-semibold text-sanctuary-deep'
           }`}
         >
-          <Sparkles
-            className={`w-3.5 h-3.5 shrink-0 ${
-              darkSurface ? 'text-sanctuary-dew' : 'text-sanctuary-pine'
-            }`}
-          />
+          {act.kind === 'star_day' ? (
+            <Star
+              className={`w-3.5 h-3.5 shrink-0 ${
+                darkSurface ? 'text-amber-300 fill-amber-300' : 'text-amber-500 fill-amber-400'
+              }`}
+            />
+          ) : act.kind === 'hard_lesson' ? (
+            <BookMarked
+              className={`w-3.5 h-3.5 shrink-0 ${
+                darkSurface ? 'text-sanctuary-dew' : 'text-sanctuary-pine'
+              }`}
+            />
+          ) : (
+            <Sparkles
+              className={`w-3.5 h-3.5 shrink-0 ${
+                darkSurface ? 'text-sanctuary-dew' : 'text-sanctuary-pine'
+              }`}
+            />
+          )}
           <span className="truncate">{text}</span>
         </span>
         {!act.undone ? (
@@ -603,6 +719,18 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
   return (
     <div className="h-full min-h-0 flex flex-col gap-2 sm:gap-3 p-2 sm:p-2.5 md:p-0 overflow-hidden">
+      {/* Prominent On-Screen Camera Active Safety Indicator */}
+      {cameraActive && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 inline-flex items-center gap-2 rounded-full bg-[#7A1E1E] border border-red-300/60 px-3.5 py-1.5 text-xs font-bold text-white shadow-2xl"
+        >
+          <span className="h-2.5 w-2.5 rounded-full bg-red-400 animate-pulse" aria-hidden="true" />
+          <span>Camera Active · Private Temp View (Never Saved)</span>
+        </div>
+      )}
+
       {/* ── 1. FULL-HEIGHT HERO SANCTUARY STAGE ── */}
       <section className="flex-1 min-h-0 sivam-hero-shell rounded-2xl sm:rounded-3xl border border-sanctuary-mist/20 relative overflow-hidden flex flex-col">
         {/* Top Greeting & Minimal Control Row */}
@@ -613,13 +741,30 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         >
           <div className="flex items-start justify-between gap-2 sm:block min-w-0">
             <div className="min-w-0">
-              <h1
-                className={`font-extrabold tracking-tight text-sanctuary-light leading-tight ${
-                  hasStageOverlay ? 'text-base sm:text-3xl' : 'text-xl sm:text-3xl'
-                }`}
-              >
-                {greeting.headline}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1
+                  className={`font-extrabold tracking-tight text-sanctuary-light leading-tight ${
+                    hasStageOverlay ? 'text-base sm:text-3xl' : 'text-xl sm:text-3xl'
+                  }`}
+                >
+                  {greeting.headline}
+                </h1>
+                {isKidMode && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-300/20 border border-amber-200/45 px-2.5 py-0.5 text-[11px] font-bold text-amber-100">
+                    <Baby className="w-3.5 h-3.5 text-amber-200" />
+                    <span>Kid Mode Active</span>
+                    {onRequestExitKidMode && (
+                      <button
+                        type="button"
+                        onClick={onRequestExitKidMode}
+                        className="ml-1 rounded-full bg-black/25 hover:bg-black/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-100 transition cursor-pointer"
+                      >
+                        Exit
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
               <p
                 className={`mt-0.5 sm:mt-1 text-[11px] sm:text-sm text-sanctuary-mist/90 ${
                   hasStageOverlay ? 'hidden sm:block' : ''
@@ -631,10 +776,13 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
             {/* Mobile-only Stop / Pause controls beside greeting */}
             <div className="flex sm:hidden items-center gap-1.5 shrink-0">
-              {(assistantState === 'speaking' || isBusy) && (
+              {(assistantState === 'speaking' || isBusy || activeSong?.status === 'playing') && (
                 <button
                   type="button"
-                  onClick={onInterrupt}
+                  onClick={() => {
+                    if (activeSong?.status === 'playing') onStopSong?.();
+                    onInterrupt();
+                  }}
                   title="Stop current response"
                   className="inline-flex items-center gap-1 rounded-xl bg-sanctuary-amber/25 hover:bg-sanctuary-amber/40 border border-sanctuary-amber/55 px-2 py-1.5 text-[11px] font-semibold text-sanctuary-light transition cursor-pointer"
                 >
@@ -728,10 +876,13 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               </span>
             </div>
 
-            {(assistantState === 'speaking' || isBusy) && (
+            {(assistantState === 'speaking' || isBusy || activeSong?.status === 'playing') && (
               <button
                 type="button"
-                onClick={onInterrupt}
+                onClick={() => {
+                  if (activeSong?.status === 'playing') onStopSong?.();
+                  onInterrupt();
+                }}
                 title="Stop current response"
                 className="inline-flex items-center gap-1 rounded-xl bg-sanctuary-amber/25 hover:bg-sanctuary-amber/40 border border-sanctuary-amber/55 px-2.5 py-1.5 text-xs font-semibold text-sanctuary-light transition cursor-pointer"
               >
@@ -762,8 +913,89 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </div>
         </header>
 
-        {/* Proactive Pattern & Overload Intelligence Banner (1 smart, friend-like nudge) */}
-        {proactiveNudge && !voiceConnected && !chatDrawerOpen && !hasStageOverlay && (
+        {/* Activation Pending Banner (ANBU00 Request-Access Portal Preview) */}
+        {isPendingApproval && !chatDrawerOpen && (
+          <div className="px-3 sm:px-7 pt-2 z-10 shrink-0">
+            <div className="max-w-2xl rounded-2xl bg-[#2A2210]/92 backdrop-blur-md border border-amber-300/45 px-3.5 py-2.5 shadow-lg space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <span className="mt-0.5 h-6 w-6 rounded-lg bg-amber-300/20 text-amber-200 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                      Activation Pending · Admin Approval Requested (ANBU00)
+                    </p>
+                    <p className="text-xs text-amber-50/95 leading-snug mt-0.5">
+                      You can explore the portal while waiting for admin approval. Anbu conversation unlocks automatically once approved.
+                    </p>
+                  </div>
+                </div>
+                {onRedeemActivationCode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPendingCodeBox((prev) => !prev);
+                      setPendingCodeError(null);
+                    }}
+                    className="rounded-xl bg-amber-300/20 hover:bg-amber-300/30 border border-amber-200/40 text-amber-100 px-3 py-1.5 text-xs font-semibold transition cursor-pointer shrink-0"
+                  >
+                    {showPendingCodeBox ? 'Hide code' : 'Enter instant code'}
+                  </button>
+                )}
+              </div>
+
+              {showPendingCodeBox && onRedeemActivationCode && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const cleaned = pendingCodeInput.trim().toUpperCase();
+                    if (cleaned.length < 4) {
+                      setPendingCodeError('Enter a valid 6-digit activation code.');
+                      return;
+                    }
+                    setPendingCodeBusy(true);
+                    setPendingCodeError(null);
+                    try {
+                      const res = await onRedeemActivationCode(cleaned);
+                      if (!res.ok) {
+                        setPendingCodeError(res.error || 'Could not redeem that code.');
+                      } else {
+                        setPendingCodeInput('');
+                        setShowPendingCodeBox(false);
+                      }
+                    } finally {
+                      setPendingCodeBusy(false);
+                    }
+                  }}
+                  className="flex flex-wrap items-center gap-2 pt-1"
+                >
+                  <input
+                    type="text"
+                    value={pendingCodeInput}
+                    onChange={(e) => setPendingCodeInput(e.target.value.toUpperCase())}
+                    placeholder="Enter 6-digit code"
+                    maxLength={32}
+                    className="flex-1 min-w-[140px] rounded-xl bg-black/30 border border-amber-200/35 px-3 py-1.5 text-xs font-mono uppercase tracking-widest text-amber-50 placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-amber-100/50 focus:outline-none focus:border-amber-200"
+                  />
+                  <button
+                    type="submit"
+                    disabled={pendingCodeBusy}
+                    className="rounded-xl bg-amber-300 hover:bg-amber-200 text-slate-950 px-3.5 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                  >
+                    {pendingCodeBusy ? 'Checking...' : 'Activate Now'}
+                  </button>
+                  {pendingCodeError && (
+                    <p className="w-full text-[11px] text-rose-200">{pendingCodeError}</p>
+                  )}
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Proactive Pattern & Overload Intelligence Banner (paused automatically during Kid Mode or Pending Approval) */}
+        {!isPendingApproval && !isKidMode && proactiveNudge && !voiceConnected && !chatDrawerOpen && !hasStageOverlay && (
           <div className="px-3 sm:px-7 pt-2 z-10 shrink-0">
             <div className="max-w-2xl rounded-2xl bg-[#132C35]/85 backdrop-blur-md border border-sanctuary-dew/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-lg">
               <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -892,10 +1124,22 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             </div>
           )}
 
-        {/* Flex-Docked Stage Overlays: Lecture Mode / Active Focus Sprint (never clipped on mobile) */}
+        {/* Flex-Docked Stage Overlays: Singing / Lecture Mode / Active Focus Sprint (never clipped on mobile) */}
         {!chatDrawerOpen && (
           <>
-            {activeLecture && onToggleLecturePause && onSelectLectureChapter && onStopLecture ? (
+            {activeSong && onStopSong && onReplaySong && onNextFavoriteSong && onToggleFavoriteSong && onPickSong ? (
+              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
+                <SongPlayerCard
+                  session={activeSong}
+                  userFavoriteSongs={userFavoriteSongs}
+                  onStop={onStopSong}
+                  onReplay={onReplaySong}
+                  onNextFav={onNextFavoriteSong}
+                  onToggleUserFavorite={onToggleFavoriteSong}
+                  onPickSong={onPickSong}
+                />
+              </div>
+            ) : activeLecture && onToggleLecturePause && onSelectLectureChapter && onStopLecture ? (
               <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
                 <LecturePlayerCard
                   session={activeLecture}
@@ -975,19 +1219,40 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             {/* Drawer Header */}
             <div className="px-4 py-3 bg-white/85 border-b border-sanctuary-border flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
-                <p className="text-sm font-bold text-sanctuary-ink">Chat with Anbu</p>
+                <p className="text-sm font-bold text-sanctuary-ink">
+                  {isKidMode
+                    ? kidName
+                      ? `Playtime with Anbu & ${kidName}`
+                      : 'Playtime with Anbu'
+                    : 'Chat with Anbu'}
+                </p>
                 <p className="text-[11px] text-sanctuary-muted truncate">
-                  Agentic AI best friend · English, தமிழ் &amp; Tanglish
+                  {isKidMode
+                    ? 'Kid-safe companion · Rhymes, stories & gentle fun'
+                    : 'Agentic AI best friend · English, தமிழ் & Tanglish'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={onOpenCrisisHelp}
-                  className="text-[11px] font-semibold text-crisis-red hover:underline cursor-pointer"
-                >
-                  Crisis help
-                </button>
+                {hasTempPhotosInChat && onWipeTempPhotos && (
+                  <button
+                    type="button"
+                    onClick={onWipeTempPhotos}
+                    title="Immediately wipe temporary photos from memory"
+                    className="inline-flex items-center gap-1 rounded-lg bg-sanctuary-paper border border-sanctuary-border px-2 py-1 text-[11px] font-semibold text-sanctuary-pine hover:text-sanctuary-deep transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Wipe photo</span>
+                  </button>
+                )}
+                {!isKidMode && (
+                  <button
+                    type="button"
+                    onClick={onOpenCrisisHelp}
+                    className="text-[11px] font-semibold text-crisis-red hover:underline cursor-pointer"
+                  >
+                    Crisis help
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setChatDrawerOpen(false)}
@@ -1122,8 +1387,17 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
             {/* Quiet Agentic Auto-Capture Hint */}
             <div className="px-4 py-2 bg-sanctuary-dew/45 border-t border-sanctuary-border flex items-center gap-1.5 text-[10px] text-sanctuary-muted shrink-0">
-              <Info className="w-3 h-3 text-sanctuary-pine shrink-0" />
-              <span>Quests, goals, wins &amp; memories sync automatically across My Life &amp; Story — always undoable.</span>
+              {isKidMode ? (
+                <>
+                  <Baby className="w-3 h-3 text-sanctuary-pine shrink-0" />
+                  <span>Kid-safe mode active · Adult nudges &amp; disclaimers are hidden.</span>
+                </>
+              ) : (
+                <>
+                  <Info className="w-3 h-3 text-sanctuary-pine shrink-0" />
+                  <span>To-dos, starred moments, hard learnings &amp; memories sync automatically — always undoable.</span>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -1131,35 +1405,57 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
       {/* ── 2. 2-ROW BOTTOM COMMAND DOCK (Quick Pulses + Show Anbu + Voice) ── */}
       <section className="shrink-0 sivam-command-bar rounded-2xl border border-sanctuary-mist/20 px-2.5 py-2 space-y-2 sm:px-4 sm:py-3 sm:space-y-2.5">
-        {/* Attached Photo Preview Strip ("Show Anbu") */}
+        {/* Attached Photo Preview Strip ("Show Anbu" Ephemeral Vision) */}
         {(attachedImage || imageError) && (
-          <div className="flex items-center justify-between gap-2.5 rounded-xl bg-[#132931]/90 border border-sanctuary-dew/30 px-3 py-2">
+          <div className="flex items-start justify-between gap-2.5 rounded-xl bg-[#132931]/90 border border-sanctuary-dew/30 px-3 py-2">
             {attachedImage ? (
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <img
                   src={attachedImage.previewDataUrl}
                   alt="Attached preview"
-                  className="h-11 w-11 rounded-lg object-cover border border-sanctuary-mist/25 shrink-0"
+                  className="h-12 w-12 rounded-lg object-cover border border-sanctuary-mist/25 shrink-0 mt-0.5"
                 />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-sanctuary-light truncate">
-                    Show Anbu · {attachedImage.fileName || 'Photo ready'}
-                  </p>
-                  <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <p className="text-xs font-semibold text-sanctuary-light truncate">
+                      Show Anbu · {attachedImage.fileName || 'Photo ready'}
+                    </p>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-200/95">
+                      <ShieldCheck className="w-3 h-3 shrink-0" />
+                      <span>Temp memory only · Auto-wipes in 3m · Never saved</span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => setInputText('Extract any tasks or reminders from this photo into My Life')}
-                      className="text-[11px] font-medium text-sanctuary-dew hover:underline cursor-pointer"
+                      onClick={() =>
+                        setInputText(
+                          'Read this notebook/whiteboard, extract every task into My Life, and summarize the notes in Story!'
+                        )
+                      }
+                      className="rounded-lg bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-2 py-0.5 text-[11px] font-medium text-sanctuary-dew transition cursor-pointer"
                     >
-                      Extract tasks
+                      Notebook → Tasks &amp; Story
                     </button>
-                    <span className="text-sanctuary-mist/40">·</span>
                     <button
                       type="button"
-                      onClick={() => setInputText('Check this out and log it as a win if it looks good!')}
-                      className="text-[11px] font-medium text-sanctuary-dew hover:underline cursor-pointer"
+                      onClick={() =>
+                        setInputText(
+                          'Give me an honest X/10 score on this vibe/outfit/meal/desk and one specific tip to level it up!'
+                        )
+                      }
+                      className="rounded-lg bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-2 py-0.5 text-[11px] font-medium text-sanctuary-dew transition cursor-pointer"
                     >
-                      Share progress
+                      Rate Vibe / Outfit (X/10)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInputText('Help me decide or draft the best reply for this screenshot!')
+                      }
+                      className="rounded-lg bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-2 py-0.5 text-[11px] font-medium text-sanctuary-dew transition cursor-pointer"
+                    >
+                      Help me reply / decide
                     </button>
                   </div>
                 </div>
@@ -1173,10 +1469,12 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 setAttachedImage(null);
                 setImageError(null);
               }}
-              aria-label="Remove attached photo"
-              className="p-1 rounded-lg text-sanctuary-mist/75 hover:text-sanctuary-light hover:bg-white/10 transition cursor-pointer shrink-0"
+              title="Wipe photo from memory now"
+              aria-label="Wipe attached photo now"
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-sanctuary-mist/85 hover:text-sanctuary-light hover:bg-white/10 transition cursor-pointer shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Wipe now</span>
             </button>
           </div>
         )}
@@ -1200,7 +1498,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             ref={quickPulseRef}
             className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar"
           >
-            {ANBU_QUICK_PULSES.map((pulse) => (
+            {activeQuickPulses.map((pulse) => (
               <button
                 key={pulse.label}
                 type="button"
@@ -1226,7 +1524,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </button>
         </div>
 
-        {/* Row 2: Unified Message, Photo ("Show Anbu") & Voice Input Bar */}
+        {/* Row 2: Unified Message, Live Camera, Photo ("Show Anbu") & Voice Input Bar */}
         <form onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2">
           {/* Hidden Image Input for "Show Anbu" */}
           <input
@@ -1253,21 +1551,45 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               : 'Auto'}
           </button>
 
-          {/* Show Anbu (Photo / Camera Attachment Button) */}
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isBusy}
-            aria-label="Show Anbu a photo"
-            title="Show Anbu a photo (notes, schedule, workout, meal, or project)"
-            className={`inline-flex items-center justify-center rounded-xl h-10 w-10 sm:h-auto sm:w-auto sm:p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
-              attachedImage
-                ? 'bg-sanctuary-dew/20 border-sanctuary-dew text-sanctuary-dew'
-                : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
-            }`}
-          >
-            <ImagePlus className="w-4 h-4" />
-          </button>
+          {/* Live Camera Snap Button ("Show Anbu" — private temp memory only) */}
+          {!isKidMode && (
+            <button
+              type="button"
+              onClick={() => {
+                setImageError(null);
+                setCameraModalOpen(true);
+                onTriggerEmote?.('camera');
+              }}
+              disabled={isBusy}
+              aria-label="Snap live camera photo for Anbu"
+              title="Live Camera Snap — Show Anbu your notebook, outfit, meal, or desk (never saved to DB)"
+              className={`inline-flex items-center justify-center rounded-xl h-10 w-10 sm:h-auto sm:w-auto sm:p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
+                cameraModalOpen || cameraActive
+                  ? 'bg-red-500/25 border-red-300/70 text-red-100'
+                  : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
+              }`}
+            >
+              <Camera className="w-4 h-4" />
+            </button>
+          )}
+
+          {/* Show Anbu (Upload Photo / Screenshot Button) */}
+          {!isKidMode && (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isBusy}
+              aria-label="Upload photo or screenshot for Anbu"
+              title="Upload photo or paste a screenshot (never saved — auto-wipes from temp memory)"
+              className={`inline-flex items-center justify-center rounded-xl h-10 w-10 sm:h-auto sm:w-auto sm:p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
+                attachedImage
+                  ? 'bg-sanctuary-dew/20 border-sanctuary-dew text-sanctuary-dew'
+                  : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
+              }`}
+            >
+              <ImagePlus className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Speech-to-Text Dictation Button (Desktop bar — hidden on mobile to keep input wide & uncluttered) */}
           <button
@@ -1285,17 +1607,24 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             {dictating ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
 
-          {/* Clean Full-Width Text Input */}
+          {/* Clean Full-Width Text Input (supports direct Ctrl+V / Cmd+V screenshot paste!) */}
           <input
             type="text"
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
+            onPaste={(e) => {
+              if (!isKidMode) void handlePasteImage(e);
+            }}
             placeholder={
               dictating
                 ? `Listening (${voiceDisplayLang})... speak now`
                 : attachedImage
-                ? 'Add a note about this photo...'
-                : 'Ask Anbu by text or voice...'
+                ? 'Ask Anbu to score, extract tasks, or draft a reply...'
+                : isKidMode
+                ? kidName
+                  ? `Say hi to Anbu, ${kidName}! Ask for a rhyme or story...`
+                  : 'Ask Anbu for a rhyme, story, or silly joke...'
+                : 'Ask Anbu by text, voice, or paste a screenshot...'
             }
             disabled={isBusy}
             className="flex-1 min-w-0 h-10 sm:h-auto rounded-xl bg-[#132931]/90 border border-sanctuary-mist/20 px-3 sm:px-4 sm:py-2.5 text-sm text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
@@ -1373,6 +1702,18 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           )}
         </form>
       </section>
+
+      {/* Live Camera Snap Modal ("Show Anbu" Ephemeral Vision) */}
+      <LiveCameraModal
+        open={cameraModalOpen}
+        onClose={() => setCameraModalOpen(false)}
+        onCapture={(attachment) => {
+          setAttachedImage(attachment);
+          setCameraModalOpen(false);
+          onTriggerEmote?.('camera');
+        }}
+        onCameraActiveChange={setCameraActive}
+      />
     </div>
   );
 };

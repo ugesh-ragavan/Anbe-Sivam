@@ -71,7 +71,8 @@
         },
         "activationCodeUsed": {
           "type": "string",
-          "maxLength": 40
+          "maxLength": 40,
+          "description": "Activation or access-request code used by the account (UG3010 admin, ANBU55 user, ANBU00 pending admin approval, or custom admin code)."
         },
         "createdAt": {
           "type": "string",

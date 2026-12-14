@@ -11,6 +11,7 @@ import {
   FileJson,
   FileText,
   KeyRound,
+  Lock,
   LogOut,
   Mic,
   Palette,
@@ -23,12 +24,15 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Smile,
+  Sparkles,
   Trash2,
   Tv,
   UserCheck,
   UserX,
   Users,
   Volume2,
+  X,
 } from 'lucide-react';
 import type {
   ActivationCodeRecord,
@@ -50,6 +54,7 @@ import type {
 import {
   ADMIN_ACTIVATION_CODE,
   ADMIN_EMAIL,
+  REQUEST_ACCESS_ACTIVATION_CODE,
   USER_ACTIVATION_CODE,
 } from '../services/sivamFirestore';
 import {
@@ -69,7 +74,12 @@ import {
   getStoredSivamThemeId,
   SIVAM_THEMES,
 } from '../services/sivamThemes';
+import {
+  normalizeKidModeConfig,
+  PARENT_MISSION_PRESETS,
+} from '../services/kidMode';
 import { HerbaAvatar } from '../components/HerbaAvatar';
+import { ParentExitGateModal } from '../components/ParentExitGateModal';
 
 export interface SivamSettingsPageProps {
   db: SivamDatabase;
@@ -212,6 +222,65 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const selectedVoice = normalizeVoiceName(db.settings.voiceName);
   const activeUiThemeId: UiThemeId = db.settings.uiTheme || getStoredSivamThemeId();
   const activeUiTheme = getSivamTheme(activeUiThemeId);
+
+  // Kid Mode state & handlers
+  const kidMode = normalizeKidModeConfig(db.settings.kidMode);
+  const [kidNameDraft, setKidNameDraft] = useState(kidMode.childName);
+  const [kidMissionDraft, setKidMissionDraft] = useState(kidMode.parentMission);
+  const [kidPinDraft, setKidPinDraft] = useState(kidMode.parentExitPin);
+  const [kidSavedNotice, setKidSavedNotice] = useState<string | null>(null);
+  const [exitGateOpen, setExitGateOpen] = useState(false);
+
+  const flashKidSaved = (msg: string) => {
+    setKidSavedNotice(msg);
+    window.setTimeout(() => setKidSavedNotice(null), 2200);
+  };
+
+  const updateKidMode = (patch: Partial<typeof kidMode>, notice?: string) => {
+    const next = normalizeKidModeConfig({ ...kidMode, ...patch });
+    void onUpdateSettings({ kidMode: next });
+    if (notice) flashKidSaved(notice);
+  };
+
+  const handleToggleKidMaster = () => {
+    if (kidMode.enabled && kidMode.requireParentExitGate) {
+      setExitGateOpen(true);
+      return;
+    }
+    const nextEnabled = !kidMode.enabled;
+    updateKidMode(
+      {
+        enabled: nextEnabled,
+        childName: kidNameDraft.trim(),
+        parentMission: kidMissionDraft.trim(),
+        missionStatus: kidMissionDraft.trim() ? 'active' : 'idle',
+        missionRefusalCount: nextEnabled ? 0 : kidMode.missionRefusalCount,
+      },
+      nextEnabled ? 'Kid Mode turned on!' : 'Kid Mode turned off.'
+    );
+  };
+
+  const handleSaveKidProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanMission = kidMissionDraft.trim();
+    updateKidMode(
+      {
+        childName: kidNameDraft.trim(),
+        parentMission: cleanMission,
+        missionStatus: cleanMission ? 'active' : 'idle',
+        missionRefusalCount: 0,
+      },
+      cleanMission ? 'Child profile & parent mission saved!' : 'Child name saved!'
+    );
+  };
+
+  const handleClearKidMission = () => {
+    setKidMissionDraft('');
+    updateKidMode(
+      { parentMission: '', missionStatus: 'idle', missionRefusalCount: 0 },
+      'Parent mission cleared.'
+    );
+  };
 
   const handleSelectUiTheme = (themeId: UiThemeId) => {
     applySivamTheme(themeId);
@@ -822,7 +891,264 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         )}
       </section>
 
-      {/* ── 3. CHECK-IN NUDGES & QUIET MODE ── */}
+      {/* ── 3B. KID MODE (PLAYFUL CHILD COMPANION + PARENT MISSION HELPER) ── */}
+      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className={`h-10 w-10 rounded-2xl flex items-center justify-center shrink-0 transition ${
+                kidMode.enabled
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-sanctuary-paper text-sanctuary-pine'
+              }`}
+            >
+              <Smile className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-sanctuary-deep">Kid Mode</h2>
+                <span className="text-xs font-semibold text-sanctuary-muted">
+                  · {kidMode.enabled ? 'Active' : 'Off'}
+                </span>
+              </div>
+              <p className="text-xs text-sanctuary-muted mt-0.5 leading-relaxed">
+                Transforms Anbu into a playful, patient kid companion with Tamil &amp; English rhymes, interactive stories, snappy voice replies, and kid-safe guardrails.
+              </p>
+            </div>
+          </div>
+
+          {/* Master Toggle Switch */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={kidMode.enabled}
+            aria-label={kidMode.enabled ? 'Turn off Kid Mode' : 'Turn on Kid Mode'}
+            onClick={handleToggleKidMaster}
+            className={`inline-flex items-center gap-2.5 self-start sm:self-auto min-h-[44px] rounded-2xl px-4 py-2 text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap ${
+              kidMode.enabled
+                ? 'bg-sanctuary-deep text-sanctuary-light border-sanctuary-deep shadow-xs'
+                : 'bg-sanctuary-paper text-sanctuary-deep border-sanctuary-mist hover:bg-sanctuary-tint'
+            }`}
+          >
+            <span
+              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                kidMode.enabled ? 'bg-amber-300' : 'bg-sanctuary-mist/70'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-sanctuary-deep transition-transform ${
+                  kidMode.enabled ? 'translate-x-4.5' : 'translate-x-1'
+                }`}
+              />
+            </span>
+            <span>{kidMode.enabled ? 'Kid Mode On' : 'Turn On Kid Mode'}</span>
+          </button>
+        </div>
+
+        {/* Child Name & Parent Quick-Mission Form */}
+        <form onSubmit={handleSaveKidProfile} className="space-y-4 pt-3 border-t border-sanctuary-divider">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="kid-mode-child-name"
+                className="block text-xs font-semibold text-sanctuary-deep"
+              >
+                Child’s Name (Optional)
+              </label>
+              <input
+                id="kid-mode-child-name"
+                type="text"
+                maxLength={40}
+                value={kidNameDraft}
+                onChange={(e) => setKidNameDraft(e.target.value)}
+                onBlur={() => {
+                  if (kidNameDraft.trim() !== kidMode.childName) {
+                    updateKidMode({ childName: kidNameDraft.trim() });
+                  }
+                }}
+                placeholder="e.g., Moni"
+                className="w-full min-h-[42px] rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-sm text-sanctuary-deep placeholder:text-sanctuary-subtle focus:outline-none focus:border-sanctuary-deep"
+              />
+              <p className="text-[11px] text-sanctuary-subtle">
+                Anbu greets and encourages your child warmly by name.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="kid-mode-parent-mission"
+                  className="block text-xs font-semibold text-sanctuary-deep"
+                >
+                  Parent Quick-Mission Helper (Optional)
+                </label>
+                {kidMode.parentMission && (
+                  <button
+                    type="button"
+                    onClick={handleClearKidMission}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-sanctuary-muted hover:text-sanctuary-deep cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Clear</span>
+                  </button>
+                )}
+              </div>
+              <input
+                id="kid-mode-parent-mission"
+                type="text"
+                maxLength={180}
+                value={kidMissionDraft}
+                onChange={(e) => setKidMissionDraft(e.target.value)}
+                placeholder={`e.g., Convince ${kidNameDraft.trim() || 'Moni'} to get a haircut`}
+                className="w-full min-h-[42px] rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-sm text-sanctuary-deep placeholder:text-sanctuary-subtle focus:outline-none focus:border-sanctuary-deep"
+              />
+              <p className="text-[11px] text-sanctuary-subtle">
+                3-Strike Trust Rule: playful persuasion up to 3 tries, then Anbu takes your child’s side so trust stays strong.
+              </p>
+            </div>
+          </div>
+
+          {/* Quick-tap Parent Mission Suggestions */}
+          <div className="space-y-2">
+            <p className="text-[11px] font-semibold text-sanctuary-muted">
+              Quick mission ideas
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {PARENT_MISSION_PRESETS.map((preset) => {
+                const missionText = preset.template(kidNameDraft.trim() || 'Moni');
+                const isSelected = kidMissionDraft.trim().toLowerCase() === missionText.toLowerCase();
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setKidMissionDraft(missionText);
+                      updateKidMode(
+                        {
+                          childName: kidNameDraft.trim(),
+                          parentMission: missionText,
+                          missionStatus: 'active',
+                          missionRefusalCount: 0,
+                        },
+                        `Mission set: ${preset.shortLabel}`
+                      );
+                    }}
+                    className={`min-h-[34px] rounded-xl px-3 py-1.5 text-xs font-medium border transition cursor-pointer whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-sanctuary-deep text-sanctuary-light border-sanctuary-deep'
+                        : 'bg-sanctuary-paper text-sanctuary-deep border-sanctuary-border hover:bg-sanctuary-tint'
+                    }`}
+                  >
+                    {preset.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Active Mission Status + Save Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="text-xs text-sanctuary-muted flex items-center gap-2 min-w-0">
+              {kidMode.parentMission && kidMode.missionStatus === 'active' ? (
+                <span className="inline-flex items-center gap-1.5 text-sanctuary-deep font-medium">
+                  <Sparkles className="w-3.5 h-3.5 text-sanctuary-pine shrink-0" />
+                  <span className="truncate">
+                    Active mission · Gentle tries left: {Math.max(0, 3 - kidMode.missionRefusalCount)}/3
+                  </span>
+                </span>
+              ) : kidMode.missionStatus === 'deferred' ? (
+                <span className="text-sanctuary-muted">
+                  Previous mission paused kindly after 3 tries to protect trust.
+                </span>
+              ) : kidMode.missionStatus === 'resolved' ? (
+                <span className="text-sanctuary-pine font-medium">
+                  Last mission completed happily!
+                </span>
+              ) : (
+                <span>No active parent mission set.</span>
+              )}
+              {kidSavedNotice && (
+                <span className="text-sanctuary-pine font-semibold">· {kidSavedNotice}</span>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="min-h-[40px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-4 py-2 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              Save Kid Setup
+            </button>
+          </div>
+        </form>
+
+        {/* Kid-Safe Guardrails & Parent Exit Lock */}
+        <div className="pt-4 border-t border-sanctuary-divider space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={kidMode.requireParentExitGate}
+                onChange={(e) =>
+                  updateKidMode({ requireParentExitGate: e.target.checked })
+                }
+                className="mt-0.5 h-4 w-4 accent-sanctuary-pine shrink-0"
+              />
+              <div>
+                <p className="text-sm font-semibold text-sanctuary-deep flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  <span>Parent Exit Lock</span>
+                </p>
+                <p className="text-xs text-sanctuary-subtle mt-0.5">
+                  Requires a quick 2-step parent check (or your optional 4-digit PIN) to leave Kid Mode. Adult productivity nudges and crisis/adult disclaimers are automatically paused while Kid Mode is active.
+                </p>
+              </div>
+            </label>
+
+            {kidMode.requireParentExitGate && (
+              <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                <label
+                  htmlFor="kid-mode-exit-pin"
+                  className="text-xs font-medium text-sanctuary-muted whitespace-nowrap"
+                >
+                  4-digit PIN (optional)
+                </label>
+                <input
+                  id="kid-mode-exit-pin"
+                  type="password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  value={kidPinDraft}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/[^0-9]/g, '').slice(0, 4);
+                    setKidPinDraft(digits);
+                    if (digits.length === 0 || digits.length === 4) {
+                      updateKidMode(
+                        { parentExitPin: digits },
+                        digits.length === 4 ? 'Parent PIN saved' : 'Using 2-step parent check'
+                      );
+                    }
+                  }}
+                  placeholder="••••"
+                  className="w-24 min-h-[38px] rounded-xl border border-sanctuary-mist bg-sanctuary-paper px-3 py-1.5 text-xs font-semibold text-sanctuary-deep tracking-widest text-center focus:outline-none focus:border-sanctuary-deep"
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <ParentExitGateModal
+          open={exitGateOpen}
+          childName={kidMode.childName}
+          parentExitPin={kidMode.parentExitPin}
+          onConfirmExit={() => {
+            setExitGateOpen(false);
+            updateKidMode({ enabled: false }, 'Returned to standard mode.');
+          }}
+          onCancel={() => setExitGateOpen(false)}
+        />
+      </section>
+
+      {/* ── 4. CHECK-IN NUDGES & QUIET MODE ── */}
       <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -941,7 +1267,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                   }`}
                 >
                   <KeyRound className="w-3.5 h-3.5" />
-                  <span>Activation Keys ({2 + activationCodes.length})</span>
+                  <span>Activation Keys ({3 + activationCodes.length})</span>
                 </button>
                 <button
                   type="button"
@@ -1112,10 +1438,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                     const busyRow = updatingUid === u.uid;
                     const keyLabel =
                       u.activationCodeUsed || (isPrimaryAdmin ? 'BOOTSTRAP' : 'NONE');
+                    const isAccessRequest =
+                      !u.disabled &&
+                      !u.activated &&
+                      u.activationCodeUsed === REQUEST_ACCESS_ACTIVATION_CODE;
                     const statusBadge = u.disabled
                       ? { label: 'Disabled', cls: 'bg-rose-100 text-rose-700' }
                       : u.activated
                       ? { label: 'Enabled', cls: 'bg-emerald-100 text-emerald-700' }
+                      : isAccessRequest
+                      ? { label: 'Access Requested', cls: 'bg-amber-100 text-amber-900' }
                       : { label: 'Pending', cls: 'bg-amber-100 text-amber-800' };
 
                     return (
@@ -1189,10 +1521,10 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                                   type="button"
                                   disabled={busyRow}
                                   onClick={() => void handleApprovePendingUser(u)}
-                                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition cursor-pointer disabled:opacity-50"
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50"
                                 >
                                   <UserCheck className="w-3.5 h-3.5" />
-                                  <span>Activate</span>
+                                  <span>{isAccessRequest ? 'Approve Access' : 'Activate'}</span>
                                 </button>
                               )}
 
@@ -1234,20 +1566,21 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
           ) : adminTab === 'keys' ? (
             <div className="space-y-4">
               {/* Standard Built-in 6-Digit Keys */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="rounded-2xl bg-sanctuary-tint border border-sanctuary-mist px-4 py-3.5 flex items-center justify-between gap-2">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-pine">
                       Admin 6-Digit Key
                     </p>
                     <p className="font-mono text-base font-extrabold tracking-widest text-sanctuary-deep mt-0.5">
                       {ADMIN_ACTIVATION_CODE}
                     </p>
+                    <p className="text-[11px] text-sanctuary-muted mt-0.5">Instant admin access</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleCopyCode(ADMIN_ACTIVATION_CODE)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-mist bg-white hover:bg-sanctuary-paper px-3 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-mist bg-white hover:bg-sanctuary-paper px-2.5 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer shrink-0"
                   >
                     {copiedCode === ADMIN_ACTIVATION_CODE ? (
                       <>
@@ -1263,19 +1596,20 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                   </button>
                 </div>
 
-                <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-4 py-3.5 flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-muted">
-                      Normal User 6-Digit Key
+                <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 px-4 py-3.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                      User Access Key
                     </p>
                     <p className="font-mono text-base font-extrabold tracking-widest text-sanctuary-deep mt-0.5">
                       {USER_ACTIVATION_CODE}
                     </p>
+                    <p className="text-[11px] text-emerald-800/80 mt-0.5">Instant full Anbu access</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleCopyCode(USER_ACTIVATION_CODE)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-border bg-white hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-white hover:bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer shrink-0"
                   >
                     {copiedCode === USER_ACTIVATION_CODE ? (
                       <>
@@ -1284,7 +1618,36 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-sanctuary-pine" />
+                        <Copy className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <div className="rounded-2xl bg-amber-50/70 border border-amber-200 px-4 py-3.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+                      Request Access Key
+                    </p>
+                    <p className="font-mono text-base font-extrabold tracking-widest text-sanctuary-deep mt-0.5">
+                      {REQUEST_ACCESS_ACTIVATION_CODE}
+                    </p>
+                    <p className="text-[11px] text-amber-900/80 mt-0.5">Portal preview · needs approval</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyCode(REQUEST_ACCESS_ACTIVATION_CODE)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-white hover:bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer shrink-0"
+                  >
+                    {copiedCode === REQUEST_ACCESS_ACTIVATION_CODE ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-amber-700" />
                         <span>Copy</span>
                       </>
                     )}
@@ -1709,8 +2072,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               )}
               <span>Account &amp; Cloud Sync</span>
               {isSignedIn && (
-                <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sanctuary-tint text-sanctuary-deep border border-sanctuary-border">
-                  {isAdmin ? 'Admin' : 'Activated'}
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    isAdmin
+                      ? 'bg-sanctuary-tint text-sanctuary-deep border-sanctuary-border'
+                      : db.profile.activated
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  {isAdmin ? 'Admin' : db.profile.activated ? 'Activated' : 'Activation Pending'}
                 </span>
               )}
             </p>

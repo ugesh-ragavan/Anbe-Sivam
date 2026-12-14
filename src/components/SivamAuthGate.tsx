@@ -458,7 +458,8 @@ export const ActivationCodeGate: React.FC<ActivationCodeGateProps> = ({
           </form>
 
           <p className="text-[11px] text-sanctuary-subtle leading-relaxed">
-            Ask your Anbe — SIVAM administrator for your 6-digit activation code.
+            Enter your 6-digit Activation Code from your admin, or use{' '}
+            <span className="font-mono font-semibold text-sanctuary-deep">ANBU00</span> to request admin access and preview the portal while waiting for approval.
           </p>
         </div>
       </div>

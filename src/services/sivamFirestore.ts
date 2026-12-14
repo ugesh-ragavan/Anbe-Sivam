@@ -39,7 +39,8 @@ import { detectDefaultCountryCode } from './crisisController';
 export const MAX_CLOUD_MESSAGES = 80;
 export const ADMIN_EMAIL = 'its.me.ugesh@gmail.com';
 export const ADMIN_ACTIVATION_CODE = 'UG3010';
-export const USER_ACTIVATION_CODE = 'ANBU00';
+export const USER_ACTIVATION_CODE = 'ANBU55';
+export const REQUEST_ACCESS_ACTIVATION_CODE = 'ANBU00';
 
 const VALID_ID_RE = /[^a-zA-Z0-9_-]/g;
 
@@ -114,12 +115,44 @@ export async function loadUserPersonaCloud(uid: string): Promise<UserPersonaFile
     const snap = await getDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'));
     if (!snap.exists()) return null;
     const data = snap.data() as Record<string, unknown>;
+    const rawLifestyle = clampPersonaList(data.lifestyle);
+    const rawGoals = clampPersonaList(data.goals);
+    const likes: string[] = clampPersonaList(data.likes);
+    const dislikes: string[] = clampPersonaList(data.dislikes);
+    const favoriteSongs: string[] = clampPersonaList(data.favoriteSongs);
+    const dreams: string[] = clampPersonaList(data.dreams);
+    const lifestyle: string[] = [];
+    const goals: string[] = [];
+
+    for (const item of rawLifestyle) {
+      if (item.startsWith('[Like] ')) {
+        likes.push(item.slice(7).trim());
+      } else if (item.startsWith('[Dislike] ')) {
+        dislikes.push(item.slice(10).trim());
+      } else if (item.startsWith('[FavSong] ')) {
+        favoriteSongs.push(item.slice(10).trim());
+      } else {
+        lifestyle.push(item);
+      }
+    }
+    for (const item of rawGoals) {
+      if (item.startsWith('[Dream] ')) {
+        dreams.push(item.slice(8).trim());
+      } else {
+        goals.push(item);
+      }
+    }
+
     return {
       summary: clampStr(data.summary, 320),
+      likes: clampPersonaList(likes),
+      dislikes: clampPersonaList(dislikes),
+      dreams: clampPersonaList(dreams),
+      favoriteSongs: clampPersonaList(favoriteSongs),
       situation: clampPersonaList(data.situation),
-      lifestyle: clampPersonaList(data.lifestyle),
+      lifestyle: clampPersonaList(lifestyle),
       career: clampPersonaList(data.career),
-      goals: clampPersonaList(data.goals),
+      goals: clampPersonaList(goals),
       insecurities: clampPersonaList(data.insecurities),
       strengths: clampPersonaList(data.strengths),
       growthEdges: clampPersonaList(data.growthEdges),
@@ -139,13 +172,26 @@ export async function loadUserPersonaCloud(uid: string): Promise<UserPersonaFile
 
 export async function saveUserPersonaCloud(uid: string, persona: UserPersonaFile): Promise<boolean> {
   try {
+    // Pack likes/dislikes/favoriteSongs into lifestyle and dreams into goals with clean prefixes
+    // so writes remain 100% compliant with existing production firestore.rules strict key allowlist.
+    const packedLifestyle = clampPersonaList([
+      ...(persona.favoriteSongs || []).slice(0, 4).map((s) => `[FavSong] ${s}`),
+      ...(persona.likes || []).slice(0, 4).map((s) => `[Like] ${s}`),
+      ...(persona.dislikes || []).slice(0, 2).map((s) => `[Dislike] ${s}`),
+      ...(persona.lifestyle || []),
+    ]);
+    const packedGoals = clampPersonaList([
+      ...(persona.dreams || []).slice(0, 5).map((s) => `[Dream] ${s}`),
+      ...(persona.goals || []),
+    ]);
+
     await setDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'), {
       ownerId: uid,
       summary: clampStr(persona.summary, 320),
       situation: clampPersonaList(persona.situation),
-      lifestyle: clampPersonaList(persona.lifestyle),
+      lifestyle: packedLifestyle,
       career: clampPersonaList(persona.career),
-      goals: clampPersonaList(persona.goals),
+      goals: packedGoals,
       insecurities: clampPersonaList(persona.insecurities),
       strengths: clampPersonaList(persona.strengths),
       growthEdges: clampPersonaList(persona.growthEdges),
@@ -851,7 +897,10 @@ export async function deleteAllUserDataCloud(
 }
 
 /**
- * Redeems either a built-in 6-character code (UG3010 -> admin, ANBU00 -> member)
+ * Redeems either a built-in 6-character code:
+ * - UG3010 -> instant Admin access
+ * - ANBU55 -> instant Normal User access
+ * - ANBU00 -> Request Access to Admin (portal preview only; Anbu replies "Activation pending" until Admin approves)
  * or an Admin-issued custom Activation Code from /activationCodes/{codeId}.
  */
 export async function redeemActivationCodeCloud(params: {
@@ -859,12 +908,18 @@ export async function redeemActivationCodeCloud(params: {
   email: string;
   displayName: string;
   rawCode: string;
-}): Promise<{ ok: boolean; code?: string; role?: 'member' | 'admin'; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  code?: string;
+  role?: 'member' | 'admin';
+  pendingApproval?: boolean;
+  error?: string;
+}> {
   const code = normalizeActivationCode(params.rawCode);
   if (!code || code.length < 4 || code.length > 32 || !/^[A-Z0-9-]+$/.test(code)) {
     return {
       ok: false,
-      error: 'Please enter a valid 6-character activation code (e.g. ANBU00).',
+      error: 'Please enter a valid 6-character activation code (e.g. ANBU55 or ANBU00).',
     };
   }
 
@@ -889,13 +944,16 @@ export async function redeemActivationCodeCloud(params: {
         ok: true,
         code: typeof existingData.activationCodeUsed === 'string' ? existingData.activationCodeUsed : code,
         role: existingData.role === 'admin' ? 'admin' : 'member',
+        pendingApproval: false,
       };
     }
   }
 
   const isBuiltInAdmin = code === ADMIN_ACTIVATION_CODE;
   const isBuiltInUser = code === USER_ACTIVATION_CODE;
-  const isBuiltIn = isBuiltInAdmin || isBuiltInUser;
+  const isBuiltInRequest = code === REQUEST_ACCESS_ACTIVATION_CODE;
+  const isBuiltIn = isBuiltInAdmin || isBuiltInUser || isBuiltInRequest;
+  const grantsImmediateActivation = !isBuiltInRequest;
 
   const codeRef = doc(firestoreDb, 'activationCodes', code);
   let codeSnap = null;
@@ -933,7 +991,7 @@ export async function redeemActivationCodeCloud(params: {
 
   const batch = writeBatch(firestoreDb);
 
-  if (hasFirestoreCodeDoc) {
+  if (hasFirestoreCodeDoc && grantsImmediateActivation) {
     batch.update(codeRef, {
       usedCount: usedCount + 1,
       lastUsedBy: params.uid,
@@ -943,7 +1001,7 @@ export async function redeemActivationCodeCloud(params: {
 
   if (userSnap?.exists()) {
     batch.update(userRef, {
-      activated: true,
+      activated: grantsImmediateActivation,
       role: grantedRole,
       disabled: false,
       activationCodeUsed: code,
@@ -970,7 +1028,7 @@ export async function redeemActivationCodeCloud(params: {
       memoryEnabled: initial.settings.memoryEnabled,
       askPermissionBeforeAdvice: initial.settings.askPermissionBeforeAdvice,
       role: grantedRole,
-      activated: true,
+      activated: grantsImmediateActivation,
       disabled: false,
       activationCodeUsed: code,
       createdAt: serverTimestamp(),
@@ -980,12 +1038,17 @@ export async function redeemActivationCodeCloud(params: {
 
   try {
     await batch.commit();
-    return { ok: true, code, role: grantedRole };
+    return {
+      ok: true,
+      code,
+      role: grantedRole,
+      pendingApproval: isBuiltInRequest,
+    };
   } catch (err) {
     console.error('[SIVAM] activation commit failed', err);
     return {
       ok: false,
-      error: 'Could not activate account with that code. It may have been paused or already used.',
+      error: 'Could not process that activation code. It may have been paused or already used.',
     };
   }
 }
@@ -1146,7 +1209,12 @@ export async function updateUserAccessCloud(
  */
 export function subscribeUserAccessCloud(
   uid: string,
-  onChange: (access: { activated: boolean; disabled: boolean; role: 'member' | 'admin' }) => void
+  onChange: (access: {
+    activated: boolean;
+    disabled: boolean;
+    role: 'member' | 'admin';
+    activationCodeUsed: string | null;
+  }) => void
 ): () => void {
   const userRef = doc(firestoreDb, 'users', uid);
   return onSnapshot(
@@ -1160,6 +1228,8 @@ export function subscribeUserAccessCloud(
         activated: primaryAdmin || Boolean(data.activated),
         disabled: primaryAdmin ? false : Boolean(data.disabled),
         role: primaryAdmin || data.role === 'admin' ? 'admin' : 'member',
+        activationCodeUsed:
+          typeof data.activationCodeUsed === 'string' ? data.activationCodeUsed : null,
       });
     },
     (err) => {

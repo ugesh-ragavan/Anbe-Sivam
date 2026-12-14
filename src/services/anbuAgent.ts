@@ -64,9 +64,9 @@ export interface AnbuQuickPulse {
 
 export const ANBU_QUICK_PULSES: AnbuQuickPulse[] = [
   {
-    label: 'Sing a Tamil song',
+    label: 'Sing a song',
     targetMood: 2,
-    hint: 'Sing any Tamil melody, kuthu banger, or favorite song in tune',
+    hint: 'Sing Tamil or English favorites — Anbu’s songbook & yours',
   },
   {
     label: 'Game time',

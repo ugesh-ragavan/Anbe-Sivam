@@ -1,4 +1,5 @@
 import type { HerbaState, MicInputMode } from '../types';
+import { AnbuSongAccompaniment, type SongVibe } from './anbuSongs';
 
 export interface VoiceCallbacks {
   onStateChange: (state: HerbaState, detail?: string) => void;
@@ -21,6 +22,7 @@ export interface VoiceStartOptions {
   speechLanguage?: string;
   micInputMode?: MicInputMode;
   isCustomerIntroMode?: boolean;
+  kidMode?: boolean;
 }
 
 type BrowserAudioSessionType =
@@ -310,6 +312,9 @@ export class HerbaVoiceEngine {
   private userSilenceFrames = 0;
   private speakToken = 0;
   private synthKeepAliveTimer: number | null = null;
+  private kidModeActive = false;
+  private kidSilenceTimer: number | null = null;
+  private songAccompaniment = new AnbuSongAccompaniment();
   private callbacks: VoiceCallbacks;
 
   // Keep full replies inside a single TTS request (up to 1800 chars) so voice timbre, pitch, and volume stay rock-steady across every sentence
@@ -654,6 +659,7 @@ export class HerbaVoiceEngine {
     this.hasAutoReconnected = false;
     this.isMicMuted = false;
     this.ignoreLiveAudioUntilNextTurn = false;
+    this.kidModeActive = Boolean(options.kidMode);
     this.lastStartOptions = options;
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
@@ -883,6 +889,7 @@ export class HerbaVoiceEngine {
             systemInstruction: options.systemInstruction,
             voiceName: options.voiceName || 'Zephyr',
             isCustomerIntroMode: options.isCustomerIntroMode,
+            kidMode: Boolean(options.kidMode),
           })
         );
       };
@@ -999,6 +1006,11 @@ export class HerbaVoiceEngine {
         }
 
         if (msg.type === 'interrupted') {
+          // In Kid Mode, prevent accidental background noise/babble from cutting off Anbu mid-rhyme or mid-story;
+          // only explicit Stop (interrupt()) within the last 1.5s halts playback.
+          if (this.kidModeActive && this.activeSources.length > 0 && Date.now() - this.interruptedAt > 1500) {
+            return;
+          }
           this.ignoreLiveAudioUntilNextTurn = false;
           this.clearAudioQueue();
           this.outputTranscriptBuffer = '';
@@ -1085,6 +1097,20 @@ export class HerbaVoiceEngine {
         return;
       }
 
+      // Kid Mode Uninterrupted Playback Guard: suppress ambient noise / brief babble while Anbu is singing or telling a story
+      const kidInTail =
+        this.kidModeActive &&
+        !this.isSpeakerMuted &&
+        this.lastOutputEndedAt > 0 &&
+        Date.now() - this.lastOutputEndedAt < 380;
+      if (this.kidModeActive && (isAnbuSpeakingNow || kidInTail)) {
+        if (this.userVoiceActive) {
+          this.userVoiceActive = false;
+          this.callbacks.onUserSpeechActivity?.(false);
+        }
+        return;
+      }
+
       const echoGate = 0.028;
       if (isAnbuSpeakingNow && rms < echoGate) {
         if (this.userVoiceActive) {
@@ -1104,7 +1130,8 @@ export class HerbaVoiceEngine {
         }
       } else if (this.userVoiceActive) {
         this.userSilenceFrames++;
-        if (this.userSilenceFrames >= 6) {
+        const silenceCutoff = this.kidModeActive ? 3 : 6;
+        if (this.userSilenceFrames >= silenceCutoff) {
           this.userVoiceActive = false;
           this.callbacks.onUserSpeechActivity?.(false);
         }
@@ -1198,12 +1225,14 @@ export class HerbaVoiceEngine {
 
     const rec = new SpeechRec();
     rec.continuous = true;
-    rec.interimResults = false;
+    rec.interimResults = this.kidModeActive;
     rec.lang = speechLanguage && speechLanguage !== 'auto' ? speechLanguage : 'en-IN';
 
     let fatalError = false;
     let rapidRestarts = 0;
     let lastStartAt = Date.now();
+    let kidPendingTranscript = '';
+    let kidLastDispatched = '';
 
     const FATAL_ERRORS = new Set([
       'not-allowed',
@@ -1212,15 +1241,51 @@ export class HerbaVoiceEngine {
       'language-not-supported',
     ]);
 
+    const flushKidSpeech = () => {
+      if (this.kidSilenceTimer !== null) {
+        clearTimeout(this.kidSilenceTimer);
+        this.kidSilenceTimer = null;
+      }
+      const cleaned = kidPendingTranscript.trim();
+      kidPendingTranscript = '';
+      if (!cleaned || cleaned === kidLastDispatched) return;
+      kidLastDispatched = cleaned;
+      window.setTimeout(() => {
+        if (kidLastDispatched === cleaned) kidLastDispatched = '';
+      }, 2400);
+      this.callbacks.onFallbackUserUtterance(cleaned);
+    };
+
     rec.onresult = (event) => {
       rapidRestarts = 0;
       if (this.isMicMuted) return;
+      // In Kid Mode, never interrupt Anbu while a rhyme or story is actively playing
+      if (this.kidModeActive && (this.activeTtsAudio !== null || this.activeSources.length > 0)) {
+        return;
+      }
       const last = event.results[event.results.length - 1];
-      if (last && last.isFinal) {
-        const transcript = last[0]?.transcript?.trim();
-        if (transcript) {
-          this.callbacks.onFallbackUserUtterance(transcript);
+      if (!last) return;
+      const transcript = last[0]?.transcript?.trim() || '';
+      if (!transcript) return;
+
+      if (this.kidModeActive) {
+        kidPendingTranscript = transcript;
+        if (this.kidSilenceTimer !== null) {
+          clearTimeout(this.kidSilenceTimer);
         }
+        if (last.isFinal) {
+          flushKidSpeech();
+        } else {
+          // Snappy 800ms end-of-speech timeout for young kids so they never wait long
+          this.kidSilenceTimer = window.setTimeout(() => {
+            flushKidSpeech();
+          }, 800);
+        }
+        return;
+      }
+
+      if (last.isFinal) {
+        this.callbacks.onFallbackUserUtterance(transcript);
       }
     };
     rec.onerror = (e) => {
@@ -1354,7 +1419,8 @@ export class HerbaVoiceEngine {
     chunkText: string,
     voiceName: string,
     language: string,
-    token: number
+    token: number,
+    extra?: { singing?: boolean; vibe?: SongVibe; kidMode?: boolean }
   ): Promise<string | null> {
     const controller = new AbortController();
     this.activeTtsFetchAbort = controller;
@@ -1364,7 +1430,13 @@ export class HerbaVoiceEngine {
       const res = await fetch('/api/sivam/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: chunkText, voiceName, language }),
+        body: JSON.stringify({
+          text: chunkText,
+          voiceName,
+          language,
+          ...(extra?.singing ? { singing: true, vibe: extra.vibe || 'romantic' } : {}),
+          ...(extra?.kidMode ? { kidMode: true } : {}),
+        }),
         signal: controller.signal,
       });
       if (this.speakToken !== token || !res.ok) return null;
@@ -1394,7 +1466,7 @@ export class HerbaVoiceEngine {
     text: string,
     voiceName = 'Zephyr',
     language = 'auto',
-    opts?: { rate?: number; pitch?: number }
+    opts?: { rate?: number; pitch?: number; kidMode?: boolean }
   ): Promise<void> {
     this.activeVoiceRate =
       typeof opts?.rate === 'number' && Number.isFinite(opts.rate)
@@ -1457,12 +1529,14 @@ export class HerbaVoiceEngine {
       const chunks = this.splitIntoSpeechChunks(cleanSpeech, HerbaVoiceEngine.SPEECH_CHUNK_CHARS);
       if (chunks.length === 0) return;
 
+      const isKidTts = Boolean(opts?.kidMode);
       let usedNeuralTts = false;
       let nextAudioPromise: Promise<string | null> | null = this.fetchNeuralTtsAudio(
         chunks[0],
         voiceName,
         language,
-        token
+        token,
+        isKidTts ? { kidMode: true } : undefined
       );
 
       for (let i = 0; i < chunks.length; i++) {
@@ -1474,7 +1548,13 @@ export class HerbaVoiceEngine {
 
         nextAudioPromise =
           i + 1 < chunks.length
-            ? this.fetchNeuralTtsAudio(chunks[i + 1], voiceName, language, token)
+            ? this.fetchNeuralTtsAudio(
+                chunks[i + 1],
+                voiceName,
+                language,
+                token,
+                isKidTts ? { kidMode: true } : undefined
+              )
             : null;
 
         if (audioBase64) {
@@ -1510,6 +1590,138 @@ export class HerbaVoiceEngine {
       if (this.speakToken !== token || this.isSpeakerMuted) return;
       await this.speakWithBrowserSynthesis(cleanSpeech, language, token);
     } finally {
+      if (this.speakToken === token) {
+        this.callbacks.onStateChange(
+          this.isVoiceRunning() ? (this.isMicMuted ? 'muted' : 'listening') : 'idle'
+        );
+      }
+      resumeRecognitionIfNeeded();
+    }
+  }
+
+  /**
+   * Sing a song aloud with warm musical Web Audio accompaniment + melodic Gemini 3.8 singing vocals.
+   * Returns true if the song finished naturally, or false if stopped/interrupted.
+   */
+  public async speakSong(params: {
+    intro?: string;
+    lyrics: string;
+    voiceName?: string;
+    language?: string;
+    vibe?: SongVibe;
+    bpm?: number;
+    rate?: number;
+    kidMode?: boolean;
+    onVocalStart?: () => void;
+  }): Promise<boolean> {
+    const {
+      intro = '',
+      lyrics,
+      voiceName = 'Puck',
+      language = 'auto',
+      vibe = 'romantic',
+      bpm,
+      rate = 0.96,
+      kidMode = false,
+      onVocalStart,
+    } = params;
+    const cleanLyrics = String(lyrics || '')
+      .replace(/[*_~`#]+/g, ' ')
+      .replace(/[♪♫🎵🎶]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cleanLyrics || this.isSpeakerMuted) return false;
+
+    this.activeVoiceRate = Math.max(0.85, Math.min(1.15, rate));
+    this.activeVoicePitch = 1.0;
+
+    if (this.liveModeActive) {
+      this.ignoreLiveAudioUntilNextTurn = true;
+      this.interruptedAt = Date.now();
+    } else {
+      setBrowserAudioSessionType('playback');
+    }
+
+    this.stopPlaybackOnly();
+    const token = ++this.speakToken;
+
+    const hadRec = this.recognition as { stop?: () => void; start?: () => void } | null;
+    if (hadRec) {
+      this.recognitionPausedForTts = true;
+      try {
+        hadRec.stop?.();
+      } catch {
+        // ignore
+      }
+    }
+
+    const resumeRecognitionIfNeeded = () => {
+      if (this.recognitionPausedForTts) {
+        this.recognitionPausedForTts = false;
+        const activeRec = this.recognition as { start?: () => void } | null;
+        if (activeRec && !this.isMicMuted) {
+          window.setTimeout(() => {
+            if (!this.recognitionPausedForTts && this.recognition === activeRec && !this.isMicMuted) {
+              try {
+                activeRec.start?.();
+              } catch {
+                // ignore
+              }
+            }
+          }, 180);
+        }
+      }
+    };
+
+    try {
+      this.callbacks.onStateChange('speaking', 'Singing for you...');
+
+      // Kick off singing vocal synthesis immediately (and optional short intro in parallel)
+      const cleanIntro = intro.replace(/[*_~`#♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const songAudioPromise = this.fetchNeuralTtsAudio(cleanLyrics, voiceName, language, token, {
+        singing: true,
+        vibe,
+        kidMode,
+      });
+
+      if (cleanIntro) {
+        const introAudio = await this.fetchNeuralTtsAudio(cleanIntro, voiceName, language, token, {
+          kidMode,
+        });
+        if (this.speakToken !== token || this.isSpeakerMuted) return false;
+        if (introAudio) {
+          try {
+            await this.playWavWithAnalyser(introAudio, false, token);
+          } catch {
+            // continue straight into song
+          }
+        }
+      }
+
+      if (this.speakToken !== token || this.isSpeakerMuted) return false;
+      const songAudio = await songAudioPromise;
+      if (this.speakToken !== token || this.isSpeakerMuted) return false;
+
+      // Start warm musical backing right as vocals enter!
+      this.songAccompaniment.start(vibe, bpm);
+      onVocalStart?.();
+
+      if (songAudio) {
+        try {
+          await this.playWavWithAnalyser(songAudio, true, token);
+        } catch {
+          if (this.speakToken === token && !this.isSpeakerMuted) {
+            await this.speakWithBrowserSynthesis(cleanLyrics, language, token);
+          }
+        }
+      } else {
+        await this.speakWithBrowserSynthesis(cleanLyrics, language, token);
+      }
+
+      this.songAccompaniment.stop(false);
+      return this.speakToken === token;
+    } finally {
+      this.songAccompaniment.stop(false);
       if (this.speakToken === token) {
         this.callbacks.onStateChange(
           this.isVoiceRunning() ? (this.isMicMuted ? 'muted' : 'listening') : 'idle'
@@ -1890,6 +2102,7 @@ export class HerbaVoiceEngine {
 
   public stopPlaybackOnly(): void {
     this.speakToken++;
+    this.songAccompaniment.stop(true);
     if (this.activeTtsFetchAbort) {
       this.activeTtsFetchAbort.abort();
       this.activeTtsFetchAbort = null;
@@ -2020,6 +2233,10 @@ export class HerbaVoiceEngine {
 
   private stopAllInternal(emitIdle: boolean): void {
     this.userInitiatedStop = true;
+    if (this.kidSilenceTimer !== null) {
+      clearTimeout(this.kidSilenceTimer);
+      this.kidSilenceTimer = null;
+    }
     this.stopPlaybackOnly();
     this.stopLiveResources();
     if (this.recognition) {

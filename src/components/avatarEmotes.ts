@@ -9,6 +9,7 @@ export const AVATAR_EMOTE_DURATIONS_MS: Record<AvatarEmoteType, number> = {
   heart: 3500,
   thinking: 2200,
   laugh: 2800,
+  camera: 2800,
   rps_countdown: 2100,
   rps_stone: 2600,
   rps_paper: 2600,
@@ -32,6 +33,7 @@ const VALID_EMOTES = new Set<AvatarEmoteType>([
   'heart',
   'thinking',
   'laugh',
+  'camera',
   'rps_countdown',
   'rps_stone',
   'rps_paper',
@@ -85,6 +87,13 @@ export function normalizeAvatarEmote(raw: unknown): AvatarEmoteType | null {
     haha: 'laugh',
     hehe: 'laugh',
     chuckle: 'laugh',
+    photo: 'camera',
+    snap: 'camera',
+    selfie: 'camera',
+    pic: 'camera',
+    picture: 'camera',
+    vision: 'camera',
+    shutter: 'camera',
     rock: 'rps_stone',
     stone: 'rps_stone',
     paper: 'rps_paper',
@@ -311,6 +320,17 @@ export function computeAvatarEmoteMotion(
         rotRad: -0.06 * env + giggle * 0.065,
         scaleX: 1 + Math.abs(giggle) * 0.03,
         scaleY: 1 - Math.abs(giggle) * 0.025,
+      };
+    }
+    case 'camera': {
+      // Playful lean-in to frame the shot + crisp shutter-click recoil at progress 0.34
+      const click = Math.exp(-Math.pow((progress - 0.34) / 0.065, 2));
+      return {
+        dx: 0.03 * env - 0.025 * click,
+        dy: -0.025 * env - 0.04 * click,
+        rotRad: -0.055 * env + 0.07 * click,
+        scaleX: 1 + 0.035 * click,
+        scaleY: 1 - 0.025 * click,
       };
     }
     case 'rps_countdown': {
@@ -1182,6 +1202,96 @@ export function paintAvatarEmoteOverlay(
 
       drawSparkleStar(ctx, cx - r * 0.56, cy - r * 0.82, r * 0.08, GOLD, tSec * 3.1);
       drawSparkleStar(ctx, cx + r * 0.56, cy - r * 0.8, r * 0.075, CORAL, -tSec * 2.8);
+      break;
+    }
+
+    case 'camera': {
+      // Illustrated cartoon camera held beside Anbu with bright golden shutter flash!
+      const click = Math.exp(-Math.pow((progress - 0.34) / 0.07, 2));
+      const camX = cx + r * 0.72;
+      const camY = cy + r * 0.04 + (reducedMotion ? 0 : Math.sin(tSec * 4.5) * r * 0.025);
+      const camW = r * 0.62;
+      const camH = r * 0.44;
+      const tilt = -0.14 + (reducedMotion ? 0 : click * 0.16);
+
+      ctx.save();
+      ctx.translate(camX, camY);
+      ctx.rotate(tilt);
+
+      // Viewfinder bump on top
+      ctx.fillStyle = '#2B5662';
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = sw;
+      ctx.beginPath();
+      ctx.roundRect(-camW * 0.24, -camH * 0.68, camW * 0.48, camH * 0.24, r * 0.05);
+      ctx.fill();
+      ctx.stroke();
+
+      // Shutter button (depresses during click)
+      const btnDrop = reducedMotion ? 0 : click * r * 0.03;
+      ctx.fillStyle = CORAL;
+      ctx.beginPath();
+      ctx.roundRect(camW * 0.22, -camH * 0.6 + btnDrop, camW * 0.16, camH * 0.14, r * 0.03);
+      ctx.fill();
+      ctx.stroke();
+
+      // Camera body
+      ctx.fillStyle = '#1C3B47';
+      ctx.beginPath();
+      ctx.roundRect(-camW / 2, -camH / 2, camW, camH, r * 0.09);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cream accent stripe
+      ctx.fillStyle = CREAM;
+      ctx.fillRect(-camW * 0.48, -camH * 0.2, camW * 0.96, camH * 0.12);
+
+      // Outer lens ring
+      ctx.fillStyle = MINT;
+      ctx.beginPath();
+      ctx.arc(0, camH * 0.04, camH * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner dark glass lens
+      ctx.fillStyle = '#0F232B';
+      ctx.beginPath();
+      ctx.arc(0, camH * 0.04, camH * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Lens specular highlight
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-camH * 0.07, -camH * 0.03, camH * 0.065, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Flash lamp dot
+      ctx.fillStyle = click > 0.25 ? '#FFFFFF' : GOLD;
+      ctx.beginPath();
+      ctx.arc(-camW * 0.32, -camH * 0.28, camH * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Bright camera shutter flash starburst right at click moment!
+      if (!reducedMotion && click > 0.08) {
+        const flashR = r * (0.26 + click * 0.62);
+        const flashGrad = ctx.createRadialGradient(-camW * 0.32, -camH * 0.28, 2, -camW * 0.32, -camH * 0.28, flashR);
+        flashGrad.addColorStop(0, `rgba(255, 252, 232, ${Math.min(0.95, click * 1.1)})`);
+        flashGrad.addColorStop(0.45, `rgba(242, 201, 107, ${Math.min(0.65, click * 0.75)})`);
+        flashGrad.addColorStop(1, 'rgba(242, 201, 107, 0)');
+        ctx.fillStyle = flashGrad;
+        ctx.beginPath();
+        ctx.arc(-camW * 0.32, -camH * 0.28, flashR, 0, Math.PI * 2);
+        ctx.fill();
+
+        drawSparkleStar(ctx, -camW * 0.32, -camH * 0.28, r * (0.12 + click * 0.16), '#FFFDF2', tSec * 4.5);
+      }
+
+      ctx.restore();
+
+      // Floating sparkle near lens
+      drawSparkleStar(ctx, camX + r * 0.36, camY - r * 0.34, r * 0.075, GOLD, tSec * 2.6);
       break;
     }
 

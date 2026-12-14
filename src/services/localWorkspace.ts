@@ -18,11 +18,16 @@ import {
   INITIAL_RHYTHM_TASKS,
   normalizePillarId,
 } from './anbuAgent';
+import { DEFAULT_KID_MODE_CONFIG, normalizeKidModeConfig } from './kidMode';
 
 const LOCAL_STORAGE_KEY = 'sivam_local_workspace_v1';
 const AVATAR_RIVE_MIGRATED_KEY = 'sivam_avatar_rive_default_v1';
 
 export const USER_PERSONA_SECTIONS: UserPersonaSection[] = [
+  'likes',
+  'dislikes',
+  'dreams',
+  'favoriteSongs',
   'situation',
   'lifestyle',
   'career',
@@ -36,6 +41,10 @@ export const USER_PERSONA_SECTIONS: UserPersonaSection[] = [
 export function createEmptyUserPersona(): UserPersonaFile {
   return {
     summary: '',
+    likes: [],
+    dislikes: [],
+    dreams: [],
+    favoriteSongs: [],
     situation: [],
     lifestyle: [],
     career: [],
@@ -69,6 +78,10 @@ export function normalizeUserPersona(raw?: Partial<UserPersonaFile> | null): Use
   if (!raw || typeof raw !== 'object') return base;
   return {
     summary: typeof raw.summary === 'string' ? raw.summary.replace(/\s+/g, ' ').trim().slice(0, 320) : '',
+    likes: sanitizePersonaList(raw.likes),
+    dislikes: sanitizePersonaList(raw.dislikes),
+    dreams: sanitizePersonaList(raw.dreams),
+    favoriteSongs: sanitizePersonaList(raw.favoriteSongs),
     situation: sanitizePersonaList(raw.situation),
     lifestyle: sanitizePersonaList(raw.lifestyle),
     career: sanitizePersonaList(raw.career),
@@ -134,6 +147,7 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
   fallback.settings.personaCalibration = { ...DEFAULT_PERSONA_CALIBRATION };
   fallback.settings.checkInSchedule = { ...DEFAULT_CHECKIN_SCHEDULE };
   fallback.settings.trustedContacts = [];
+  fallback.settings.kidMode = { ...DEFAULT_KID_MODE_CONFIG };
   fallback.pillars = mergeCorePillars();
   fallback.rhythmTasks = INITIAL_RHYTHM_TASKS;
   fallback.dailyAnchors = DEFAULT_DAILY_ANCHORS;
@@ -160,6 +174,7 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
       trustedContacts: Array.isArray(parsed.settings?.trustedContacts)
         ? parsed.settings!.trustedContacts
         : [],
+      kidMode: normalizeKidModeConfig(parsed.settings?.kidMode),
     };
     if (!window.localStorage.getItem(AVATAR_RIVE_MIGRATED_KEY)) {
       mergedSettings.avatarStyle = 'sivam_rive';
@@ -237,7 +252,18 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
 export function saveLocalSivamWorkspace(db: SivamDatabase): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(db));
+    // Privacy guarantee: NEVER persist user photos/screenshots to localStorage (temp memory only)
+    const sanitized: SivamDatabase = {
+      ...db,
+      messages: Array.isArray(db.messages)
+        ? db.messages.slice(-80).map((m) => {
+            if (!m.imagePreviewUrl) return m;
+            const { imagePreviewUrl: _stripped, ...rest } = m;
+            return rest;
+          })
+        : [],
+    };
+    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(sanitized));
   } catch {
     // ignore storage quota errors gracefully
   }

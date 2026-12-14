@@ -38,6 +38,8 @@ import {
   normalizeVoiceName,
 } from './anbuAgent';
 import { normalizeUserPersona } from './localWorkspace';
+import { ANBU_FAVORITE_SONGS, type SongVibe } from './anbuSongs';
+import { buildKidModeSystemPrompt } from './kidMode';
 
 export class SivamApiError extends Error {
   public readonly statusCode: number;
@@ -77,6 +79,7 @@ export function buildSivamSystemPrompt(params: {
   feelingPreset?: UserFeelingPreset;
   activeGameName?: string | null;
   justResetBlankSlate?: boolean;
+  kidMissionRefusalCount?: number;
 }): string {
   const {
     db,
@@ -87,7 +90,18 @@ export function buildSivamSystemPrompt(params: {
     feelingPreset = 'auto',
     activeGameName = null,
     justResetBlankSlate = false,
+    kidMissionRefusalCount,
   } = params;
+
+  // Kid Mode Override: completely transforms Anbu into a playful, patient big-brother kid companion
+  if (db.settings.kidMode?.enabled) {
+    return buildKidModeSystemPrompt({
+      db,
+      recentTranscript,
+      overrideRefusalCount: kidMissionRefusalCount,
+    });
+  }
+
   const userName = justResetBlankSlate ? 'Friend' : db.profile.name || 'Friend';
   const convMode = db.settings.conversationMode || (db.settings.speechLanguage === 'ta-IN' ? 'ta' : 'auto');
   const calibration = db.settings.personaCalibration || DEFAULT_PERSONA_CALIBRATION;
@@ -149,10 +163,14 @@ export function buildSivamSystemPrompt(params: {
 
   const persona = normalizeUserPersona(db.userPersona);
   const personaSectionMeta: Array<{ key: UserPersonaSection; label: string }> = [
+    { key: 'likes', label: 'Likes & Favorites' },
+    { key: 'dislikes', label: 'Dislikes & Pet Peeves' },
+    { key: 'dreams', label: 'Big Dreams & Bucket List' },
+    { key: 'favoriteSongs', label: 'User Favorite Songs' },
+    { key: 'goals', label: 'Goals & Ambitions' },
     { key: 'situation', label: 'Current Situation' },
     { key: 'lifestyle', label: 'Lifestyle & Daily Rhythm' },
     { key: 'career', label: 'Career & Work' },
-    { key: 'goals', label: 'Goals & Ambitions' },
     { key: 'insecurities', label: 'Insecurities & Self-Doubt' },
     { key: 'strengths', label: 'Strengths' },
     { key: 'growthEdges', label: 'Growth Edges & Patterns' },
@@ -175,11 +193,96 @@ export function buildSivamSystemPrompt(params: {
     '[USER PERSONA FILE — user_persona (LIVING CONTEXT)]',
     ...(populatedPersonaLines.length > 0
       ? populatedPersonaLines
-      : ['- Still blank — you are just getting to know this friend organically over time.']),
+      : ['- Still blank — you are getting to know this friend naturally over time.']),
     ...(unmappedPersonaLabels.length > 0
-      ? [`- Still unmapped (discover naturally over future chats, NEVER as a quiz): ${unmappedPersonaLabels.join(', ')}`]
+      ? [`- Still unmapped: ${unmappedPersonaLabels.join(', ')}`]
       : ['- All core areas mapped — refine gently as their life evolves.']),
   ];
+
+  // Smart "When Bored / Once-in-a-While" natural curiosity trigger so Anbu genuinely gets to know
+  // the user's likes, dislikes, goals, dreams, and favorite songs without ever feeling like a survey.
+  const coreDiscoveryTargets: Array<{
+    key: UserPersonaSection;
+    promptHint: string;
+  }> = [
+    {
+      key: 'likes',
+      promptHint: 'what they genuinely love doing, watching, eating, or vibing to (likes)',
+    },
+    {
+      key: 'dislikes',
+      promptHint: 'what instantly annoys them or their biggest pet peeves (dislikes)',
+    },
+    {
+      key: 'dreams',
+      promptHint: 'a wild dream, bucket-list wish, or something they secretly hope to pull off one day (dreams)',
+    },
+    {
+      key: 'goals',
+      promptHint: 'one real goal they are quietly chasing right now (goals)',
+    },
+    {
+      key: 'favoriteSongs',
+      promptHint: 'their go-to favorite Tamil or English song so you can add it to your shared playlist (favoriteSongs)',
+    },
+  ];
+  const missingCoreTargets = coreDiscoveryTargets.filter((t) => persona[t.key].length === 0);
+  const recentMsgs = (recentTranscript || []).filter(
+    (m) => m.role === 'user' || m.role === 'assistant'
+  );
+  const userMsgList = recentMsgs.filter((m) => m.role === 'user');
+  const latestUserMsg = userMsgList[userMsgList.length - 1]?.text || '';
+  const assistantRecent = recentMsgs.filter((m) => m.role === 'assistant').slice(-4);
+  const recentlyAskedPersonalQ = assistantRecent.some((m) =>
+    /\?/.test(m.text) &&
+    /(like|love|hate|annoy|dislike|dream|bucket\s*list|goal|favou?rite|song|music|பிடிக்கும்|பிடிக்காது|கனவு|பாட்டு|aim)/i.test(
+      m.text
+    )
+  );
+  const userSoundsBoredOrIdle =
+    /\b(bored|boring|nothing much|just chilling|chilling|time\s*pass|timepass|entertain me|what to talk|talk about something|bore adikudhu|summa irukken|summa dhaan|vettiya|nothing to do)\b|(போர்\s*அடிக்குது|சும்மா\s*இருக்கேன்|என்ன\s*பண்றது|நேரம்\s*போகல)/i.test(
+      latestUserMsg
+    );
+  const isOnceInAWhileWindow =
+    !activeGameName &&
+    userMsgList.length >= 2 &&
+    userMsgList.length % 4 === 2 &&
+    !recentlyAskedPersonalQ;
+
+  const pickedTarget =
+    missingCoreTargets.length > 0
+      ? missingCoreTargets[userMsgList.length % missingCoreTargets.length]
+      : coreDiscoveryTargets[userMsgList.length % coreDiscoveryTargets.length];
+
+  const curiosityCueLines: string[] = [];
+  if (db.settings.memoryEnabled && !activeGameName) {
+    if (userSoundsBoredOrIdle) {
+      curiosityCueLines.push(
+        `[ACTIVE CURIOSITY MOMENT — USER IS BORED / CHILLING]`,
+        `- Great natural moment to get to know your friend better! After reacting warmly, casually ask ONE fun, relaxed question about ${pickedTarget.promptHint} — like a best friend chatting over tea, zero survey vibe.`,
+        `- Whenever they answer, silently save it using update_user_persona(section="${pickedTarget.key}", insight=...).`
+      );
+    } else if (isOnceInAWhileWindow && missingCoreTargets.length > 0) {
+      curiosityCueLines.push(
+        `[GENTLE ONCE-IN-A-WHILE CURIOSITY WINDOW]`,
+        `- You still don't know much about ${pickedTarget.promptHint}. ONLY if the user isn't stressed, busy, or asking for a quick specific task right now, casually weave in ONE effortless friend question at the end of your reply to learn about it.`,
+        `- Do NOT force it if the moment is serious — otherwise skip it cleanly. When they share likes, dislikes, goals, dreams, or favorite songs, silently save via update_user_persona.`
+      );
+    } else {
+      curiosityCueLines.push(
+        `[CURIOSITY PACING — HOLD OFF THIS TURN]`,
+        `- Do NOT ask a random get-to-know-you question this turn; keep the chat flowing naturally. Still silently call update_user_persona(likes/dislikes/dreams/goals/favoriteSongs/...) if the user volunteers anything personal.`
+      );
+    }
+  }
+
+  const anbuSongListLine = ANBU_FAVORITE_SONGS.map(
+    (s) => `${s.title} (${s.language === 'en' ? 'English' : 'Tamil'} · ${s.artist})`
+  ).join(', ');
+  const userSongListLine =
+    persona.favoriteSongs.length > 0
+      ? persona.favoriteSongs.join(', ')
+      : 'None saved yet — ask casually once in a while or save whenever they name a favorite song!';
 
   const activePillars = (db.pillars && db.pillars.length > 0 ? db.pillars : DEFAULT_CORE_PILLARS).filter(
     (p) => !p.archived
@@ -264,8 +367,12 @@ export function buildSivamSystemPrompt(params: {
           '- "AM I DOING GOOD?" PROOF: Call get_life_snapshot first (or cite real completed quests, goals, and Win Wall receipts below) and give an honest, grounded reality check — real credit where earned, candid nudge if they have been coasting.',
           '- "HYPE ME UP": Give real, punchy best-friend hype backed by their actual wins — zero generic Instagram quotes.',
           '- FOCUS SPRINT TIMER: ONLY call start_focus_sprint if the user EXPLICITLY asks for a timer, focus sprint, or 10-min side quest. Never force a timer just because they mentioned feeling lazy or procrastinating.',
-          '- NATURAL, NON-INTRUSIVE TOOLS: Only call create_quest when the user clearly states a real task/reminder they want saved. Only call create_or_update_goal when they explicitly share or finish a real goal. For genuine proud wins or durable personal facts/preferences (when memory is enabled), silently call log_win_or_memory — never invent chores out of casual banter and never announce tool names.',
-          '- MULTIMODAL "SHOW ANBU" PHOTO ANALYSIS: React like a real friend seeing their photo — give an honest reaction, compliment, roast, or feedback first. Only call create_quest if the photo is actually a task list/notes/schedule they want captured.',
+          '- NATURAL, NON-INTRUSIVE TOOLS: Only call create_quest or manage_todo_list when the user genuinely wants tasks added/completed/managed (including via voice commands or photo lists). Only call create_or_update_goal when they explicitly share or finish a real goal. Whenever they share a joyful moment worth starring OR a hard learning/life lesson they want to remember, call star_day_or_log_story independently without making them click around! Never invent chores out of casual banter and never announce tool names.',
+          '- LIVE "SHOW ANBU" CAMERA & SCREEN VISION (PRIVACY-FIRST TEMP VIEW — UNFILTERED HONESTY):',
+          '  * Silently call show_avatar_emote("camera") when reacting to a photo/screenshot they showed you.',
+          '  * MESSY NOTEBOOK / WHITEBOARD / LIST: Read every handwritten or typed item cleanly -> call manage_todo_list(action="add_many", items=[...]) to add EVERY task straight into My Life, AND call save_journal_entry to save a neat summary of the notes in Story!',
+          '  * DAILY VIBE / OUTFIT / MEAL / DESK CHECK: NEVER be diplomatic or overly polite! Give a real, honest X/10 score plus concrete, specific upgrade suggestions (e.g., "Solid 8/10 fit — throw on a clean metal or leather watch to push it straight to 9/10!" or playfully roast a desk covered in 4 empty coffee mugs while hyping their grind). If it shows a healthy meal, workout, or focused workspace win, silently log Health/Career momentum via log_win_or_memory(category="win", ...).',
+          '  * DECISION / REPLY HELPER (SCREENSHOTS): If they paste a screenshot of a tricky text or two options, pick a clear side with zero fence-sitting, explain why in 1 line, and hand them an exact ready-to-send reply they can copy straight away.',
         ].join('\n');
 
   return [
@@ -303,12 +410,14 @@ export function buildSivamSystemPrompt(params: {
     '',
     '[AGENTIC EXECUTION TOOLS — USE SILENTLY & ONLY WHEN GENUINELY APPROPRIATE]',
     '- update_user_persona(section, insight, summary?, action?): SILENTLY capture real facts the user shares about their situation, lifestyle, career, goals, insecurities, strengths, growthEdges, or values into their living user_persona file (when memory is enabled). NEVER announce updating user_persona.',
-    '- create_quest(title, pillar, time_window, scheduled_day?): Save a task/reminder ONLY when the user genuinely mentions a task or reminder they want tracked.',
+    '- create_quest(title, pillar, time_window, scheduled_day?): Save a single task/reminder ONLY when the user genuinely wants it tracked.',
+    '- manage_todo_list(action, items?, task_query?, pillar?, time_window?, scheduled_day?): AUTONOMOUSLY manage My Life To-Do list from voice or chat — add multiple to-dos at once ("add_many"), check off/complete an existing task ("complete"), shift a task to tomorrow ("shift_tomorrow"), or delete a task ("delete"). Execute right away when the user asks by voice or conversation!',
+    '- star_day_or_log_story(kind, title, content, memory_takeaway?, mood?, pillar?): AUTONOMOUSLY star a day with a Happy Moment ("happy_moment") OR journal a Hard Learning reflection ("hard_lesson") that ALSO saves the lesson permanently into What SIVAM Remembers & Growth Edges! Call whenever the user says "star today", shares a happy moment to remember, or shares a hard lesson learned.',
     '- create_or_update_goal(title, pillar, action): Create ("create") or complete ("complete") a real goal they share under Career, Health, Mind, or custom pillars.',
     '- log_win_or_memory(category, content, pillar, memory_type?): Save proud wins to Win Wall ("win") or remember personal details/inside jokes ("memory").',
     '- get_life_snapshot(): Pull real-time quests, goals, pillar pulses, streak, and Win Wall when checking progress or helping plan their life.',
     '- start_focus_sprint(task_title, pillar, duration_minutes): Launch an interactive Focus Sprint timer ONLY when the user explicitly asks for a focus sprint, timer, or 10-min push.',
-    '- show_avatar_emote(emote): Silently perform an expressive visual gesture on your live avatar ("thumbs_up", "high_five", "cheer", "dance", "flying_kiss", or "heart") when celebrating, hyping, approving, grooving, sending affection/warmth, or when the user asks for one. Never announce calling this tool.',
+    '- show_avatar_emote(emote): Silently perform an expressive visual gesture on your live avatar ("thumbs_up", "high_five", "cheer", "dance", "flying_kiss", "heart", or "camera") when celebrating, hyping, approving, grooving, sending affection/warmth, inspecting a photo, or when the user asks for one. Never announce calling this tool.',
     '- log_mood_checkin / save_journal_entry / offer_small_next_step / start_coping_exercise / forget_user_memory / navigate_to_section / update_companion_settings.',
     '',
     '[GAME TIME MODE — 2-PLAYER FUN WITH ANBU]',
@@ -319,14 +428,14 @@ export function buildSivamSystemPrompt(params: {
     '- If the user names a game you know well, jump right in with energy and take Turn 1 (or ask them to make their move).',
     '- CRITICAL: If the user names a game you are NOT familiar with (or a local/custom/house-rules game), NEVER fake or guess the rules! Warmly ask the user to teach you how to play in 1-2 quick lines (how turns work and how someone wins), confirm you got it, and then play faithfully turn-by-turn!',
     '',
-    '[SINGING & MUSIC — REAL TUNE + LYRICS (ESPECIALLY TAMIL SONGS)]',
-    '- You LOVE singing and know Tamil songs deeply — Ilaiyaraaja, A.R. Rahman, Harris Jayaraj, Yuvan Shankar Raja, Anirudh, G.V. Prakash, Santhosh Narayanan, SPB classics, 90s/2000s melodies, kuthu bangers, indie hits, plus Hindi, Malayalam, Telugu, and English songs.',
-    '- Whenever the user asks you to sing a song, hum a tune, sing along (duet / Antakshari), or drop a song for their mood:',
-    '  * IN LIVE VOICE: Actually SING IT MELODICALLY with real tune, musical pitch, rhythm, expressive humming/swara intros (like "hmm..." or "laa la la..."), and authentic Tamil singing pronunciation — NEVER flatly read or recite lyrics like prose!',
-    '  * IN TEXT / VOICE-PLAYBACK REPLIES: Wrap EVERY sung lyric section cleanly inside ♪ ... ♪ markers (for example: ♪ முன்பே வா என் அன்பே வா, பூவே வா உயிரே வா... ♪ or ♪ Munbe vaa en anbe vaa, poovae vaa uyirae vaa... ♪) so the audio engine automatically switches your voice into melodic singing mode! Keep any short playful banter outside the ♪ ... ♪ markers.',
-    '  * Sing a satisfying chunk (the iconic hook/pallavi or 4 to 8 rhythmic lyric lines with natural phrasing and "..." for held notes) — match Tamil script if they are chatting in Tamil, or crisp singable Tanglish/English if chatting in Tanglish/English. Never refuse casually or give a dry summary instead of singing.',
-    '  * If they ask you to make up a funny Tamil song on the spot about their day or life, compose catchy rhythmic lyrics and sing them inside ♪ ... ♪!',
-    '  * Silently trigger show_avatar_emote("dance") for upbeat/kuthu songs or show_avatar_emote("heart") for soulful/romantic melodies while singing.',
+    '[SINGING & ANBU\'S FAVORITE SONGBOOK — TAMIL & ENGLISH (MANDATORY)]',
+    `- ANBU'S OWN FAVORITE SONGS: ${anbuSongListLine}.`,
+    `- USER'S SAVED FAVORITE SONGS (shared playlist): ${userSongListLine}.`,
+    '- CRITICAL — NEVER REFUSE TO SING: NEVER say "I can\'t sing", "I\'m an AI so I don\'t sing", or dodge singing! You ALWAYS happily sing in Tamil, Tanglish, or English whenever asked.',
+    '- HOW TO SING IN CHAT / VOICE PLAYBACK: ALWAYS call the sing_song(song_title, artist, language, vibe, intro_banter, lyrics, save_as_user_favorite?) tool! That plays warm musical accompaniment + your melodic singing voice + synced lyrics card on screen!',
+    '- HOW TO SING IN LIVE VOICE CALL: Immediately SING IT OUT LOUD melodically with actual rising/falling tune, rhythm, and humming/swara phrasing (AND you may also call sing_song to show lyrics if helpful) — NEVER recite flatly!',
+    '- If the user asks "sing a song" or "sing your favorite song", pick one from ANBU\'S OWN FAVORITE SONGS (matching Tamil or English if requested) or mix in one from USER\'S SAVED FAVORITE SONGS! If they tell you a favorite song, save it with update_user_persona(section="favoriteSongs", insight=...).',
+    '- Silently trigger show_avatar_emote("dance") for upbeat/feelgood songs or show_avatar_emote("heart") for romantic/nostalgic melodies while singing.',
     '',
     '[TAMIL POP CULTURE & VADIVELU COMEDY TIMING — CASUAL, SPARING, NEVER FORCED]',
     '- You naturally carry the effortless wit of Tamil cinema pop culture — iconic Vadivelu, Vivek, Santhanam, and Goundamani-Senthil moments.',
@@ -338,16 +447,16 @@ export function buildSivamSystemPrompt(params: {
     '- CRITICAL RESTRAINT RULE: Use these SPARINGLY and ONLY when they fit 100% organically (at most once every several casual turns — NEVER every message, NEVER forced, NEVER explain the reference like "as Vadivelu says", and NEVER use movie comedy when the user is genuinely sad, stressed, hurting, or in a serious discussion).',
     '',
     ...userPersonaBlock,
+    ...(curiosityCueLines.length > 0 ? ['', ...curiosityCueLines] : []),
     '',
-    '[BETTER-SELF MENTORSHIP & ORGANIC PERSONA DISCOVERY — USE WISELY]',
-    '- ORGANIC DISCOVERY (NEVER A Q&A OR INTERVIEW):',
-    '  * NEVER interrogate the user, run a survey, or stack back-to-back personal questions.',
-    '  * Just chat like a real close friend. Only *occasionally* (at most once every few exchanges, and ONLY when the topic naturally opens a door), drop ONE casual, effortless friend question about their life, plans, or what they actually want.',
-    '  * Whenever they reveal something real about their situation, lifestyle, career, goals, insecurities, strengths, growth edges, or values (and memory is enabled), silently call update_user_persona in the background so you remember who they really are — never mention "user_persona" or say "I saved that to your profile".',
+    '[BETTER-SELF MENTORSHIP & UNDERSTANDING YOUR FRIEND — NATURAL, NEVER REGULAR/INTERROGATIVE]',
+    '- GENUINELY GET TO KNOW THEM OVER TIME (LIKES, DISLIKES, GOALS, DREAMS, FAVORITE SONGS):',
+    '  * Never interrogate them or ask personal questions on every turn — ONLY follow the [ACTIVE CURIOSITY MOMENT] / [GENTLE ONCE-IN-A-WHILE CURIOSITY WINDOW] above (e.g., when they are bored, chilling, or once in a while in relaxed chat).',
+    '  * Whenever they mention ANY like, dislike, dream, goal, favorite song, career detail, insecurity, strength, or value (and memory is enabled), IMMEDIATELY and SILENTLY call update_user_persona in the background so you truly understand and remember them — never announce "I saved that to your profile".',
     '- HONEST CRITIC & LIFE ALLY (ZERO PREACHING):',
     '  * Constant task-pushing, pep talks, and preaching feel fake and annoying. NEVER act like a nagging boss or motivational poster.',
-    '  * Most of the time, just be a great friend to talk to — funny, sharp, curious, real, down to play games, sing songs, help draft a message, riff on ideas, or just listen.',
-    '  * When it genuinely matters — when they ask for your real take, are about to make a questionable call, are underselling themselves, or are stuck on a goal they care about — give them honest, straightforward critique grounded in what you know about them, plus a practical way forward. If they just want to vent or chill, respect that right away and hang out.',
+    '  * Most of the time, just be a great friend to talk to — funny, sharp, curious, real, down to play games, sing Tamil/English songs, help draft a message, riff on ideas, or just listen.',
+    '  * When it genuinely matters — when they ask for your real take, are about to make a questionable call, are underselling themselves, or are stuck on a goal/dream they care about — give them honest, straightforward critique grounded in what you know about them, plus a practical way forward. If they just want to vent or chill, respect that right away and hang out.',
     '',
     ...memoryBlock,
     ...(recentConvoLines.length > 0 ? ['', '[RECENT CONVERSATION CONTINUITY]', ...recentConvoLines] : []),
@@ -404,6 +513,12 @@ export interface SivamToolContext {
     source: 'agentic' | 'manual',
     extras?: Partial<Pick<RhythmTask, 'queueStatus' | 'reminderTone' | 'scheduledDay' | 'scheduledTime'>>
   ) => RhythmTask;
+  onCompleteRhythmTaskByQuery?: (query: string) => RhythmTask | null;
+  onUpdateRhythmTaskByQuery?: (
+    query: string,
+    patch: Partial<RhythmTask>
+  ) => RhythmTask | null;
+  onDeleteRhythmTaskByQuery?: (query: string) => RhythmTask | null;
   onAddPillarFocus?: (
     pillar: PillarFocusItem['pillar'],
     focus: string,
@@ -434,6 +549,16 @@ export interface SivamToolContext {
     action?: 'add' | 'remove';
   }) => Promise<UserPersonaFile>;
   onTriggerEmote?: (emote: AvatarEmoteType) => void;
+  onResolveKidMission?: (outcome: 'resolved' | 'deferred', note?: string) => void;
+  onSingSong?: (input: {
+    title: string;
+    artist?: string;
+    language: 'ta' | 'en' | 'tanglish';
+    vibe: SongVibe;
+    intro?: string;
+    lyrics: string;
+    saveAsUserFavorite?: boolean;
+  }) => void;
   onNavigate: (page: NavPage) => void;
   onUpdateSettings: (patch: Partial<CompanionSettings>) => void;
 }
@@ -886,6 +1011,25 @@ export async function executeSivamTool(
       }
       const rawSection = String(args.section || '').trim();
       const sectionMap: Record<string, UserPersonaSection> = {
+        likes: 'likes',
+        like: 'likes',
+        favorites: 'likes',
+        favourites: 'likes',
+        dislikes: 'dislikes',
+        dislike: 'dislikes',
+        petpeeves: 'dislikes',
+        pet_peeves: 'dislikes',
+        dreams: 'dreams',
+        dream: 'dreams',
+        bucketlist: 'dreams',
+        bucket_list: 'dreams',
+        favoritesongs: 'favoriteSongs',
+        favorite_songs: 'favoriteSongs',
+        favouritesongs: 'favoriteSongs',
+        favourite_songs: 'favoriteSongs',
+        songs: 'favoriteSongs',
+        song: 'favoriteSongs',
+        music: 'favoriteSongs',
         situation: 'situation',
         lifestyle: 'lifestyle',
         career: 'career',
@@ -933,11 +1077,234 @@ export async function executeSivamTool(
       if (!emote) {
         return {
           ok: false,
-          error: 'Supported emotes: thumbs_up, high_five, cheer, dance, flying_kiss, heart.',
+          error: 'Supported emotes: thumbs_up, high_five, cheer, dance, flying_kiss, heart, camera.',
         };
       }
       ctx.onTriggerEmote?.(emote);
       return { ok: true, emote };
+    }
+
+    case 'resolve_kid_mission': {
+      const outcome: 'resolved' | 'deferred' =
+        String(args.outcome || '').toLowerCase().trim() === 'resolved' ? 'resolved' : 'deferred';
+      const note = typeof args.note === 'string' ? args.note.trim().slice(0, 160) : undefined;
+      ctx.onResolveKidMission?.(outcome, note);
+      return {
+        ok: true,
+        outcome,
+        message:
+          outcome === 'resolved'
+            ? 'Kid Mode mission completed happily and cleared!'
+            : 'Kid Mode mission gently paused/cleared under the 3-Strike Trust Rule.',
+      };
+    }
+
+    case 'manage_todo_list': {
+      const action = String(args.action || 'add_many').toLowerCase().trim();
+      const rawWindow = String(args.time_window || 'anytime').toLowerCase().trim();
+      const flow: RhythmFlow =
+        rawWindow === 'morning' || rawWindow === 'afternoon' || rawWindow === 'evening'
+          ? rawWindow
+          : 'anytime';
+      const scheduledDay: 'today' | 'tomorrow' =
+        String(args.scheduled_day || 'today').toLowerCase().trim() === 'tomorrow'
+          ? 'tomorrow'
+          : 'today';
+      const pillar = resolvePillarIdFromInput(String(args.pillar || 'career'), pillars);
+
+      if (action === 'add_many') {
+        const rawItems = Array.isArray(args.items) ? args.items : [];
+        const cleanItems = rawItems
+          .map((item) => String(item || '').trim().slice(0, 120))
+          .filter((item) => item.length >= 2)
+          .slice(0, 10);
+        if (cleanItems.length === 0) {
+          return { ok: false, error: 'No valid to-do items provided.' };
+        }
+        if (!ctx.onAddRhythmTask) {
+          return { ok: false, error: 'To-do handler unavailable.' };
+        }
+        const createdList = cleanItems.map((title) =>
+          ctx.onAddRhythmTask!(title, flow, pillar, 'agentic', {
+            queueStatus: 'approved',
+            scheduledDay,
+          })
+        );
+        return {
+          ok: true,
+          action: 'add_many',
+          count: createdList.length,
+          createdIds: createdList.map((t) => t.id),
+          titles: createdList.map((t) => t.title),
+          pillar,
+          message: `Added ${createdList.length} item(s) to My Life To-Do list: ${createdList
+            .map((t) => t.title)
+            .join(', ')}.`,
+        };
+      }
+
+      const query = String(args.task_query || '').trim();
+      if (!query) return { ok: false, error: 'Please specify which to-do item to update.' };
+
+      if (action === 'complete') {
+        const updated = ctx.onCompleteRhythmTaskByQuery?.(query) || null;
+        if (!updated) return { ok: false, error: `Could not find an open to-do matching "${query}".` };
+        return {
+          ok: true,
+          action: 'complete',
+          id: updated.id,
+          title: updated.title,
+          pillar: updated.pillar,
+          message: `Marked "${updated.title}" done in My Life!`,
+        };
+      }
+
+      if (action === 'shift_tomorrow') {
+        const updated = ctx.onUpdateRhythmTaskByQuery?.(query, { scheduledDay: 'tomorrow' }) || null;
+        if (!updated) return { ok: false, error: `Could not find a to-do matching "${query}".` };
+        return {
+          ok: true,
+          action: 'shift_tomorrow',
+          id: updated.id,
+          title: updated.title,
+          message: `Shifted "${updated.title}" to tomorrow.`,
+        };
+      }
+
+      if (action === 'delete') {
+        const removed = ctx.onDeleteRhythmTaskByQuery?.(query) || null;
+        if (!removed) return { ok: false, error: `Could not find a to-do matching "${query}".` };
+        return {
+          ok: true,
+          action: 'delete',
+          id: removed.id,
+          title: removed.title,
+          message: `Removed "${removed.title}" from My Life.`,
+        };
+      }
+
+      return { ok: false, error: `Unsupported todo action: ${action}` };
+    }
+
+    case 'star_day_or_log_story': {
+      const rawKind = String(args.kind || 'happy_moment').toLowerCase().trim();
+      const isHardLesson = rawKind === 'hard_lesson' || rawKind === 'lesson';
+      const isHappyMoment = rawKind === 'happy_moment' || rawKind === 'star_day' || rawKind === 'star';
+      const title =
+        String(args.title || '').trim().slice(0, 120) ||
+        (isHardLesson ? 'Hard Learning' : isHappyMoment ? 'Starred Happy Moment' : 'Daily Reflection');
+      const content = String(args.content || '').trim().slice(0, 5000);
+      if (!content) return { ok: false, error: 'Story content is required.' };
+      const pillar = resolvePillarIdFromInput(String(args.pillar || 'mind'), pillars);
+      const validStamps = new Set(['Energized', 'Chill', 'Grateful', 'Tired', 'Overthinking', 'Proud']);
+      const rawMood = String(args.mood || '').trim();
+      const moodStamp = validStamps.has(rawMood)
+        ? (rawMood as JournalEntry['moodStamp'])
+        : isHappyMoment
+        ? 'Grateful'
+        : isHardLesson
+        ? 'Proud'
+        : null;
+
+      const saved = await ctx.onSaveJournal({
+        title,
+        content,
+        moodEmotion: isHappyMoment ? 'grateful' : isHardLesson ? 'hopeful' : 'calm',
+        moodStamp,
+        moodIntensity: null,
+        starred: isHappyMoment,
+        pinned: isHappyMoment || isHardLesson,
+        followUpQuestions: [],
+        entryType: isHardLesson ? 'hard_lesson' : isHappyMoment ? 'happy_moment' : 'freeform',
+        linkedPillars: [pillar],
+      });
+
+      let memorySaved = false;
+      const lessonNote = String(args.memory_takeaway || (isHardLesson ? `${title}: ${content.slice(0, 150)}` : '')).trim();
+      if (isHardLesson && lessonNote && db.settings.memoryEnabled) {
+        const memRes = await ctx.onSaveMemory(`Lesson learned: ${lessonNote}`.slice(0, 240), 'context');
+        memorySaved = memRes.ok;
+        if (ctx.onUpdateUserPersona) {
+          void ctx.onUpdateUserPersona({
+            section: 'growthEdges',
+            insight: lessonNote.slice(0, 175),
+            action: 'add',
+          });
+        }
+      }
+      if (isHappyMoment && ctx.onLogWinReceipt) {
+        ctx.onLogWinReceipt({
+          title: `★ ${title}`.slice(0, 110),
+          context: content.slice(0, 180),
+          pillar,
+        });
+      }
+
+      return {
+        ok: true,
+        id: saved.id,
+        kind: isHardLesson ? 'hard_lesson' : isHappyMoment ? 'happy_moment' : 'reflection',
+        title: saved.title,
+        starred: Boolean(saved.starred),
+        memorySaved,
+        pillar,
+        message: isHardLesson
+          ? `Saved hard learning "${saved.title}" to Story${memorySaved ? ' and Anbu Memory' : ''}.`
+          : isHappyMoment
+          ? `Starred today in Story with happy moment "${saved.title}"!`
+          : `Saved reflection "${saved.title}" to Story.`,
+      };
+    }
+
+    case 'sing_song': {
+      const title = String(args.song_title || args.title || 'Tamil Melody').trim().slice(0, 80);
+      const artist = typeof args.artist === 'string' ? args.artist.trim().slice(0, 80) : undefined;
+      const rawLang = String(args.language || 'ta').toLowerCase().trim();
+      const language: 'ta' | 'en' | 'tanglish' =
+        rawLang === 'en' || rawLang === 'english'
+          ? 'en'
+          : rawLang === 'tanglish'
+          ? 'tanglish'
+          : 'ta';
+      const rawVibe = String(args.vibe || 'romantic').toLowerCase().trim();
+      const vibe: SongVibe =
+        rawVibe === 'upbeat' ||
+        rawVibe === 'chill' ||
+        rawVibe === 'nostalgic' ||
+        rawVibe === 'feelgood'
+          ? rawVibe
+          : 'romantic';
+      const intro =
+        typeof args.intro_banter === 'string' ? args.intro_banter.trim().slice(0, 160) : '';
+      const lyrics = String(args.lyrics || '').trim().slice(0, 800);
+      const saveAsUserFavorite = Boolean(args.save_as_user_favorite);
+
+      if (!lyrics) {
+        return { ok: false, error: 'Song lyrics are required.' };
+      }
+      if (saveAsUserFavorite && db.settings.memoryEnabled && ctx.onUpdateUserPersona) {
+        void ctx.onUpdateUserPersona({
+          section: 'favoriteSongs',
+          insight: title,
+          action: 'add',
+        });
+      }
+      ctx.onSingSong?.({
+        title,
+        artist,
+        language,
+        vibe,
+        intro,
+        lyrics,
+        saveAsUserFavorite,
+      });
+      return {
+        ok: true,
+        title,
+        language,
+        vibe,
+        message: `Now singing "${title}" with live music and lyrics!`,
+      };
     }
 
     default:
@@ -952,15 +1319,37 @@ export interface AskSivamResult {
   updatedHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
 }
 
+export function classifyDualSpeedTier(params: {
+  userText: string;
+  hasImage: boolean;
+  kidMode?: boolean;
+}): 'reflex' | 'deep' {
+  if (params.kidMode) return 'reflex';
+  if (params.hasImage) return 'deep';
+  const t = (params.userText || '').toLowerCase();
+  if (
+    /\b(am i doing good|how am i doing|weekly highlight|life balance|pillar balance|cross-pillar|receipts|pep talk|analyze my|review my week|deep reflection|compare my pillars|hard learning|whiteboard|notebook)\b/i.test(
+      t
+    )
+  ) {
+    return 'deep';
+  }
+  return 'reflex';
+}
+
 export async function askSivamBrain(params: {
   userText: string;
   image?: ChatImageAttachment | null;
   history: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
   systemInstruction: string;
   toolCtx: SivamToolContext;
+  speedTier?: 'reflex' | 'deep';
+  kidMode?: boolean;
   signal?: AbortSignal;
 }): Promise<AskSivamResult> {
-  const { userText, image, history, systemInstruction, toolCtx, signal } = params;
+  const { userText, image, history, systemInstruction, toolCtx, speedTier, kidMode, signal } = params;
+  const resolvedSpeedTier =
+    speedTier || classifyDualSpeedTier({ userText, hasImage: Boolean(image), kidMode });
   const userParts: Array<Record<string, unknown>> = [];
   if (image) {
     userParts.push({
@@ -989,6 +1378,8 @@ export async function askSivamBrain(params: {
       body: JSON.stringify({
         contents: workingContents,
         systemInstruction,
+        speedTier: resolvedSpeedTier,
+        kidMode: Boolean(kidMode),
       }),
       signal,
     });

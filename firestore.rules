@@ -113,10 +113,10 @@ service cloud.firestore {
             && isBuiltInCodeActive('UG3010')
             && data.get('role', 'member') == 'admin'
           ) ||
-          // Built-in 6-character Normal User code: ANBU00
+          // Built-in 6-character Normal User code: ANBU55 (instant user access)
           (
-            data.activationCodeUsed == 'ANBU00'
-            && isBuiltInCodeActive('ANBU00')
+            data.activationCodeUsed == 'ANBU55'
+            && isBuiltInCodeActive('ANBU55')
             && data.get('role', 'member') == 'member'
           ) ||
           // Admin-issued custom code in /activationCodes/{codeId}
@@ -125,6 +125,14 @@ service cloud.firestore {
             && data.get('role', 'member') == get(/databases/$(database)/documents/activationCodes/$(data.activationCodeUsed)).data.get('grantsRole', 'member')
           )
         );
+    }
+    function isValidPendingAccessRequest(data) {
+      return data.get('activated', false) == false
+        && data.get('disabled', false) == false
+        && data.get('role', 'member') == 'member'
+        && ('activationCodeUsed' in data)
+        && data.activationCodeUsed == 'ANBU00'
+        && isBuiltInCodeActive('ANBU00');
     }
 
     // Entity Validation Blueprints (Pillar 2)
@@ -404,6 +412,11 @@ service cloud.firestore {
           || (
             (!('role' in incoming()) || incoming().role == 'member')
             && (!('activated' in incoming()) || incoming().activated == false)
+            && (
+              !('activationCodeUsed' in incoming())
+              || incoming().activationCodeUsed == null
+              || isValidPendingAccessRequest(incoming())
+            )
           )
           || isValidActivationGrant(incoming())
         );
@@ -441,13 +454,21 @@ service cloud.firestore {
             && incoming().activated == true
             && incoming().get('disabled', false) == false
           ) ||
-          // Action 4: Unactivated, non-disabled user redeems UG3010 (admin), ANBU00 (member), or an Admin-issued code
+          // Action 4: Unactivated, non-disabled user redeems UG3010 (admin), ANBU55 (member), or an Admin-issued code
           (
             isOwner(userId)
             && existing().get('disabled', false) == false
             && existing().get('activated', false) == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['activated', 'role', 'activationCodeUsed', 'disabled', 'updatedAt'])
             && isValidActivationGrant(incoming())
+          ) ||
+          // Action 4B: Unactivated, non-disabled user submits ANBU00 access request (remains pending until Admin approves)
+          (
+            isOwner(userId)
+            && existing().get('disabled', false) == false
+            && existing().get('activated', false) == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['activated', 'role', 'activationCodeUsed', 'disabled', 'updatedAt'])
+            && isValidPendingAccessRequest(incoming())
           ) ||
           // Action 5: Admin enables/disables or updates access status of another user (cannot lock out bootstrap admin)
           (
