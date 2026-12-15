@@ -570,6 +570,7 @@ const VALID_AVATARS = new Set<AvatarStyle>([
   'sivam_curly',
   'sivam_anu',
   'sivam_lux',
+  'sivam_bob',
   'minimal_boy',
   'handsome_boy',
   'cute_robot',

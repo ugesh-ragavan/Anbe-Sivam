@@ -220,6 +220,14 @@ function float32ToPcm16Base64(float32: Float32Array, inputSampleRate = 16000): s
   return btoa(bin);
 }
 
+function normalizeForEchoMatch(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function classifyMicError(err: unknown): { isMicBlocked: boolean; userMessage: string } {
   const name = err instanceof Error ? err.name : '';
   const msg = err instanceof Error ? err.message : String(err || '');
@@ -301,6 +309,7 @@ export class HerbaVoiceEngine {
   private isSpeakerMuted = false;
   private isLiveConnected = false;
   private liveModeActive = false;
+  private liveModelTurnActive = false;
   private ignoreLiveAudioUntilNextTurn = false;
   private interruptedAt = 0;
   private userInitiatedStop = false;
@@ -310,6 +319,14 @@ export class HerbaVoiceEngine {
   private useTvSafeMic = false;
   private useAndroidSpeakerSafeMic = false;
   private outputTranscriptBuffer = '';
+  private lastAssistantSpokenText = '';
+  private lastAssistantSpokenAt = 0;
+  private lastFinalAssistantNorm = '';
+  private lastFinalAssistantAt = 0;
+  private lastDispatchedUserNorm = '';
+  private lastDispatchedUserAt = 0;
+  private silenceFlushFramesRemaining = 0;
+  private silentPcmCache: { len: number; rate: number; base64: string } | null = null;
   private userVoiceActive = false;
   private userSilenceFrames = 0;
   private speakToken = 0;
@@ -327,9 +344,9 @@ export class HerbaVoiceEngine {
   private static readonly SPEECH_CHUNK_CHARS = 2400;
   private static readonly MAX_SPEECH_CHUNKS = 8;
   private static readonly TTS_FETCH_TIMEOUT_MS = 22_000;
-  // Overall ~10% faster natural speaking pace across Neural TTS (pitch-preserved via HTMLAudioElement.preservesPitch)
-  private static readonly BASE_SPEECH_SPEED = 1.1;
-  // Keep Live PCM playback rate at exact 1.0 so Live Voice pitch matches Neural TTS 1:1 (brisk pace handled via Live cadence)
+  // Keep Neural TTS at exact 1.0x native rate (matching Live Voice 1:1 with zero browser time-stretch formant drift)
+  private static readonly BASE_SPEECH_SPEED = 1.0;
+  // Keep Live PCM playback rate at exact 1.0 so Live Voice pitch matches Neural TTS 1:1
   private static readonly LIVE_PCM_PLAYBACK_RATE = 1.0;
 
   constructor(callbacks: VoiceCallbacks, externalAudioLevelRef?: { current: number }) {
@@ -607,7 +624,20 @@ export class HerbaVoiceEngine {
         this.outputCtx.currentTime > this.nextStartTime + 0.55
       ) {
         // Scheduled audio buffers passed without firing onended — flush cleanly and return to listening
+        this.liveModelTurnActive = false;
         this.clearAudioQueue();
+        this.lastOutputEndedAt = Date.now();
+        this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
+      } else if (
+        this.liveModelTurnActive &&
+        this.activeSources.length === 0 &&
+        this.outputCtx &&
+        this.nextStartTime > 0 &&
+        this.outputCtx.currentTime > this.nextStartTime + 1.2
+      ) {
+        // Guard against a dropped turn_complete packet so the mic never stays muted
+        this.liveModelTurnActive = false;
+        this.lastOutputEndedAt = Date.now();
         this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
       }
     }, 1000);
@@ -1003,6 +1033,10 @@ export class HerbaVoiceEngine {
           if (this.ignoreLiveAudioUntilNextTurn || this.ttsPlaybackActive) {
             return;
           }
+          if (!this.liveModelTurnActive) {
+            this.liveModelTurnActive = true;
+            this.silenceFlushFramesRemaining = 2;
+          }
           if (!this.isSpeakerMuted) {
             if (this.outputGain && this.outputCtx) {
               this.outputGain.gain.cancelScheduledValues(this.outputCtx.currentTime);
@@ -1021,45 +1055,81 @@ export class HerbaVoiceEngine {
         }
 
         if (msg.type === 'input_transcript' && msg.text) {
+          const cleanedIn = msg.text.trim();
+          if (!cleanedIn || this.isLikelySelfEcho(cleanedIn)) {
+            return;
+          }
+          const normIn = normalizeForEchoMatch(cleanedIn);
+          const nowMs = Date.now();
+          if (
+            normIn &&
+            normIn === this.lastDispatchedUserNorm &&
+            nowMs - this.lastDispatchedUserAt < 3000
+          ) {
+            return;
+          }
+          this.lastDispatchedUserNorm = normIn;
+          this.lastDispatchedUserAt = nowMs;
           // New user speech unlocks audio for the upcoming response unless TTS/song playback owns the speaker
           if (!this.ttsPlaybackActive) {
             this.ignoreLiveAudioUntilNextTurn = false;
           }
-          this.callbacks.onUserTranscript(msg.text);
+          this.callbacks.onUserTranscript(cleanedIn);
           return;
         }
 
         if (msg.type === 'output_transcript' && msg.text) {
           if (this.ignoreLiveAudioUntilNextTurn || this.ttsPlaybackActive) return;
+          if (!this.liveModelTurnActive) {
+            this.liveModelTurnActive = true;
+            this.silenceFlushFramesRemaining = 2;
+          }
           this.outputTranscriptBuffer += msg.text;
+          this.recordAssistantSpeech(this.outputTranscriptBuffer);
           this.callbacks.onAssistantTranscript(this.outputTranscriptBuffer, false);
           return;
         }
 
         if (msg.type === 'turn_complete') {
+          this.liveModelTurnActive = false;
           if (!this.ttsPlaybackActive) {
             this.ignoreLiveAudioUntilNextTurn = false;
           }
-          if (this.outputTranscriptBuffer.trim()) {
-            this.callbacks.onAssistantTranscript(this.outputTranscriptBuffer.trim(), true);
-            this.outputTranscriptBuffer = '';
+          const finalOut = this.outputTranscriptBuffer.trim();
+          this.outputTranscriptBuffer = '';
+          if (finalOut) {
+            this.recordAssistantSpeech(finalOut);
+            const normOut = normalizeForEchoMatch(finalOut);
+            const nowMs = Date.now();
+            const isDupFinal =
+              normOut.length >= 6 &&
+              normOut === this.lastFinalAssistantNorm &&
+              nowMs - this.lastFinalAssistantAt < 5000;
+            if (!isDupFinal) {
+              this.lastFinalAssistantNorm = normOut;
+              this.lastFinalAssistantAt = nowMs;
+              this.callbacks.onAssistantTranscript(finalOut, true);
+            }
           }
           if (this.activeSources.length === 0 && !this.ttsPlaybackActive) {
+            this.lastOutputEndedAt = Date.now();
             this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
           }
           return;
         }
 
         if (msg.type === 'interrupted') {
-          // In Kid Mode, prevent accidental background noise/babble from cutting off Anbu mid-rhyme or mid-story;
-          // only explicit Stop (interrupt()) within the last 1.5s halts playback.
-          if (this.kidModeActive && this.activeSources.length > 0 && Date.now() - this.interruptedAt > 1500) {
+          // Prevent accidental speaker bleed / background noise from cutting off Anbu mid-sentence;
+          // only explicit Stop/Pause (interrupt()) within the last 1.5s halts playback.
+          if (this.activeSources.length > 0 && Date.now() - this.interruptedAt > 1500) {
             return;
           }
+          this.liveModelTurnActive = false;
           if (!this.ttsPlaybackActive) {
             this.ignoreLiveAudioUntilNextTurn = false;
           }
           this.clearAudioQueue();
+          this.lastOutputEndedAt = Date.now();
           this.outputTranscriptBuffer = '';
           if (!this.ttsPlaybackActive) {
             this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
@@ -1104,6 +1174,65 @@ export class HerbaVoiceEngine {
     });
   }
 
+  private recordAssistantSpeech(text: string): void {
+    const cleaned = text.trim();
+    if (!cleaned) return;
+    this.lastAssistantSpokenText = cleaned.slice(-600);
+    this.lastAssistantSpokenAt = Date.now();
+  }
+
+  private isLikelySelfEcho(candidate: string): boolean {
+    const normCand = normalizeForEchoMatch(candidate);
+    if (!normCand) return false;
+    const now = Date.now();
+    const recentlySpoke =
+      this.liveModelTurnActive ||
+      this.ttsPlaybackActive ||
+      this.activeSources.length > 0 ||
+      this.activeTtsAudio !== null ||
+      (this.lastOutputEndedAt > 0 && now - this.lastOutputEndedAt < 5200) ||
+      (this.lastAssistantSpokenAt > 0 && now - this.lastAssistantSpokenAt < 5200);
+    if (!recentlySpoke || !this.lastAssistantSpokenText) return false;
+
+    const normAssist = normalizeForEchoMatch(this.lastAssistantSpokenText);
+    if (!normAssist) return false;
+
+    // Direct substring match of Anbu's own words picked up by the mic
+    if (normCand.length >= 4 && normAssist.includes(normCand)) {
+      return true;
+    }
+
+    // Word-overlap ratio check (handles slightly garbled echo transcription)
+    const candWords = normCand.split(' ').filter((w) => w.length >= 2);
+    if (candWords.length === 0) return false;
+    const assistWordSet = new Set(normAssist.split(' ').filter((w) => w.length >= 2));
+    if (assistWordSet.size === 0) return false;
+
+    let overlap = 0;
+    for (const w of candWords) {
+      if (assistWordSet.has(w)) overlap++;
+    }
+    const ratio = overlap / candWords.length;
+    if (candWords.length <= 2) {
+      return overlap === candWords.length && now - this.lastOutputEndedAt < 2200;
+    }
+    return ratio >= 0.58;
+  }
+
+  private getSilentPcmBase64(sampleCount: number, inputSampleRate: number): string {
+    if (
+      this.silentPcmCache &&
+      this.silentPcmCache.len === sampleCount &&
+      this.silentPcmCache.rate === inputSampleRate
+    ) {
+      return this.silentPcmCache.base64;
+    }
+    const zeros = new Float32Array(sampleCount);
+    const base64 = float32ToPcm16Base64(zeros, inputSampleRate);
+    this.silentPcmCache = { len: sampleCount, rate: inputSampleRate, base64 };
+    return base64;
+  }
+
   private startMicCapture(): void {
     if (!this.inputCtx || !this.micStream || !this.inputAnalyser) return;
     const source = this.inputCtx.createMediaStreamSource(this.micStream);
@@ -1130,51 +1259,49 @@ export class HerbaVoiceEngine {
       }
       const rms = Math.sqrt(sumSq / float32.length);
 
-      // Echo protection while Anbu is speaking:
-      // On Android Speaker-Safe / TV-Safe mode (hardware AEC disabled so Android uses primary loudspeaker),
-      // suppress speaker bleed during playback + a brief 320ms room-reverb tail so Anbu never self-interrupts.
+      // Universal Half-Duplex Acoustic Echo Suppression across ALL devices (desktop, laptop, iOS, Android, TV):
+      // Never stream microphone audio back into Gemini Live while Anbu is actively speaking or during
+      // the post-playback speaker/room reverb tail — completely preventing Anbu from hearing itself!
       const speakerSafeNoAec = this.useTvSafeMic || this.useAndroidSpeakerSafeMic;
-      const inReverbTail =
-        speakerSafeNoAec &&
-        !this.isSpeakerMuted &&
-        this.lastOutputEndedAt > 0 &&
-        Date.now() - this.lastOutputEndedAt < 320;
+      const outputStillScheduled = Boolean(
+        this.outputCtx && this.nextStartTime > this.outputCtx.currentTime + 0.02
+      );
       const isAnbuSpeakingNow =
-        (this.activeSources.length > 0 || this.ttsPlaybackActive) && !this.isSpeakerMuted;
-
-      if (speakerSafeNoAec && (isAnbuSpeakingNow || inReverbTail)) {
-        if (this.userVoiceActive) {
-          this.userVoiceActive = false;
-          this.callbacks.onUserSpeechActivity?.(false);
-        }
-        return;
-      }
-
-      // Kid Mode Uninterrupted Playback Guard: suppress ambient noise / brief babble while Anbu is singing or telling a story
-      const kidInTail =
-        this.kidModeActive &&
+        !this.isSpeakerMuted &&
+        (this.liveModelTurnActive ||
+          this.activeSources.length > 0 ||
+          outputStillScheduled ||
+          this.ttsPlaybackActive ||
+          this.activeTtsAudio !== null);
+      const tailMs = speakerSafeNoAec ? 850 : this.kidModeActive ? 750 : 650;
+      const inAcousticTail =
         !this.isSpeakerMuted &&
         this.lastOutputEndedAt > 0 &&
-        Date.now() - this.lastOutputEndedAt < 380;
-      if (this.kidModeActive && (isAnbuSpeakingNow || kidInTail)) {
+        Date.now() - this.lastOutputEndedAt < tailMs;
+
+      if (isAnbuSpeakingNow || inAcousticTail) {
         if (this.userVoiceActive) {
           this.userVoiceActive = false;
           this.callbacks.onUserSpeechActivity?.(false);
         }
-        return;
-      }
-
-      const echoGate = 0.028;
-      if (isAnbuSpeakingNow && rms < echoGate) {
-        if (this.userVoiceActive) {
-          this.userVoiceActive = false;
-          this.callbacks.onUserSpeechActivity?.(false);
+        // Send 1-2 pure silence frames right as Anbu starts speaking so server VAD cleanly closes any prior frame
+        if (this.silenceFlushFramesRemaining > 0) {
+          this.silenceFlushFramesRemaining--;
+          const silentBase64 = this.getSilentPcmBase64(
+            float32.length,
+            this.inputCtx?.sampleRate || 16000
+          );
+          try {
+            this.ws.send(JSON.stringify({ type: 'audio', audio: silentBase64 }));
+          } catch {
+            // socket closed mid-frame
+          }
         }
         return;
       }
 
       // Automatic lightweight client-side Voice Activity Detection (VAD) for live UI feedback
-      const vadThreshold = speakerSafeNoAec ? 0.032 : 0.018;
+      const vadThreshold = speakerSafeNoAec ? 0.032 : 0.02;
       if (rms >= vadThreshold) {
         this.userSilenceFrames = 0;
         if (!this.userVoiceActive) {
@@ -1288,7 +1415,7 @@ export class HerbaVoiceEngine {
     let rapidRestarts = 0;
     let lastStartAt = Date.now();
     let kidPendingTranscript = '';
-    let kidLastDispatched = '';
+    let lastProcessedFinalIdx = -1;
 
     const FATAL_ERRORS = new Set([
       'not-allowed',
@@ -1297,6 +1424,26 @@ export class HerbaVoiceEngine {
       'language-not-supported',
     ]);
 
+    const dispatchFallbackUtterance = (rawText: string) => {
+      const cleaned = rawText.trim();
+      if (!cleaned) return;
+      if (this.isLikelySelfEcho(cleaned)) return;
+      const norm = normalizeForEchoMatch(cleaned);
+      if (!norm) return;
+      const nowMs = Date.now();
+      const isRecentDuplicate =
+        nowMs - this.lastDispatchedUserAt < 3500 &&
+        (norm === this.lastDispatchedUserNorm ||
+          (norm.length >= 6 &&
+            this.lastDispatchedUserNorm.length >= 6 &&
+            (norm.includes(this.lastDispatchedUserNorm) ||
+              this.lastDispatchedUserNorm.includes(norm))));
+      if (isRecentDuplicate) return;
+      this.lastDispatchedUserNorm = norm;
+      this.lastDispatchedUserAt = nowMs;
+      this.callbacks.onFallbackUserUtterance(cleaned);
+    };
+
     const flushKidSpeech = () => {
       if (this.kidSilenceTimer !== null) {
         clearTimeout(this.kidSilenceTimer);
@@ -1304,22 +1451,26 @@ export class HerbaVoiceEngine {
       }
       const cleaned = kidPendingTranscript.trim();
       kidPendingTranscript = '';
-      if (!cleaned || cleaned === kidLastDispatched) return;
-      kidLastDispatched = cleaned;
-      window.setTimeout(() => {
-        if (kidLastDispatched === cleaned) kidLastDispatched = '';
-      }, 2400);
-      this.callbacks.onFallbackUserUtterance(cleaned);
+      if (!cleaned) return;
+      dispatchFallbackUtterance(cleaned);
     };
 
     rec.onresult = (event) => {
       rapidRestarts = 0;
       if (this.isMicMuted) return;
-      // In Kid Mode, never interrupt Anbu while a rhyme or story is actively playing
-      if (this.kidModeActive && (this.activeTtsAudio !== null || this.activeSources.length > 0)) {
+      // Universal anti-echo guard in ALL modes: never accept speech picked up while Anbu is speaking
+      // or during the 700ms post-speech speaker/room reverb tail.
+      const inTail = this.lastOutputEndedAt > 0 && Date.now() - this.lastOutputEndedAt < 700;
+      if (
+        this.ttsPlaybackActive ||
+        this.activeTtsAudio !== null ||
+        this.activeSources.length > 0 ||
+        inTail
+      ) {
         return;
       }
-      const last = event.results[event.results.length - 1];
+      const lastIdx = event.results.length - 1;
+      const last = event.results[lastIdx];
       if (!last) return;
       const transcript = last[0]?.transcript?.trim() || '';
       if (!transcript) return;
@@ -1330,6 +1481,7 @@ export class HerbaVoiceEngine {
           clearTimeout(this.kidSilenceTimer);
         }
         if (last.isFinal) {
+          lastProcessedFinalIdx = lastIdx;
           flushKidSpeech();
         } else {
           // Snappy 800ms end-of-speech timeout for young kids so they never wait long
@@ -1341,7 +1493,9 @@ export class HerbaVoiceEngine {
       }
 
       if (last.isFinal) {
-        this.callbacks.onFallbackUserUtterance(transcript);
+        if (lastIdx === lastProcessedFinalIdx) return;
+        lastProcessedFinalIdx = lastIdx;
+        dispatchFallbackUtterance(transcript);
       }
     };
     rec.onerror = (e) => {
@@ -1813,6 +1967,7 @@ export class HerbaVoiceEngine {
     this.stopPlaybackOnly();
     const token = ++this.speakToken;
     this.ttsPlaybackActive = true;
+    this.recordAssistantSpeech(cleanSpeech);
 
     // Pause browser speech recognition while Herba speaks so the mic doesn't echo Herba's own voice
     const hadRec = this.recognition as { stop?: () => void; start?: () => void } | null;
@@ -1830,6 +1985,7 @@ export class HerbaVoiceEngine {
         this.recognitionPausedForTts = false;
         const activeRec = this.recognition as { start?: () => void } | null;
         if (activeRec && !this.isMicMuted) {
+          // Wait 700ms so speaker/room reverb decays completely before re-opening browser speech mic
           window.setTimeout(() => {
             if (!this.recognitionPausedForTts && this.recognition === activeRec && !this.isMicMuted) {
               try {
@@ -1838,7 +1994,7 @@ export class HerbaVoiceEngine {
                 // ignore restart collision
               }
             }
-          }, 180);
+          }, 700);
         }
       }
     };
@@ -2681,6 +2837,7 @@ export class HerbaVoiceEngine {
   }
 
   public interrupt(): void {
+    this.liveModelTurnActive = false;
     if (this.liveModeActive) {
       this.ignoreLiveAudioUntilNextTurn = true;
       this.interruptedAt = Date.now();
@@ -2697,6 +2854,7 @@ export class HerbaVoiceEngine {
       }
     }
     this.stopPlaybackOnly();
+    this.lastOutputEndedAt = Date.now();
     if (this.outputTranscriptBuffer.trim()) {
       this.callbacks.onAssistantTranscript(`${this.outputTranscriptBuffer.trim()} —`, true);
       this.outputTranscriptBuffer = '';
@@ -2714,8 +2872,10 @@ export class HerbaVoiceEngine {
   private stopLiveResources(): void {
     this.isLiveConnected = false;
     this.liveModeActive = false;
+    this.liveModelTurnActive = false;
     this.ttsPlaybackActive = false;
     this.ignoreLiveAudioUntilNextTurn = false;
+    this.silenceFlushFramesRemaining = 0;
     this.stopLiveWatchdogs();
     this.stopAnalyserLoop();
     this.clearAudioQueue();

@@ -1564,6 +1564,7 @@ export const HerbaAvatar: React.FC<HerbaAvatarProps> = (props) => {
     activeStyle === 'sivam_curly' ||
     activeStyle === 'sivam_anu' ||
     activeStyle === 'sivam_lux' ||
+    activeStyle === 'sivam_bob' ||
     activeStyle === 'sivam_3d';
   if (isIllustratedCompanion) {
     const variant =
@@ -1573,6 +1574,8 @@ export const HerbaAvatar: React.FC<HerbaAvatarProps> = (props) => {
         ? 'anu'
         : activeStyle === 'sivam_lux'
         ? 'lux'
+        : activeStyle === 'sivam_bob'
+        ? 'bob'
         : 'wavy';
     return (
       <SivamRiveAvatar

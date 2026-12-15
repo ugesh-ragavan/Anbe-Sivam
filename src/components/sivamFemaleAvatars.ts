@@ -1214,3 +1214,389 @@ export function paintSivamLux2D(
 
   c.restore();
 }
+
+/**
+ * Variant 5 ("bob"):
+ * Clean minimalist monochrome short-bob female avatar inspired by the user's crisp ink line-art portrait:
+ * - Pure porcelain-white face, slender neck & rounded shoulders with bold jet-black ink outlines
+ * - Sleek chin-length parted black bob with inward-curving tapered face-framing tips & peeking rounded ears
+ * - Minimalist expressive oval black eyes with crisp curved upper lashlines, delicate angled nose, & animated mouth
+ * - Solid jet-black sweetheart-neckline tank top with clean shoulder straps
+ */
+export function paintSivamBob2D(
+  c: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  priHex: string,
+  sim: Sivam2DSimState,
+  emo: AvatarEmotion,
+  moodMode: SivamMoodMode | null,
+  speaking: boolean,
+  voiceMuted: boolean,
+  reducedMotion: boolean
+) {
+  const ink = '#0B0C10';
+  const paper = '#FFFFFF';
+  const subtleRim = 'rgba(255, 255, 255, 0.24)';
+
+  const sw = Math.max(2.1, r * 0.042);
+  const breath = reducedMotion ? 0 : Math.sin(sim.t * 1.6) * r * 0.011;
+  const hy = cy - r * 0.08 + (reducedMotion ? 0 : sim.bob * r * 0.85) + breath;
+
+  const isMom = moodMode === 1 || emo === 'caring';
+  const isHype = moodMode === 2 || emo === 'happy' || emo === 'excited' || emo === 'dance';
+  const isWitty = moodMode === 3;
+  const isThinking = emo === 'thinking';
+
+  const tiltDeg = reducedMotion
+    ? 0
+    : isWitty
+    ? -2.8 + Math.sin(sim.t * 1.4) * 0.7
+    : isMom
+    ? 2.6 + Math.sin(sim.t * 1.1) * 0.7
+    : isHype
+    ? Math.sin(sim.t * 3.1) * 2.2
+    : speaking
+    ? Math.sin(sim.t * 2.2) * 1.25
+    : Math.sin(sim.t * 0.9) * 0.85;
+  const tiltRad = (tiltDeg * Math.PI) / 180;
+  const tipSway = reducedMotion ? 0 : Math.sin(sim.t * 1.55) * r * 0.012;
+
+  c.save();
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+
+  // Soft studio halo so dark ink hair & top separate cleanly on dark themes
+  const halo = c.createRadialGradient(cx, hy + r * 0.06, r * 0.22, cx, hy + r * 0.06, r * 1.22);
+  halo.addColorStop(0, speaking ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.09)');
+  halo.addColorStop(0.65, 'rgba(255,255,255,0.025)');
+  halo.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = halo;
+  c.beginPath();
+  c.arc(cx, hy + r * 0.06, r * 1.22, 0, Math.PI * 2);
+  c.fill();
+
+  // ── 1. Slender White Neck, Rounded Shoulders & Black Sweetheart Tank Top ──
+  const neckTopY = hy + r * 0.36;
+  const shoulderY = hy + r * 0.64;
+  const bottomY = hy + r * 0.96;
+
+  // Full white neck + shoulder silhouette with clean floating bottom hem
+  const traceTorsoSkin = () => {
+    c.beginPath();
+    c.moveTo(cx - r * 0.145, neckTopY);
+    c.quadraticCurveTo(cx - r * 0.14, hy + r * 0.56, cx - r * 0.25, shoulderY);
+    c.lineTo(cx - r * 0.44, shoulderY);
+    c.bezierCurveTo(
+      cx - r * 0.66,
+      shoulderY + r * 0.02,
+      cx - r * 0.72,
+      shoulderY + r * 0.18,
+      cx - r * 0.71,
+      bottomY - r * 0.02
+    );
+    c.quadraticCurveTo(cx, bottomY + r * 0.11, cx + r * 0.71, bottomY - r * 0.02);
+    c.bezierCurveTo(
+      cx + r * 0.72,
+      shoulderY + r * 0.18,
+      cx + r * 0.66,
+      shoulderY + r * 0.02,
+      cx + r * 0.44,
+      shoulderY
+    );
+    c.lineTo(cx + r * 0.25, shoulderY);
+    c.quadraticCurveTo(cx + r * 0.14, hy + r * 0.56, cx + r * 0.145, neckTopY);
+    c.closePath();
+  };
+
+  traceTorsoSkin();
+  c.fillStyle = paper;
+  c.fill();
+
+  // Clip solid black sweetheart tank top + straps cleanly inside torso silhouette
+  c.save();
+  traceTorsoSkin();
+  c.clip();
+
+  // Vertical black shoulder straps
+  c.fillStyle = ink;
+  const strapW = r * 0.075;
+  c.fillRect(cx - r * 0.46, shoulderY - r * 0.02, strapW, r * 0.28);
+  c.fillRect(cx + r * 0.46 - strapW, shoulderY - r * 0.02, strapW, r * 0.28);
+
+  // Sweetheart-neckline black bodice
+  const bodiceTopY = shoulderY + r * 0.145;
+  c.beginPath();
+  c.moveTo(cx - r * 0.54, bottomY + r * 0.14);
+  c.lineTo(cx - r * 0.49, bodiceTopY + r * 0.06);
+  c.quadraticCurveTo(cx - r * 0.26, bodiceTopY - r * 0.04, cx, bodiceTopY + r * 0.075);
+  c.quadraticCurveTo(cx + r * 0.26, bodiceTopY - r * 0.04, cx + r * 0.49, bodiceTopY + r * 0.06);
+  c.lineTo(cx + r * 0.54, bottomY + r * 0.14);
+  c.closePath();
+  c.fillStyle = ink;
+  c.fill();
+  c.restore();
+
+  // Crisp outer ink outline on neck & shoulders (exact bold manga linework)
+  traceTorsoSkin();
+  c.strokeStyle = ink;
+  c.lineWidth = sw * 0.96;
+  c.stroke();
+
+  // Subtle rim highlight along lower torso hem so black tank separates cleanly on dark stage
+  c.strokeStyle = subtleRim;
+  c.lineWidth = Math.max(1.1, sw * 0.38);
+  c.beginPath();
+  c.moveTo(cx - r * 0.52, bottomY + r * 0.03);
+  c.quadraticCurveTo(cx, bottomY + r * 0.11, cx + r * 0.52, bottomY + r * 0.03);
+  c.stroke();
+
+  // ── 2. Animated Head Group ──
+  c.save();
+  c.translate(cx, hy + r * 0.14);
+  c.rotate(tiltRad);
+  c.translate(-cx, -(hy + r * 0.14));
+
+  // Back crown & sleek short-bob hair mass
+  const traceBobOuter = () => {
+    c.beginPath();
+    c.moveTo(cx + r * 0.06, hy - r * 0.78);
+    // Rounded crown left with gentle natural top curve
+    c.bezierCurveTo(cx - r * 0.24, hy - r * 0.88, cx - r * 0.58, hy - r * 0.56, cx - r * 0.56, hy - r * 0.1);
+    c.bezierCurveTo(cx - r * 0.54, hy + r * 0.16, cx - r * 0.46 + tipSway, hy + r * 0.36, cx - r * 0.27 + tipSway, hy + r * 0.48);
+    c.quadraticCurveTo(cx, hy + r * 0.44, cx + r * 0.27 + tipSway, hy + r * 0.48);
+    c.bezierCurveTo(cx + r * 0.46 + tipSway, hy + r * 0.36, cx + r * 0.54, hy + r * 0.16, cx + r * 0.56, hy - r * 0.1);
+    c.bezierCurveTo(cx + r * 0.58, hy - r * 0.54, cx + r * 0.36, hy - r * 0.82, cx + r * 0.1, hy - r * 0.78);
+    c.closePath();
+  };
+  traceBobOuter();
+  c.fillStyle = ink;
+  c.fill();
+  c.strokeStyle = subtleRim;
+  c.lineWidth = Math.max(1.2, sw * 0.44);
+  c.stroke();
+
+  // Symmetrical rounded white ears peeking neatly out on both sides (iconic silhouette feature!)
+  for (const side of [-1, 1] as const) {
+    c.fillStyle = paper;
+    c.strokeStyle = ink;
+    c.lineWidth = sw * 0.94;
+    c.beginPath();
+    c.ellipse(
+      cx + side * r * 0.515,
+      hy - r * 0.02,
+      r * 0.072,
+      r * 0.145,
+      side * 0.14,
+      0,
+      Math.PI * 2
+    );
+    c.fill();
+    c.stroke();
+  }
+
+  // Smooth Crisp White Oval Face with Bold Black Outline
+  const traceFace = () => {
+    c.beginPath();
+    c.moveTo(cx - r * 0.41, hy - r * 0.18);
+    c.bezierCurveTo(cx - r * 0.42, hy - r * 0.58, cx + r * 0.42, hy - r * 0.58, cx + r * 0.41, hy - r * 0.18);
+    c.bezierCurveTo(cx + r * 0.4, hy + r * 0.18, cx + r * 0.23, hy + r * 0.44, cx, hy + r * 0.465);
+    c.bezierCurveTo(cx - r * 0.23, hy + r * 0.44, cx - r * 0.4, hy + r * 0.18, cx - r * 0.41, hy - r * 0.18);
+    c.closePath();
+  };
+  traceFace();
+  c.fillStyle = paper;
+  c.fill();
+  c.strokeStyle = ink;
+  c.lineWidth = sw * 0.96;
+  c.stroke();
+
+  // Minimalist Gently Curved Dark Eyebrows
+  const browBaseY = hy - r * 0.185;
+  const leftBrowLift = isHype ? -r * 0.032 : isMom ? -r * 0.016 : isWitty ? r * 0.012 : isThinking ? -r * 0.014 : 0;
+  const rightBrowLift = isHype ? -r * 0.032 : isMom ? -r * 0.016 : isWitty ? -r * 0.042 : isThinking ? -r * 0.024 : 0;
+
+  c.strokeStyle = ink;
+  c.lineWidth = sw * 0.95;
+  for (const side of [-1, 1] as const) {
+    const lift = side < 0 ? leftBrowLift : rightBrowLift;
+    c.beginPath();
+    c.moveTo(cx + side * r * 0.095, browBaseY + r * 0.01 + lift);
+    c.quadraticCurveTo(
+      cx + side * r * 0.21,
+      browBaseY - r * 0.036 + lift,
+      cx + side * r * 0.315,
+      browBaseY + r * 0.008 + lift
+    );
+    c.stroke();
+  }
+
+  // Expressive Minimalist Solid-Black Oval Eyes with Sleek Upper Lash Curves
+  const eyeY = hy - r * 0.032;
+  const eyeVis = Math.max(0.05, 1.0 - sim.blink);
+  const happyArcEyes = emo === 'dance';
+
+  for (const side of [-1, 1] as const) {
+    const ex = cx + side * r * 0.195;
+    const ew = r * 0.056;
+    const eh = r * 0.088;
+
+    if (happyArcEyes) {
+      c.strokeStyle = ink;
+      c.lineWidth = sw * 1.05;
+      c.beginPath();
+      c.arc(ex, eyeY + r * 0.024, r * 0.085, Math.PI * 1.12, Math.PI * 1.88);
+      c.stroke();
+    } else if (eyeVis < 0.22) {
+      c.strokeStyle = ink;
+      c.lineWidth = sw * 1.02;
+      c.beginPath();
+      c.arc(ex, eyeY - r * 0.01, r * 0.09, Math.PI * 0.14, Math.PI * 0.86);
+      c.stroke();
+    } else {
+      const curH = eh * eyeVis;
+      const gx = ex + sim.gazeX * r * 0.022;
+      const gy = eyeY + sim.gazeY * r * 0.016 + r * 0.012;
+
+      // Solid black vertical oval eye
+      c.fillStyle = ink;
+      c.beginPath();
+      c.ellipse(gx, gy, ew, curH, 0, 0, Math.PI * 2);
+      c.fill();
+
+      // Subtle tiny crisp white catchlight so eyes feel alive without cluttering minimalist ink style
+      c.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      c.beginPath();
+      c.arc(gx - ew * 0.34, gy - curH * 0.32, Math.max(1.2, r * 0.014), 0, Math.PI * 2);
+      c.fill();
+
+      // Clean sleek curved upper lashline with delicate outward flick (exact reference silhouette)
+      c.strokeStyle = ink;
+      c.lineWidth = sw * 0.92;
+      c.beginPath();
+      c.moveTo(ex - side * r * 0.085, eyeY - curH * 0.56);
+      c.quadraticCurveTo(ex, eyeY - curH * 1.18, ex + side * r * 0.105, eyeY - curH * 0.62);
+      c.quadraticCurveTo(ex + side * r * 0.125, eyeY - curH * 0.7, ex + side * r * 0.135, eyeY - curH * 0.82);
+      c.stroke();
+    }
+  }
+
+  // Minimalist Tiny Delicate Angled Nose Mark (`<`)
+  const ny = hy + r * 0.125;
+  c.strokeStyle = ink;
+  c.lineWidth = sw * 0.68;
+  c.beginPath();
+  c.moveTo(cx + r * 0.012, ny - r * 0.032);
+  c.lineTo(cx - r * 0.024, ny + r * 0.008);
+  c.lineTo(cx + r * 0.006, ny + r * 0.034);
+  c.stroke();
+
+  // Minimalist Expressive Mouth & Smooth 60fps Audio Lip-Sync
+  const my = hy + r * 0.275;
+  if (voiceMuted) {
+    c.strokeStyle = ink;
+    c.lineWidth = sw * 0.82;
+    c.beginPath();
+    c.moveTo(cx - r * 0.048, my - r * 0.026);
+    c.lineTo(cx + r * 0.048, my + r * 0.026);
+    c.moveTo(cx + r * 0.048, my - r * 0.026);
+    c.lineTo(cx - r * 0.048, my + r * 0.026);
+    c.stroke();
+  } else if (sim.mouth > 0.06) {
+    const open = Math.min(1, sim.mouth);
+    const mw = r * (0.042 + 0.065 * open + 0.03 * Math.max(0, sim.wide));
+    const mh = r * (0.04 + 0.082 * open);
+
+    c.save();
+    c.beginPath();
+    c.ellipse(cx, my, mw, mh, 0, 0, Math.PI * 2);
+    c.fillStyle = ink;
+    c.fill();
+    c.clip();
+    if (open > 0.35 && mw > r * 0.07) {
+      c.fillStyle = paper;
+      c.fillRect(cx - mw, my - mh, mw * 2, mh * 0.42);
+    }
+    c.restore();
+  } else if (isHype) {
+    // Cheerful crisp open-smile D-shape
+    const mw = r * 0.115;
+    const mh = r * 0.075;
+    c.beginPath();
+    c.moveTo(cx - mw, my - r * 0.015);
+    c.quadraticCurveTo(cx, my - r * 0.005, cx + mw, my - r * 0.015);
+    c.quadraticCurveTo(cx + mw * 0.78, my + mh, cx, my + mh);
+    c.quadraticCurveTo(cx - mw * 0.78, my + mh, cx - mw, my - r * 0.015);
+    c.closePath();
+    c.fillStyle = ink;
+    c.fill();
+  } else if (isThinking) {
+    // Signature cute curious tiny 'o' dot from the reference illustration!
+    c.fillStyle = ink;
+    c.beginPath();
+    c.ellipse(cx, my, r * 0.028, r * 0.044, 0, 0, Math.PI * 2);
+    c.fill();
+  } else if (isWitty) {
+    c.strokeStyle = ink;
+    c.lineWidth = sw * 0.82;
+    c.beginPath();
+    c.moveTo(cx - r * 0.08, my + r * 0.01);
+    c.quadraticCurveTo(cx + r * 0.02, my + r * 0.024, cx + r * 0.1, my - r * 0.022);
+    c.stroke();
+  } else {
+    // Clean warm minimalist smile (gently wider in caring mode)
+    const smileW = isMom ? r * 0.115 : r * 0.092;
+    const smileDrop = isMom ? r * 0.048 : r * 0.036;
+    c.strokeStyle = ink;
+    c.lineWidth = sw * 0.82;
+    c.beginPath();
+    c.moveTo(cx - smileW, my - r * 0.012);
+    c.quadraticCurveTo(cx, my + smileDrop, cx + smileW, my - r * 0.012);
+    c.stroke();
+  }
+
+  // Front Parted Sleek Short-Bob Curtain Bangs Curving Inward to Chin-Level Tapered Tips!
+  c.fillStyle = ink;
+  // Left face-framing bob lock
+  c.beginPath();
+  c.moveTo(cx + r * 0.02, hy - r * 0.56);
+  c.bezierCurveTo(cx - r * 0.18, hy - r * 0.52, cx - r * 0.34, hy - r * 0.28, cx - r * 0.39, hy - r * 0.04);
+  c.bezierCurveTo(cx - r * 0.42, hy + r * 0.18, cx - r * 0.36 + tipSway, hy + r * 0.36, cx - r * 0.22 + tipSway, hy + r * 0.52);
+  c.bezierCurveTo(cx - r * 0.44 + tipSway, hy + r * 0.46, cx - r * 0.55, hy + r * 0.24, cx - r * 0.54, hy - r * 0.06);
+  c.bezierCurveTo(cx - r * 0.55, hy - r * 0.46, cx - r * 0.32, hy - r * 0.84, cx + r * 0.04, hy - r * 0.78);
+  c.closePath();
+  c.fill();
+
+  // Right face-framing bob lock
+  c.beginPath();
+  c.moveTo(cx + r * 0.02, hy - r * 0.56);
+  c.bezierCurveTo(cx + r * 0.2, hy - r * 0.5, cx + r * 0.34, hy - r * 0.26, cx + r * 0.39, hy - r * 0.04);
+  c.bezierCurveTo(cx + r * 0.42, hy + r * 0.18, cx + r * 0.36 + tipSway, hy + r * 0.36, cx + r * 0.22 + tipSway, hy + r * 0.52);
+  c.bezierCurveTo(cx + r * 0.44 + tipSway, hy + r * 0.46, cx + r * 0.55, hy + r * 0.24, cx + r * 0.54, hy - r * 0.06);
+  c.bezierCurveTo(cx + r * 0.55, hy - r * 0.46, cx + r * 0.34, hy - r * 0.82, cx + r * 0.04, hy - r * 0.78);
+  c.closePath();
+  c.fill();
+
+  c.restore(); // end head tilt transform
+
+  // Subtle persona micro-accent for Mom / Hype modes
+  if (!reducedMotion) {
+    if (isMom) {
+      const pulse = 0.65 + 0.35 * Math.sin(sim.t * 2.6);
+      c.font = `700 ${Math.max(12, Math.round(r * 0.17))}px "Plus Jakarta Sans", sans-serif`;
+      c.textAlign = 'center';
+      c.fillStyle = `rgba(242, 163, 148, ${(0.55 + 0.4 * pulse).toFixed(3)})`;
+      c.fillText('♥', cx + r * 0.82, hy - r * 0.46 + Math.sin(sim.t * 2.0) * r * 0.03);
+    } else if (isHype) {
+      c.font = `700 ${Math.max(12, Math.round(r * 0.17))}px "Plus Jakarta Sans", sans-serif`;
+      c.textAlign = 'center';
+      c.fillStyle = priHex;
+      c.fillText('✦', cx + r * 0.82, hy - r * 0.48 + Math.sin(sim.t * 4.2) * r * 0.04);
+      c.fillText('✦', cx - r * 0.82, hy - r * 0.36 + Math.cos(sim.t * 3.8) * r * 0.035);
+    }
+  }
+
+  c.restore();
+}
+

@@ -1,7 +1,7 @@
 import type { AvatarEmotion, SivamMoodMode } from '../types';
-import { paintSivamAnu2D, paintSivamLux2D } from './sivamFemaleAvatars';
+import { paintSivamAnu2D, paintSivamBob2D, paintSivamLux2D } from './sivamFemaleAvatars';
 
-export type Sivam2DVariant = 'wavy' | 'curly' | 'anu' | 'lux';
+export type Sivam2DVariant = 'wavy' | 'curly' | 'anu' | 'lux' | 'bob';
 
 export interface Sivam2DSimState {
   t: number;
@@ -1199,6 +1199,8 @@ export function paintSivamVariant2D(
     paintSivamAnu2D(c, cx, cy, r, priHex, sim, emo, moodMode, speaking, voiceMuted, reducedMotion);
   } else if (variant === 'lux') {
     paintSivamLux2D(c, cx, cy, r, priHex, sim, emo, moodMode, speaking, voiceMuted, reducedMotion);
+  } else if (variant === 'bob') {
+    paintSivamBob2D(c, cx, cy, r, priHex, sim, emo, moodMode, speaking, voiceMuted, reducedMotion);
   } else {
     paintSivam2D(c, cx, cy, r, priHex, sim, emo, moodMode, speaking, voiceMuted, reducedMotion);
   }

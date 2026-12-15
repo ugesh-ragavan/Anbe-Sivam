@@ -64,6 +64,7 @@ export function normalizeVoiceName(voiceName?: string | null): string {
 export const FEMALE_AVATAR_STYLES = new Set<AvatarStyle>([
   'sivam_anu',
   'sivam_lux',
+  'sivam_bob',
 ]);
 
 export const MALE_AVATAR_STYLES = new Set<AvatarStyle>([
@@ -105,9 +106,11 @@ export function getDefaultVoiceForAvatar(style?: AvatarStyle | string | null): s
     case 'cute_robot':
       return 'Robot'; // Robo — synth-bot voice for Gentle Bot
     case 'sivam_anu':
-      return 'Zephyr'; // Selvi — natural warm female voice for Anu
+      return 'Zephyr'; // Selvi — natural warm female voice
     case 'sivam_lux':
-      return 'Kore'; // Suba — crisp stylish female voice for Lux
+      return 'Kore'; // Suba — crisp stylish female voice
+    case 'sivam_bob':
+      return 'Aoede'; // Nila — smooth expressive female voice
     default:
       return 'Puck'; // Arun — default male voice
   }

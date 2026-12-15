@@ -132,6 +132,7 @@ const AVATAR_OPTIONS: Array<{ id: AvatarStyle; label: string }> = [
   { id: 'sivam_curly', label: 'Curly Hair (Male)' },
   { id: 'sivam_anu', label: 'Monochrome Indian (Female)' },
   { id: 'sivam_lux', label: 'Stylish Portrait (Female)' },
+  { id: 'sivam_bob', label: 'Minimal Bob (Female)' },
   { id: 'minimal_boy', label: 'Classic Glasses (Male)' },
   { id: 'handsome_boy', label: 'Friendly Guide (Male)' },
   { id: 'cute_robot', label: 'Gentle Bot' },

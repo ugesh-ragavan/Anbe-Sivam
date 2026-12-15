@@ -45,6 +45,7 @@ export type AvatarStyle =
   | 'sivam_curly'
   | 'sivam_anu'
   | 'sivam_lux'
+  | 'sivam_bob'
   | 'sivam_3d'
   | 'minimal_boy'
   | 'handsome_boy'

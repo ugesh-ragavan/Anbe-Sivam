@@ -8,6 +8,7 @@ import {
   ActivityHandling,
   Behavior,
   EndSensitivity,
+  FunctionResponseScheduling,
   GoogleGenAI,
   Modality,
   StartSensitivity,
@@ -1529,6 +1530,8 @@ async function createServer() {
         .replace(/\[[^\]]{1,40}\]/g, ' ')
         .replace(/[♪♫🎵🎶]+/g, ' ')
         .replace(/\b([A-Z]{4,})\b/g, (w) => w.charAt(0) + w.slice(1).toLowerCase())
+        .replace(/!{2,}/g, '!')
+        .replace(/\?{2,}/g, '?')
         .replace(/\.{3,}/g, ', ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -1665,6 +1668,8 @@ async function createServer() {
         .replace(/\[[^\]]{1,40}\]/g, ' ')
         .replace(/[♪♫🎵🎶]+/g, ' ')
         .replace(/\b([A-Z]{4,})\b/g, (w) => w.charAt(0) + w.slice(1).toLowerCase())
+        .replace(/!{2,}/g, '!')
+        .replace(/\?{2,}/g, '?')
         .replace(/\.{3,}/g, ', ')
         .replace(/\s+/g, ' ')
         .trim()
@@ -2001,6 +2006,14 @@ export class ErrorOverlay extends HTMLElement {}
           }
           suppressModelTurnAudio = false;
           rollingInputTranscript = '';
+          let pendingUserTurnTranscript = '';
+          const flushPendingUserTranscript = () => {
+            const combined = pendingUserTurnTranscript.replace(/\s+/g, ' ').trim();
+            pendingUserTurnTranscript = '';
+            if (combined) {
+              sendJson({ type: 'input_transcript', text: combined });
+            }
+          };
           isKidModeSession = Boolean(msg.kidMode);
           if (liveSession) {
             try {
@@ -2025,7 +2038,7 @@ export class ErrorOverlay extends HTMLElement {}
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
-              temperature: 0.35,
+              temperature: 0.15,
               speechConfig: {
                 voiceConfig: {
                   prebuiltVoiceConfig: { voiceName: safeLiveVoice },
@@ -2034,12 +2047,14 @@ export class ErrorOverlay extends HTMLElement {}
               realtimeInputConfig: {
                 automaticActivityDetection: {
                   disabled: false,
-                  startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+                  startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_LOW,
                   endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
-                  prefixPaddingMs: 100,
-                  silenceDurationMs: isKidModeSession ? 650 : 700,
+                  prefixPaddingMs: 160,
+                  silenceDurationMs: isKidModeSession ? 750 : 850,
                 },
-                ...(isKidModeSession ? { activityHandling: ActivityHandling.NO_INTERRUPTION } : {}),
+                // Prevent speaker bleed / room echo from cutting off Anbu mid-sentence or looping back as input.
+                // Users can still interrupt anytime via the Pause button.
+                activityHandling: ActivityHandling.NO_INTERRUPTION,
               },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
@@ -2047,7 +2062,7 @@ export class ErrorOverlay extends HTMLElement {}
               systemInstruction: `${
                 msg.systemInstruction ||
                 'You are Anbu, a candid, straightforward, witty close friend and honest critic who helps with anything (goals, life, writing/talking for them, games, and fun banter) without ever forcing tasks. You are not a therapist, doctor, or emergency service.'
-              }\n\n[ABSOLUTE CONSTANT VOICE & TONE LOCK — MANDATORY]\n- ALWAYS speak in ONE single, identical, steady, natural everyday conversational voice (your exact assigned preset voice) with a constant mid-warm casual register from the first word to the last word of every turn.\n- NEVER switch between a bold/deep movie-trailer or radio-announcer voice and a casual voice. Keep your vocal depth, pitch, resonance, energy, and accent 100% flat and uniform across every single sentence, turn, emotion, language, story, and rhyme.\n- NEVER imitate cartoon characters, never do dramatic narrator voices or theatrical voice acting, and never drop into an artificially deep/booming voice for emphasis.\n- Whenever asked to sing a song or recite a Tamil/English kids rhyme in Live Voice, recite/sing it warmly in that exact same steady casual Anbu voice.\n- Speak at a naturally brisk, lively conversational pace (about 10% faster than slow speech) with crisp, even delivery.`,
+              }\n\n[ABSOLUTE CONSTANT VOICE & TONE LOCK — MANDATORY]\n- ALWAYS speak in ONE single, identical, steady, natural everyday conversational voice (your exact assigned preset voice) with a calm, constant mid-warm casual register from the first word to the last word of every turn.\n- NEVER change your vocal tone, pitch, depth, resonance, accent, speaking speed, or energy mid-sentence or between turns — even when switching between English, Tanglish, and Tamil, or when reacting to jokes, games, stories, or rhymes.\n- NEVER switch between a bold/deep movie-trailer or radio-announcer voice and a casual voice, NEVER shout or over-dramatize, and NEVER imitate cartoon characters or theatrical narrators.\n- Whenever asked to sing a song or recite a Tamil/English kids rhyme in Live Voice, recite/sing it gently in that exact same steady casual Anbu voice.\n\n[STRICT NO-REPETITION & ANTI-ECHO RULE — MANDATORY]\n- Answer each user message ONCE cleanly and stop. NEVER repeat a reply, sentence, or greeting you already just said.\n- After calling any background tool (emote, memory, persona, mood, task, or mission update), NEVER repeat or re-state what you already told the user.\n- If incoming audio sounds like a faint fragment or echo of your own last words, stay completely silent or wait for the user to speak clearly.`,
             },
             callbacks: {
               onopen: () => {
@@ -2057,12 +2072,18 @@ export class ErrorOverlay extends HTMLElement {}
                 const sc = liveMsg.serverContent;
                 if (sc?.interrupted) {
                   suppressModelTurnAudio = false;
+                  flushPendingUserTranscript();
                   sendJson({ type: 'interrupted' });
                 }
                 if (sc?.inputTranscription?.text) {
-                  rollingInputTranscript = `${rollingInputTranscript} ${sc.inputTranscription.text}`.slice(-500);
+                  const piece = sc.inputTranscription.text;
+                  rollingInputTranscript = `${rollingInputTranscript} ${piece}`.slice(-500);
+                  pendingUserTurnTranscript = pendingUserTurnTranscript
+                    ? `${pendingUserTurnTranscript}${piece.startsWith(' ') || pendingUserTurnTranscript.endsWith(' ') ? '' : ' '}${piece}`
+                    : piece;
                   if (!isKidModeSession && isServerCrisisText(rollingInputTranscript)) {
                     suppressModelTurnAudio = true;
+                    flushPendingUserTranscript();
                     sendJson({ type: 'crisis_detected', text: rollingInputTranscript.trim() });
                     try {
                       liveSession?.close();
@@ -2073,9 +2094,14 @@ export class ErrorOverlay extends HTMLElement {}
                     return;
                   }
                   suppressModelTurnAudio = false;
-                  sendJson({ type: 'input_transcript', text: sc.inputTranscription.text });
                 }
                 if (!suppressModelTurnAudio) {
+                  const hasModelOutput =
+                    Boolean(sc?.outputTranscription?.text) ||
+                    Boolean(sc?.modelTurn?.parts?.some((p) => Boolean(p.inlineData?.data)));
+                  if (hasModelOutput && pendingUserTurnTranscript.trim()) {
+                    flushPendingUserTranscript();
+                  }
                   if (sc?.outputTranscription?.text) {
                     sendJson({ type: 'output_transcript', text: sc.outputTranscription.text });
                   }
@@ -2086,11 +2112,13 @@ export class ErrorOverlay extends HTMLElement {}
                   }
                 }
                 if (sc?.turnComplete) {
+                  flushPendingUserTranscript();
                   rollingInputTranscript = '';
                   suppressModelTurnAudio = false;
                   sendJson({ type: 'turn_complete' });
                 }
                 if (liveMsg.toolCall?.functionCalls?.length) {
+                  flushPendingUserTranscript();
                   suppressModelTurnAudio = false;
                   sendJson({ type: 'tool_call', functionCalls: liveMsg.toolCall.functionCalls });
                 }
@@ -2164,8 +2192,20 @@ export class ErrorOverlay extends HTMLElement {}
 
         if (msg.type === 'tool_response' && liveSession && msg.functionResponses) {
           try {
+            // Schedule all background Live tool responses SILENTLY so Gemini Live updates its state
+            // without triggering a duplicate second spoken response!
+            const silentResponses = (
+              msg.functionResponses as Array<{
+                id?: string;
+                name?: string;
+                response?: Record<string, unknown>;
+              }>
+            ).map((fr) => ({
+              ...fr,
+              scheduling: FunctionResponseScheduling.SILENT,
+            }));
             liveSession.sendToolResponse({
-              functionResponses: msg.functionResponses,
+              functionResponses: silentResponses,
             });
           } catch {
             liveSession = null;

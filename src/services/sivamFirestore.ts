@@ -374,6 +374,7 @@ export async function loadSivamWorkspaceCloud(params: {
           initial.settings.avatarStyle === 'sivam_curly' ||
           initial.settings.avatarStyle === 'sivam_anu' ||
           initial.settings.avatarStyle === 'sivam_lux' ||
+          initial.settings.avatarStyle === 'sivam_bob' ||
           initial.settings.avatarStyle === 'sivam_3d'
             ? 'minimal_boy'
             : initial.settings.avatarStyle,
@@ -451,6 +452,7 @@ export async function loadSivamWorkspaceCloud(params: {
         localPref === 'sivam_curly' ||
         localPref === 'sivam_anu' ||
         localPref === 'sivam_lux' ||
+        localPref === 'sivam_bob' ||
         localPref === 'minimal_boy' ||
         localPref === 'sivam_rive'
       ) {
@@ -464,7 +466,8 @@ export async function loadSivamWorkspaceCloud(params: {
       u.avatarStyle === 'sivam_rive' ||
       u.avatarStyle === 'sivam_curly' ||
       u.avatarStyle === 'sivam_anu' ||
-      u.avatarStyle === 'sivam_lux'
+      u.avatarStyle === 'sivam_lux' ||
+      u.avatarStyle === 'sivam_bob'
       ? (u.avatarStyle as AvatarStyle)
       : 'sivam_rive';
   })();
@@ -646,6 +649,7 @@ export async function updateSettingsCloud(
       settings.avatarStyle === 'sivam_curly' ||
       settings.avatarStyle === 'sivam_anu' ||
       settings.avatarStyle === 'sivam_lux' ||
+      settings.avatarStyle === 'sivam_bob' ||
       settings.avatarStyle === 'sivam_3d'
         ? 'minimal_boy'
         : settings.avatarStyle;

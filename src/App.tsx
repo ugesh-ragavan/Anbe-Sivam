@@ -689,7 +689,7 @@ export function App() {
       normalizeVoiceName(currentDb.settings.voiceName),
       getEffectiveTtsLanguage(currentDb.settings),
       {
-        rate: Math.min(1.22, (currentDb.settings.voiceRate ?? 1.0) * 1.05),
+        rate: currentDb.settings.voiceRate ?? 1.0,
         pitch: currentDb.settings.voicePitch ?? 1.0,
       }
     );
@@ -2771,6 +2771,9 @@ export function App() {
     }
   }, []);
 
+  const lastUserSendGuardRef = useRef<{ norm: string; at: number }>({ norm: '', at: 0 });
+  const lastAssistantFinalGuardRef = useRef<{ norm: string; at: number }>({ norm: '', at: 0 });
+
   // Text, Multimodal ("Show Anbu"), & Fallback Voice Chat Handler with Structured Agentic Tools & Focus Sprint Mode
   const handleSendMessage = useCallback(
     async (
@@ -2780,6 +2783,17 @@ export function App() {
     ) => {
       const cleaned = rawText.trim();
       if (!cleaned && !imageAttachment) return;
+      if (!imageAttachment && cleaned) {
+        const normKey = cleaned.toLowerCase().replace(/\s+/g, ' ');
+        const nowMs = Date.now();
+        if (
+          normKey === lastUserSendGuardRef.current.norm &&
+          nowMs - lastUserSendGuardRef.current.at < 2500
+        ) {
+          return;
+        }
+        lastUserSendGuardRef.current = { norm: normKey, at: nowMs };
+      }
       clearAmnesiaSequence();
       voiceRef.current?.unlockAudio();
 
@@ -3399,6 +3413,16 @@ export function App() {
           return;
         }
         setLiveDraftText('');
+        const normReply = cleaned.toLowerCase().replace(/\s+/g, ' ');
+        const nowMs = Date.now();
+        if (
+          normReply.length >= 6 &&
+          normReply === lastAssistantFinalGuardRef.current.norm &&
+          nowMs - lastAssistantFinalGuardRef.current.at < 5000
+        ) {
+          return;
+        }
+        lastAssistantFinalGuardRef.current = { norm: normReply, at: nowMs };
         const aiEmote = inferAvatarEmote(cleaned);
         if (aiEmote) {
           triggerAvatarEmoteRef.current(aiEmote);
