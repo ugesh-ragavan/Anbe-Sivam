@@ -960,7 +960,7 @@ export function App() {
         window.setTimeout(() => {
           void voiceRef.current?.speakText(
             spokenMessage,
-            currentDb.settings.voiceName || 'Zephyr',
+            normalizeVoiceName(currentDb.settings.voiceName),
             currentDb.settings.speechLanguage || 'auto'
           );
         }, 250);
@@ -1904,7 +1904,7 @@ export function App() {
       if (currentDb.settings.speakResponses && voiceRef.current && !voiceRef.current.isVoiceRunning()) {
         void voiceRef.current.speakText(
           `Boom! You crushed that sprint on ${taskTitle}! I just logged that win onto your Win Wall!`,
-          currentDb.settings.voiceName || 'Zephyr',
+          normalizeVoiceName(currentDb.settings.voiceName),
           getEffectiveTtsLanguage(currentDb.settings)
         );
       }
@@ -4812,7 +4812,7 @@ export function App() {
             voiceRef.current?.unlockAudio();
             void voiceRef.current?.speakText(
               text,
-              db.settings.voiceName || 'Zephyr',
+              normalizeVoiceName(db.settings.voiceName),
               db.settings.speechLanguage || 'auto'
             );
           }}

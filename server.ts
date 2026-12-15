@@ -377,16 +377,11 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'update_companion_settings',
     description:
-      'Update user preferences hands-free: speech language, voice name, avatar style, spoken replies on/off, or memory enabled on/off.',
+      'Update user preferences hands-free: speech language, avatar style, spoken replies on/off, or memory enabled on/off.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         speech_language: { type: Type.STRING, description: 'auto, ta-IN, en-IN, or en-US.' },
-        voice_name: {
-          type: Type.STRING,
-          description:
-            'Voice ID or Tamil name: Puck (Arun), Charon (Bala), Zephyr (Selvi), Kore (Suba), or Aoede (Sree).',
-        },
         avatar_style: {
           type: Type.STRING,
           description: 'sivam_rive, sivam_curly, minimal_boy, handsome_boy, cute_robot, or holo_blob.',
@@ -1516,11 +1511,8 @@ async function createServer() {
       }
       const {
         text,
-        voiceName = 'Zephyr',
+        voiceName = 'Puck',
         language = 'auto',
-        singing = false,
-        vibe = 'romantic',
-        kidMode = false,
       } = req.body as {
         text: string;
         voiceName?: string;
@@ -1529,7 +1521,10 @@ async function createServer() {
         vibe?: string;
         kidMode?: boolean;
       };
-      const rawText = String(text || '').trim();
+      const rawText = String(text || '')
+        .replace(/[♪♫🎵🎶]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       let cleanText = rawText;
       if (cleanText.length > 2600) {
         const sliced = cleanText.slice(0, 2600);
@@ -1557,139 +1552,55 @@ async function createServer() {
         : 'Puck';
       const hasTamilScript = /[\u0B80-\u0BFF]/.test(cleanText);
       const isTamilMode = hasTamilScript || language === 'ta-IN' || language === 'ta';
-      // Keep ONE consistent Anbu voice identity, steady pitch, and lively ~10% faster natural pace
-      // across ALL modes (Adult, Kid Mode, Rhymes, Songs) so Anbu never sounds like a different speaker.
-      const baseVoiceAnchor = isTamilMode
-        ? 'Consistent, steady, natural colloquial Tamil Nadu friend voice (Anbu) with the exact same clear vocal timbre, even pitch, stable volume, and a lively, brisk conversational pace'
-        : 'Consistent, steady, natural Indian-English and Tanglish friend voice (Anbu) with the exact same clear vocal timbre, even pitch, stable volume, and a lively, brisk conversational pace';
+      const resolvedLanguage = isTamilMode ? 'ta-IN' : language === 'en-US' ? 'en-US' : 'en-IN';
 
-      const spokenStyle = kidMode
-        ? `${baseVoiceAnchor}, spoken with warm big-brother friendliness and cheerful smiles for a young child`
-        : baseVoiceAnchor;
-
-      const buildSingingStyle = (lyricSample: string) => {
-        const isTamilLyric =
-          /[\u0B80-\u0BFF]/.test(lyricSample) ||
-          isTamilMode ||
-          language === 'tanglish';
-        const lyricAnchor = isTamilLyric
-          ? 'Consistent, steady, natural colloquial Tamil Nadu friend voice (Anbu) with the exact same clear vocal timbre, even pitch, and stable volume'
-          : 'Consistent, steady, natural Indian-English and Tanglish friend voice (Anbu) with the exact same clear vocal timbre, even pitch, and stable volume';
-        if (kidMode) {
-          return `${lyricAnchor}, reciting and singing a joyful kids rhyme aloud with lively bouncy rhythm, cheerful warmth, and a crisp brisk pace`;
-        }
-        const vibeFlavor =
-          vibe === 'upbeat'
-            ? 'playful rhythmic bounce and bright energy'
-            : vibe === 'feelgood'
-            ? 'warm sing-along rhythm and cheerful flow'
-            : vibe === 'nostalgic'
-            ? 'warm heartfelt rhythm and gentle melodic flow'
-            : vibe === 'chill'
-            ? 'smooth easy rhythmic flow'
-            : 'warm melodic rhythm and gentle feeling';
-        return `${lyricAnchor}, singing aloud naturally in that same friendly voice with ${vibeFlavor} and a crisp, steady pace`;
-      };
-
-      // Parse ♪ ... ♪ or ♫ ... ♫ singing blocks, or treat entire text as sung when singing=true
-      const hasSingingMarkers = Boolean(singing) || /[♪♫]/.test(cleanText);
-      const ttsParts: Array<{ text: string; speechMetadata: { style: string } }> = [];
-
-      if (singing) {
-        const sanitizedSong = cleanText.replace(/[♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
-        ttsParts.push({
-          text: sanitizedSong || cleanText,
-          speechMetadata: { style: buildSingingStyle(sanitizedSong || cleanText) },
-        });
-      } else if (hasSingingMarkers) {
-        const segmentRegex = /[♪♫]([^♪♫]+)[♪♫]/g;
-        let lastIdx = 0;
-        let match: RegExpExecArray | null;
-        while ((match = segmentRegex.exec(cleanText)) !== null) {
-          const before = cleanText
-            .slice(lastIdx, match.index)
-            .replace(/[♪♫🎵🎶]+/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (before) {
-            ttsParts.push({ text: before, speechMetadata: { style: spokenStyle } });
-          }
-          const sung = match[1]
-            .replace(/[♪♫🎵🎶]+/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (sung) {
-            ttsParts.push({ text: sung, speechMetadata: { style: buildSingingStyle(sung) } });
-          }
-          lastIdx = match.index + match[0].length;
-        }
-        const after = cleanText
-          .slice(lastIdx)
-          .replace(/[♪♫🎵🎶]+/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim();
-        if (after) {
-          const hadUnclosedNote = /[♪♫]/.test(cleanText.slice(lastIdx));
-          ttsParts.push({
-            text: after,
-            speechMetadata: { style: hadUnclosedNote ? buildSingingStyle(after) : spokenStyle },
-          });
-        }
-      }
-
-      if (ttsParts.length === 0) {
-        const sanitized = cleanText.replace(/[♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
-        ttsParts.push({
-          text: sanitized || cleanText,
-          speechMetadata: { style: hasSingingMarkers ? buildSingingStyle(sanitized) : spokenStyle },
-        });
-      }
-
-      const runTtsWithModel = (model: string) =>
-        getClients().ttsAi.models.generateContent({
+      // Use official Interactions API with pure locked prebuilt voice + fixed seed (ZERO variable style steering)
+      // so Anbu's vocal timbre, pitch, and identity remain 100% constant across every turn, mode, and rhyme!
+      const runLockedTts = (model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts') =>
+        getClients().ttsAi.interactions.create({
           model,
-          contents: [
+          input: [
             {
-              role: 'user',
-              parts:
-                model === 'gemini-3.8-flash-tts' && hasSingingMarkers
-                  ? (ttsParts as never)
-                  : ([
-                      {
-                        text: ttsParts.map((p) => p.text).join(' '),
-                        speechMetadata: {
-                          style: hasSingingMarkers ? buildSingingStyle(cleanText) : spokenStyle,
-                        },
-                      },
-                    ] as never),
+              type: 'text',
+              text: cleanText,
             },
           ],
-          config: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: safeVoiceName },
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [
+              {
+                language: resolvedLanguage,
+                voice: safeVoiceName,
               },
-            },
+            ],
+            seed: 42,
           },
+          store: false,
         });
 
-      // ALWAYS use gemini-3.8-flash-lite-tts as the single primary TTS model across ALL modes
-      // (Adult, Kid Mode, Rhymes, Songs) so Anbu's voice identity, pitch, and timbre stay 100% consistent!
-      const primaryModel = 'gemini-3.8-flash-lite-tts';
-      const fallbackModel = 'gemini-3.8-flash-tts';
-      let response;
+      // Always keep gemini-3.8-flash-lite-tts as the single locked voice model (retry once before any fallback)
+      let interaction;
       try {
-        response = await runTtsWithModel(primaryModel);
-      } catch (primaryErr) {
-        console.warn(`[Anbe-SIVAM /api/sivam/tts] ${primaryModel} fallback to ${fallbackModel}:`, primaryErr);
-        response = await runTtsWithModel(fallbackModel);
+        interaction = await runLockedTts('gemini-3.8-flash-lite-tts');
+      } catch (firstErr) {
+        console.warn('[Anbe-SIVAM /api/sivam/tts] retry gemini-3.8-flash-lite-tts:', firstErr);
+        try {
+          await new Promise((r) => setTimeout(r, 250));
+          interaction = await runLockedTts('gemini-3.8-flash-lite-tts');
+        } catch (secondErr) {
+          console.warn('[Anbe-SIVAM /api/sivam/tts] fallback to gemini-3.8-flash-tts:', secondErr);
+          interaction = await runLockedTts('gemini-3.8-flash-tts');
+        }
       }
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+      const base64Audio = interaction.output_audio?.data;
       if (!base64Audio) {
         return res.status(502).json({ error: 'No audio returned by TTS model.' });
       }
-      return res.json({ audioBase64: base64Audio, mimeType: 'audio/wav' });
+      return res.json({
+        audioBase64: base64Audio,
+        mimeType: interaction.output_audio?.mime_type || 'audio/wav',
+      });
     } catch (err: unknown) {
       const parsed = parseGeminiError(err);
       console.error('[Anbe-SIVAM /api/sivam/tts]', parsed.statusCode, parsed.message);
@@ -1962,6 +1873,7 @@ export class ErrorOverlay extends HTMLElement {}
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
+              temperature: 0.6,
               speechConfig: {
                 voiceConfig: {
                   prebuiltVoiceConfig: { voiceName: safeLiveVoice },
@@ -1987,7 +1899,7 @@ export class ErrorOverlay extends HTMLElement {}
               systemInstruction: `${
                 msg.systemInstruction ||
                 'You are Anbu, a candid, straightforward, witty close friend and honest critic who helps with anything (goals, life, writing/talking for them, games, and fun banter) without ever forcing tasks. You are not a therapist, doctor, or emergency service.'
-              }\n\n[LIVE VOICE CONSISTENCY & PACE — MANDATORY]\n- Keep ONE completely consistent Anbu voice timbre, pitch, and warmth across ALL replies (normal chat, stories, Kid Mode, and rhymes/songs).\n- Whenever asked to sing a song or recite a Tamil/English kids rhyme in Live Voice, sing/recite it DIRECTLY right now in your own joyful voice with clear rhythm — never try to trigger an external audio player or backing track.\n- Speak at a naturally brisk, energetic conversational pace (about 10% faster than slow/relaxed speech) with crisp delivery and no sluggish pauses.`,
+              }\n\n[ABSOLUTE SINGLE VOICE LOCK — MANDATORY]\n- ALWAYS speak in ONE single, identical, steady natural voice (your exact assigned preset voice) across every single sentence, turn, language, story, and rhyme.\n- NEVER imitate cartoon characters, never do character voices or sound-effect impersonations, and never change vocal pitch, accent, gender, or speaker identity between sentences or turns.\n- Whenever asked to sing a song or recite a Tamil/English kids rhyme in Live Voice, recite/sing it warmly in that exact same steady Anbu voice — never switch voices or wait for an external player.\n- Speak at a naturally brisk, lively conversational pace (about 10% faster than slow speech) with crisp, even delivery.`,
             },
             callbacks: {
               onopen: () => {

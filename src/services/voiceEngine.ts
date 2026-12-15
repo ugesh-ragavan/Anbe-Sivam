@@ -318,14 +318,14 @@ export class HerbaVoiceEngine {
   private songAccompaniment = new AnbuSongAccompaniment();
   private callbacks: VoiceCallbacks;
 
-  // Keep full replies inside a single TTS request (up to 1800 chars) so voice timbre, pitch, and volume stay rock-steady across every sentence
-  private static readonly SPEECH_CHUNK_CHARS = 1800;
+  // Keep full replies inside a single TTS request (up to 2400 chars) so voice timbre, pitch, and volume stay rock-steady across every sentence
+  private static readonly SPEECH_CHUNK_CHARS = 2400;
   private static readonly MAX_SPEECH_CHUNKS = 8;
   private static readonly TTS_FETCH_TIMEOUT_MS = 22_000;
-  // Overall ~10% faster natural speaking pace across Neural TTS, rhymes/songs, lectures, and browser fallback
+  // Overall ~10% faster natural speaking pace across Neural TTS (pitch-preserved via HTMLAudioElement.preservesPitch)
   private static readonly BASE_SPEECH_SPEED = 1.1;
-  // Subtle 5% PCM rate boost (paired with brisk Live prompt cadence) for ~10% faster Live Voice without pitch drift
-  private static readonly LIVE_PCM_PLAYBACK_RATE = 1.05;
+  // Keep Live PCM playback rate at exact 1.0 so Live Voice pitch matches Neural TTS 1:1 (brisk pace handled via Live cadence)
+  private static readonly LIVE_PCM_PLAYBACK_RATE = 1.0;
 
   constructor(callbacks: VoiceCallbacks) {
     this.callbacks = callbacks;
@@ -906,7 +906,7 @@ export class HerbaVoiceEngine {
           JSON.stringify({
             type: 'init',
             systemInstruction: options.systemInstruction,
-            voiceName: options.voiceName || 'Zephyr',
+            voiceName: options.voiceName || 'Puck',
             isCustomerIntroMode: options.isCustomerIntroMode,
             kidMode: Boolean(options.kidMode),
           })
@@ -1454,37 +1454,49 @@ export class HerbaVoiceEngine {
     token: number,
     extra?: { singing?: boolean; vibe?: SongVibe; kidMode?: boolean }
   ): Promise<string | null> {
-    const controller = new AbortController();
-    this.activeTtsFetchAbort = controller;
-    const timeoutId = window.setTimeout(() => controller.abort(), HerbaVoiceEngine.TTS_FETCH_TIMEOUT_MS);
+    const maxAttempts = 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (this.speakToken !== token || this.isSpeakerMuted) return null;
+      const controller = new AbortController();
+      this.activeTtsFetchAbort = controller;
+      const timeoutId = window.setTimeout(() => controller.abort(), HerbaVoiceEngine.TTS_FETCH_TIMEOUT_MS);
 
-    try {
-      const res = await fetch('/api/sivam/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: chunkText,
-          voiceName,
-          language,
-          ...(extra?.singing ? { singing: true, vibe: extra.vibe || 'romantic' } : {}),
-          ...(extra?.kidMode ? { kidMode: true } : {}),
-        }),
-        signal: controller.signal,
-      });
-      if (this.speakToken !== token || !res.ok) return null;
-      const data = (await res.json()) as { audioBase64?: string };
-      return data.audioBase64 || null;
-    } catch (err) {
-      if ((err as { name?: string })?.name !== 'AbortError') {
-        console.warn('[HerbaVoice] Neural TTS chunk error:', err);
+      try {
+        const res = await fetch('/api/sivam/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: chunkText,
+            voiceName,
+            language,
+            ...(extra?.singing ? { singing: true, vibe: extra.vibe || 'romantic' } : {}),
+            ...(extra?.kidMode ? { kidMode: true } : {}),
+          }),
+          signal: controller.signal,
+        });
+        if (this.speakToken !== token) return null;
+        if (res.ok) {
+          const data = (await res.json()) as { audioBase64?: string };
+          if (data.audioBase64) return data.audioBase64;
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'AbortError') {
+          if (this.speakToken !== token) return null;
+        } else {
+          console.warn(`[HerbaVoice] Neural TTS attempt ${attempt + 1} error:`, err);
+        }
+      } finally {
+        clearTimeout(timeoutId);
+        if (this.activeTtsFetchAbort === controller) {
+          this.activeTtsFetchAbort = null;
+        }
       }
-      return null;
-    } finally {
-      clearTimeout(timeoutId);
-      if (this.activeTtsFetchAbort === controller) {
-        this.activeTtsFetchAbort = null;
+
+      if (attempt < maxAttempts - 1 && this.speakToken === token && !this.isSpeakerMuted) {
+        await new Promise((r) => window.setTimeout(r, 350 * (attempt + 1)));
       }
     }
+    return null;
   }
 
   private activeVoiceRate = HerbaVoiceEngine.BASE_SPEECH_SPEED;
@@ -1527,7 +1539,7 @@ export class HerbaVoiceEngine {
    */
   public async speakText(
     text: string,
-    voiceName = 'Zephyr',
+    voiceName = 'Puck',
     language = 'auto',
     opts?: { rate?: number; pitch?: number; kidMode?: boolean }
   ): Promise<void> {
@@ -1806,7 +1818,7 @@ export class HerbaVoiceEngine {
       return this.speakToken === token;
     }
 
-    const voiceName = options.voiceName || 'Zephyr';
+    const voiceName = options.voiceName || 'Puck';
     const language = options.language || 'auto';
 
     try {
@@ -1883,7 +1895,8 @@ export class HerbaVoiceEngine {
 
       const src = ctx.createBufferSource();
       src.buffer = buffer;
-      src.playbackRate.value = this.activeVoiceRate;
+      // Keep Web Audio fallback at 1.0x so AudioBufferSourceNode never pitch-shifts Anbu's voice
+      src.playbackRate.value = 1.0;
       src.connect(analyser);
       analyser.connect(ctx.destination);
 
