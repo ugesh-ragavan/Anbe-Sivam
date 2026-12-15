@@ -137,6 +137,8 @@ import {
   normalizePillarId,
   normalizeVoiceName,
   pickMicroSprintTask,
+  resolveEffectiveVoiceName,
+  resolveVoiceForAvatarChange,
   USER_FEELING_PRESETS,
 } from './services/anbuAgent';
 import {
@@ -981,24 +983,49 @@ export function App() {
   const handleUpdateSettings = useCallback(async (patch: Partial<CompanionSettings>) => {
     const uid = authUserRef.current?.uid;
     const prevSettings = dbRef.current.settings;
-    const nextSettings: CompanionSettings = { ...prevSettings, ...patch };
+    const effectivePatch: Partial<CompanionSettings> = { ...patch };
+    if (effectivePatch.avatarStyle !== undefined && effectivePatch.voiceName === undefined) {
+      const autoVoice = resolveVoiceForAvatarChange(
+        effectivePatch.avatarStyle,
+        prevSettings.voiceName
+      );
+      if (autoVoice) {
+        effectivePatch.voiceName = autoVoice;
+      }
+    }
+    const nextSettings: CompanionSettings = { ...prevSettings, ...effectivePatch };
+    nextSettings.voiceName = resolveEffectiveVoiceName(
+      nextSettings.voiceName,
+      nextSettings.avatarStyle
+    );
     const nextDb: SivamDatabase = { ...dbRef.current, settings: nextSettings };
     dbRef.current = nextDb;
-    setDb((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }));
+    setDb((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        ...effectivePatch,
+        voiceName: nextSettings.voiceName,
+      },
+    }));
 
-    if (patch.speakResponses !== undefined) {
-      voiceRef.current?.setSpeakerMuted(!patch.speakResponses);
+    if (effectivePatch.speakResponses !== undefined) {
+      voiceRef.current?.setSpeakerMuted(!effectivePatch.speakResponses);
     }
 
     const languageChanged =
-      (patch.conversationMode !== undefined &&
-        patch.conversationMode !== prevSettings.conversationMode) ||
-      (patch.speechLanguage !== undefined &&
-        patch.speechLanguage !== prevSettings.speechLanguage);
+      (effectivePatch.conversationMode !== undefined &&
+        effectivePatch.conversationMode !== prevSettings.conversationMode) ||
+      (effectivePatch.speechLanguage !== undefined &&
+        effectivePatch.speechLanguage !== prevSettings.speechLanguage);
+
+    const voiceChanged =
+      effectivePatch.voiceName !== undefined &&
+      normalizeVoiceName(effectivePatch.voiceName) !== normalizeVoiceName(prevSettings.voiceName);
 
     const kidModeToggled =
-      patch.kidMode !== undefined &&
-      Boolean(patch.kidMode.enabled) !== Boolean(prevSettings.kidMode?.enabled);
+      effectivePatch.kidMode !== undefined &&
+      Boolean(effectivePatch.kidMode.enabled) !== Boolean(prevSettings.kidMode?.enabled);
 
     if (kidModeToggled && nextSettings.kidMode?.enabled) {
       // Kid Mode ON: joyfully energize avatar and pause adult productivity tools
@@ -1009,9 +1036,11 @@ export function App() {
       setNudgeToast(null);
     }
 
-    if (languageChanged || kidModeToggled) {
-      // Clear prior text-chat inertia so the very next reply follows the new mode/language immediately
-      chatHistoryRef.current = [];
+    if (languageChanged || kidModeToggled || voiceChanged) {
+      if (languageChanged || kidModeToggled) {
+        // Clear prior text-chat inertia so the very next reply follows the new mode/language immediately
+        chatHistoryRef.current = [];
+      }
       if (voiceRef.current?.isVoiceRunning()) {
         voiceRef.current.stopAll();
         setLiveDraftText('');
@@ -1025,7 +1054,7 @@ export function App() {
           .startVoice({
             preferLive: true,
             systemInstruction,
-            voiceName: normalizeVoiceName(nextSettings.voiceName),
+            voiceName: resolveEffectiveVoiceName(nextSettings.voiceName, nextSettings.avatarStyle),
             speechLanguage: getEffectiveLiveSpeechLang(nextSettings),
             micInputMode: nextSettings.micInputMode || 'auto',
             kidMode: Boolean(nextSettings.kidMode?.enabled),
@@ -1035,7 +1064,7 @@ export function App() {
     }
 
     if (uid) {
-      await updateSettingsCloud(uid, patch);
+      await updateSettingsCloud(uid, effectivePatch);
     }
   }, [stopLectureMode]);
 
@@ -1372,11 +1401,9 @@ export function App() {
 
       setDb((prev) => ({ ...prev, messages: [confusedMsg] }));
       setAvatarEmotion('thinking');
-      setAssistantState('speaking');
       setStatusDetail(phase1Status);
       setAmnesiaOverlay({ phase: 'confused', text: phase1Text });
       triggerAvatarEmote('thinking');
-      setLipSyncNonce((n) => n + 1);
 
       voiceRef.current?.unlockAudio();
       if (settings.speakResponses && voiceRef.current) {
@@ -1407,11 +1434,9 @@ export function App() {
           messages: [...prev.messages, wakingMsg],
         }));
         setAvatarEmotion('happy');
-        setAssistantState('speaking');
         setStatusDetail(phase2Status);
         setAmnesiaOverlay({ phase: 'waking', text: phase2Text });
         triggerAvatarEmote('laugh');
-        setLipSyncNonce((n) => n + 1);
 
         if (settings.speakResponses && voiceRef.current) {
           void voiceRef.current
@@ -3051,7 +3076,6 @@ export function App() {
         if (isCelebratory) {
           setStatusDetail(isKidModeNow ? 'Yay! Best friends!' : 'Hyping you up!');
         }
-        setLipSyncNonce((n) => n + 1);
 
         // Organic zero-button avatar emotes (if AI didn't already call show_avatar_emote)
         if (!emoteFiredDuringTurnRef.current) {
@@ -3073,7 +3097,6 @@ export function App() {
 
         const triggeredSingTool = Boolean(toolsUsed?.includes('sing_song'));
         if (!triggeredSingTool && currentDb.settings.speakResponses && voiceRef.current) {
-          setAssistantState('speaking');
           try {
             await voiceRef.current.speakText(
               replyText,
@@ -3430,7 +3453,7 @@ export function App() {
         if (dbRef.current.settings.kidMode?.enabled) return;
         triggerCrisisRef.current(transcriptText, 'Possible severe distress detected during live voice');
       },
-    });
+    }, fallbackAudioLevelRef);
     engine.setSpeakerMuted(!dbRef.current.settings.speakResponses);
     voiceRef.current = engine;
     return () => {
@@ -4024,29 +4047,8 @@ export function App() {
 
   const handleChangeVoice = useCallback(
     (voiceName: string) => {
-      const safeVoice = normalizeVoiceName(voiceName);
+      const safeVoice = resolveEffectiveVoiceName(voiceName, dbRef.current.settings.avatarStyle);
       void handleUpdateSettings({ voiceName: safeVoice });
-      if (voiceRef.current?.isVoiceRunning()) {
-        const currentDb = dbRef.current;
-        voiceRef.current.stopAll();
-        setLiveDraftText('');
-        const systemInstruction = buildSivamSystemPrompt({
-          db: currentDb,
-          mode: modeRef.current,
-          activeExercise: activeExerciseRef.current,
-          recentTranscript: currentDb.messages,
-        });
-        void voiceRef.current
-          .startVoice({
-            preferLive: true,
-            systemInstruction,
-            voiceName: safeVoice,
-            speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
-            micInputMode: currentDb.settings.micInputMode || 'auto',
-            kidMode: Boolean(currentDb.settings.kidMode?.enabled),
-          })
-          .then((res) => setVoiceConnected(res !== 'failed'));
-      }
     },
     [handleUpdateSettings]
   );
@@ -4174,7 +4176,7 @@ export function App() {
     [pushTranscriptMessage, handleCreateFocusSprint, handleSendMessage]
   );
 
-  const audioLevelRef = voiceRef.current?.audioLevelRef || fallbackAudioLevelRef;
+  const audioLevelRef = fallbackAudioLevelRef;
   const openRhythmCount = (db.rhythmTasks || []).filter((t) => !t.completed).length;
   const isPrimaryAdmin = Boolean(authUser && isAdminEmail(authUser.email));
   const profileMatchesAuth = Boolean(

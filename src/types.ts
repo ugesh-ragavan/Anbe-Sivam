@@ -43,6 +43,8 @@ export type SivamMoodMode = 0 | 1 | 2 | 3;
 export type AvatarStyle =
   | 'sivam_rive'
   | 'sivam_curly'
+  | 'sivam_anu'
+  | 'sivam_lux'
   | 'sivam_3d'
   | 'minimal_boy'
   | 'handsome_boy'

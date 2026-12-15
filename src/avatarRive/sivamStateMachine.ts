@@ -427,11 +427,14 @@ export function stepSivamStateMachine({
   // ── Layer 4: Real-Time 1D Lip-Sync Viseme Blend (0 -> 100) ──
   const targetOpen01 =
     inputs.isSpeaking && !isPaused ? clamp(inputs.mouthOpen / 100, 0, 1) : 0;
-  const mouthLambda = targetOpen01 > rt.mouthOpen01 ? 26 : 16;
+  const mouthLambda = targetOpen01 > rt.mouthOpen01 ? 44 : 32;
   rt.mouthOpen01 = damp(rt.mouthOpen01, targetOpen01, mouthLambda, stepDt);
+  if (targetOpen01 === 0 && rt.mouthOpen01 < 0.012) {
+    rt.mouthOpen01 = 0;
+  }
 
-  if (inputs.isSpeaking && rt.mouthOpen01 > 0.04) {
-    rt.vowelPhase += effectiveDt * (5.8 + rt.mouthOpen01 * 4.2);
+  if (inputs.isSpeaking && rt.mouthOpen01 > 0.03) {
+    rt.vowelPhase += effectiveDt * (6.4 + rt.mouthOpen01 * 4.8);
   }
 
   const m = rt.mouthOpen01;
@@ -440,18 +443,18 @@ export function stepSivamStateMachine({
   const roundWave = 0.5 + 0.5 * Math.cos(rt.vowelPhase * 0.72 + 1.1);
 
   const rawWideE =
-    m > 0.05 ? clamp(1 - Math.abs(m - 0.3) / 0.32, 0, 1) * (0.65 + 0.35 * vowelCycle) : 0;
+    m > 0.04 ? clamp(1 - Math.abs(m - 0.3) / 0.32, 0, 1) * (0.65 + 0.35 * vowelCycle) : 0;
   const rawOpenA =
-    m > 0.14 ? clamp(1 - Math.abs(m - 0.62) / 0.42, 0, 1) * (0.7 + 0.3 * (1 - roundWave * 0.4)) : 0;
+    m > 0.12 ? clamp(1 - Math.abs(m - 0.62) / 0.42, 0, 1) * (0.7 + 0.3 * (1 - roundWave * 0.4)) : 0;
   const rawRoundO =
-    m > 0.38 ? clamp((m - 0.38) / 0.58, 0, 1) * (0.55 + 0.45 * roundWave) : 0;
+    m > 0.36 ? clamp((m - 0.36) / 0.58, 0, 1) * (0.55 + 0.45 * roundWave) : 0;
 
-  rt.visemeWideE = damp(rt.visemeWideE, rawWideE, 18, stepDt);
-  rt.visemeOpenA = damp(rt.visemeOpenA, rawOpenA, 18, stepDt);
-  rt.visemeRoundO = damp(rt.visemeRoundO, rawRoundO, 16, stepDt);
+  rt.visemeWideE = damp(rt.visemeWideE, rawWideE, 30, stepDt);
+  rt.visemeOpenA = damp(rt.visemeOpenA, rawOpenA, 30, stepDt);
+  rt.visemeRoundO = damp(rt.visemeRoundO, rawRoundO, 28, stepDt);
 
   const openSum = rt.visemeWideE + rt.visemeOpenA + rt.visemeRoundO;
-  const closedFactor = clamp(1 - m * 2.2, 0, 1);
+  const closedFactor = clamp(1 - m * 2.6, 0, 1);
   const visemes: VisemeWeights = {
     restSmile: closedFactor * (1 - rt.visemeMomSmile),
     momSoftSmile: closedFactor * rt.visemeMomSmile,

@@ -1,4 +1,5 @@
 import type {
+  AvatarStyle,
   CheckInSchedule,
   ConversationLanguageMode,
   DailyAnchor,
@@ -17,7 +18,7 @@ import type {
 export interface SivamVoiceOption {
   id: string;
   label: string;
-  gender: 'male' | 'female';
+  gender: 'male' | 'female' | 'robot';
   tagline: string;
 }
 
@@ -27,6 +28,7 @@ export const SIVAM_VOICE_OPTIONS: SivamVoiceOption[] = [
   { id: 'Zephyr', label: 'Selvi', gender: 'female', tagline: 'Natural everyday buddy' },
   { id: 'Kore', label: 'Suba', gender: 'female', tagline: 'Crisp & straight-talking' },
   { id: 'Aoede', label: 'Sree', gender: 'female', tagline: 'Playful, warm & expressive' },
+  { id: 'Robot', label: 'Robo', gender: 'robot', tagline: 'Playful crisp synth-bot voice' },
 ];
 
 const VALID_VOICE_IDS = new Set(SIVAM_VOICE_OPTIONS.map((v) => v.id));
@@ -38,6 +40,9 @@ const VOICE_NAME_ALIASES: Record<string, string> = {
   selvi: 'Zephyr',
   suba: 'Kore',
   sree: 'Aoede',
+  robo: 'Robot',
+  robot: 'Robot',
+  bot: 'Robot',
   puck: 'Puck',
   charon: 'Charon',
   zephyr: 'Zephyr',
@@ -54,6 +59,118 @@ export function normalizeVoiceName(voiceName?: string | null): string {
   const alias = VOICE_NAME_ALIASES[clean.toLowerCase()];
   if (alias) return alias;
   return 'Puck';
+}
+
+export const FEMALE_AVATAR_STYLES = new Set<AvatarStyle>([
+  'sivam_anu',
+  'sivam_lux',
+]);
+
+export const MALE_AVATAR_STYLES = new Set<AvatarStyle>([
+  'sivam_rive',
+  'sivam_curly',
+  'sivam_3d',
+  'minimal_boy',
+  'handsome_boy',
+]);
+
+export const ROBOT_AVATAR_STYLES = new Set<AvatarStyle>(['cute_robot']);
+
+const FEMALE_VOICE_IDS = new Set(
+  SIVAM_VOICE_OPTIONS.filter((v) => v.gender === 'female').map((v) => v.id)
+);
+
+export function isFemaleAvatar(style?: AvatarStyle | string | null): boolean {
+  return Boolean(style && FEMALE_AVATAR_STYLES.has(style as AvatarStyle));
+}
+
+export function isMaleAvatar(style?: AvatarStyle | string | null): boolean {
+  return Boolean(style && MALE_AVATAR_STYLES.has(style as AvatarStyle));
+}
+
+export function isRobotAvatar(style?: AvatarStyle | string | null): boolean {
+  return Boolean(style && ROBOT_AVATAR_STYLES.has(style as AvatarStyle));
+}
+
+export function isFemaleVoice(voiceName?: string | null): boolean {
+  return FEMALE_VOICE_IDS.has(normalizeVoiceName(voiceName));
+}
+
+export function isRobotVoice(voiceName?: string | null): boolean {
+  return normalizeVoiceName(voiceName) === 'Robot';
+}
+
+export function getDefaultVoiceForAvatar(style?: AvatarStyle | string | null): string {
+  switch (style) {
+    case 'cute_robot':
+      return 'Robot'; // Robo — synth-bot voice for Gentle Bot
+    case 'sivam_anu':
+      return 'Zephyr'; // Selvi — natural warm female voice for Anu
+    case 'sivam_lux':
+      return 'Kore'; // Suba — crisp stylish female voice for Lux
+    default:
+      return 'Puck'; // Arun — default male voice
+  }
+}
+
+/**
+ * Returns only female voices for female avatars, only male voices for male avatars,
+ * only robot voice for Gentle Bot, and all voices for neutral aura avatars.
+ */
+export function getVoiceOptionsForAvatar(
+  style?: AvatarStyle | string | null
+): SivamVoiceOption[] {
+  if (isRobotAvatar(style)) {
+    return SIVAM_VOICE_OPTIONS.filter((v) => v.gender === 'robot');
+  }
+  if (isFemaleAvatar(style)) {
+    return SIVAM_VOICE_OPTIONS.filter((v) => v.gender === 'female');
+  }
+  if (isMaleAvatar(style)) {
+    return SIVAM_VOICE_OPTIONS.filter((v) => v.gender === 'male');
+  }
+  return SIVAM_VOICE_OPTIONS;
+}
+
+/**
+ * When the user switches avatars, automatically pair Gentle Bot with Robot voice,
+ * female characters with their signature female voice, and male characters with a male voice.
+ */
+export function resolveVoiceForAvatarChange(
+  nextStyle: AvatarStyle,
+  currentVoice?: string | null
+): string | null {
+  if (isRobotAvatar(nextStyle)) {
+    return 'Robot';
+  }
+  if (isFemaleAvatar(nextStyle)) {
+    return getDefaultVoiceForAvatar(nextStyle);
+  }
+  if (isMaleAvatar(nextStyle) && (isFemaleVoice(currentVoice) || isRobotVoice(currentVoice))) {
+    return 'Puck';
+  }
+  return null;
+}
+
+/**
+ * Enforces that Gentle Bot always uses Robot voice, female characters always use a female voice,
+ * and male characters always use a male voice.
+ */
+export function resolveEffectiveVoiceName(
+  voiceName?: string | null,
+  avatarStyle?: AvatarStyle | string | null
+): string {
+  const normalized = normalizeVoiceName(voiceName);
+  if (isRobotAvatar(avatarStyle)) {
+    return 'Robot';
+  }
+  if (isFemaleAvatar(avatarStyle) && !isFemaleVoice(normalized)) {
+    return getDefaultVoiceForAvatar(avatarStyle);
+  }
+  if (isMaleAvatar(avatarStyle) && (isFemaleVoice(normalized) || isRobotVoice(normalized))) {
+    return 'Puck';
+  }
+  return normalized;
 }
 
 export interface AnbuQuickPulse {

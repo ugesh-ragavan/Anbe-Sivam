@@ -1,6 +1,7 @@
 import type { AvatarEmotion, SivamMoodMode } from '../types';
+import { paintSivamAnu2D, paintSivamLux2D } from './sivamFemaleAvatars';
 
-export type Sivam2DVariant = 'wavy' | 'curly';
+export type Sivam2DVariant = 'wavy' | 'curly' | 'anu' | 'lux';
 
 export interface Sivam2DSimState {
   t: number;
@@ -1173,4 +1174,32 @@ export function paintSivamCurly2D(
 
   paintPersonaMicroAccent(c, cx, hy, r, priHex, sim, isMom, isHype, reducedMotion);
   c.restore();
+}
+
+/**
+ * Unified dispatcher painting Anbu's built-in expressive 2D illustrated companion avatars.
+ */
+export function paintSivamVariant2D(
+  variant: Sivam2DVariant,
+  c: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  priHex: string,
+  sim: Sivam2DSimState,
+  emo: AvatarEmotion,
+  moodMode: SivamMoodMode | null,
+  speaking: boolean,
+  voiceMuted: boolean,
+  reducedMotion: boolean
+) {
+  if (variant === 'curly') {
+    paintSivamCurly2D(c, cx, cy, r, priHex, sim, emo, moodMode, speaking, voiceMuted, reducedMotion);
+  } else if (variant === 'anu') {
+    paintSivamAnu2D(c, cx, cy, r, priHex, sim, emo, moodMode, speaking, voiceMuted, reducedMotion);
+  } else if (variant === 'lux') {
+    paintSivamLux2D(c, cx, cy, r, priHex, sim, emo, moodMode, speaking, voiceMuted, reducedMotion);
+  } else {
+    paintSivam2D(c, cx, cy, r, priHex, sim, emo, moodMode, speaking, voiceMuted, reducedMotion);
+  }
 }

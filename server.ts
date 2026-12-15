@@ -632,13 +632,14 @@ function validateMultimodalContents(contents: unknown): { ok: boolean; error?: s
 }
 
 // Dual-Speed Intelligence Ladders:
-// - Instant Reflex Layer (gemini-2.5-flash-lite): sub-second banter, Kid Mode, voice turn-taking & quick task extraction
-// - Deep Reflection Layer (gemini-2.5-flash): Weekly Highlights, cross-pillar life balance, receipt-backed pep talks & rich vision
-const INSTANT_REFLEX_LADDER = ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
-const DEEP_REFLECTION_LADDER = ['gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+// - Instant Reflex Layer (gemini-3.5-flash-lite with MINIMAL thinking): fast banter, Kid Mode, voice turn-taking & quick task extraction
+// - Deep Reflection Layer (gemini-4-hydrogen): Weekly Highlights, cross-pillar life balance, receipt-backed pep talks & rich vision
+const INSTANT_REFLEX_LADDER = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+const DEEP_REFLECTION_LADDER = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
 const HEALTH_MODEL_LADDER = INSTANT_REFLEX_LADDER;
 
 const modelCooldownUntil = new Map<string, number>();
+const ttsRateLimitUntil = new Map<string, number>();
 
 interface ParsedGeminiError {
   statusCode: number;
@@ -754,7 +755,7 @@ async function generateWithFallback<T>(
     let shouldTryNextClient = false;
 
     for (let pass = 0; pass < maxPasses; pass++) {
-      if (pass > 0) await sleep(800 * pass);
+      if (pass > 0) await sleep(350);
       const ordered = getOrderedModels(ladder);
       let sawTransient = false;
 
@@ -772,12 +773,12 @@ async function generateWithFallback<T>(
             break;
           }
           if (parsed.isModelNotFound || (parsed.isAuth && parsed.statusCode === 403)) {
-            modelCooldownUntil.set(model, Date.now() + 5 * 60_000);
+            modelCooldownUntil.set(model, Date.now() + 60 * 60_000);
             continue;
           }
           if (parsed.isTransient) {
             sawTransient = true;
-            modelCooldownUntil.set(model, Date.now() + 30_000);
+            modelCooldownUntil.set(model, Date.now() + 20_000);
             continue;
           }
           throw err;
@@ -902,7 +903,9 @@ async function createServer() {
             config: {
               systemInstruction,
               tools: [{ functionDeclarations: kidMode ? KID_MODE_SIVAM_TOOLS : SIVAM_TOOLS }],
-              ...(model === 'gemini-4-hydrogen'
+              ...(model === 'gemini-3.5-flash-lite'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+                : model === 'gemini-4-hydrogen'
                 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                 : {}),
             },
@@ -1522,7 +1525,11 @@ async function createServer() {
         kidMode?: boolean;
       };
       const rawText = String(text || '')
+        .replace(/\*[^*]{1,40}\*/g, ' ')
+        .replace(/\[[^\]]{1,40}\]/g, ' ')
         .replace(/[♪♫🎵🎶]+/g, ' ')
+        .replace(/\b([A-Z]{4,})\b/g, (w) => w.charAt(0) + w.slice(1).toLowerCase())
+        .replace(/\.{3,}/g, ', ')
         .replace(/\s+/g, ' ')
         .trim();
       let cleanText = rawText;
@@ -1543,16 +1550,29 @@ async function createServer() {
         return res.status(400).json({ error: 'Text is required.' });
       }
       const allowedVoices = new Set(['Puck', 'Zephyr', 'Kore', 'Charon', 'Aoede']);
-      const safeVoiceName = allowedVoices.has(voiceName)
-        ? voiceName
-        : voiceName === 'Fenrir' || voiceName === 'Orus'
-        ? 'Charon'
-        : voiceName === 'Leda'
-        ? 'Aoede'
-        : 'Puck';
-      const hasTamilScript = /[\u0B80-\u0BFF]/.test(cleanText);
-      const isTamilMode = hasTamilScript || language === 'ta-IN' || language === 'ta';
-      const resolvedLanguage = isTamilMode ? 'ta-IN' : language === 'en-US' ? 'en-US' : 'en-IN';
+      const safeVoiceName =
+        voiceName === 'Robot'
+          ? 'Puck'
+          : allowedVoices.has(voiceName)
+          ? voiceName
+          : voiceName === 'Fenrir' || voiceName === 'Orus'
+          ? 'Charon'
+          : voiceName === 'Leda'
+          ? 'Aoede'
+          : 'Puck';
+      // Lock language strictly to explicit setting (never flip ta-IN <-> en-IN on occasional Tamil words, which shifts vocal tone!)
+      const isExplicitTamil = language === 'ta-IN' || language === 'ta';
+      const resolvedLanguage = isExplicitTamil ? 'ta-IN' : language === 'en-US' ? 'en-US' : 'en-IN';
+
+      const primaryTtsModel = 'gemini-3.8-flash-lite-tts' as const;
+      const nowMs = Date.now();
+      const cooldownUntil = ttsRateLimitUntil.get(primaryTtsModel) || 0;
+      if (cooldownUntil > nowMs) {
+        return res.status(429).json({
+          error: 'Neural TTS quota temporarily cooling down.',
+          retryable: false,
+        });
+      }
 
       // Use official Interactions API with pure locked prebuilt voice + fixed seed (ZERO variable style steering)
       // so Anbu's vocal timbre, pitch, and identity remain 100% constant across every turn, mode, and rhyme!
@@ -1578,24 +1598,27 @@ async function createServer() {
           store: false,
         });
 
-      // Always keep gemini-3.8-flash-lite-tts as the single locked voice model (retry once before any fallback)
       let interaction;
       try {
-        interaction = await runLockedTts('gemini-3.8-flash-lite-tts');
+        interaction = await runLockedTts(primaryTtsModel);
       } catch (firstErr) {
-        console.warn('[Anbe-SIVAM /api/sivam/tts] retry gemini-3.8-flash-lite-tts:', firstErr);
-        try {
-          await new Promise((r) => setTimeout(r, 250));
-          interaction = await runLockedTts('gemini-3.8-flash-lite-tts');
-        } catch (secondErr) {
-          console.warn('[Anbe-SIVAM /api/sivam/tts] fallback to gemini-3.8-flash-tts:', secondErr);
-          interaction = await runLockedTts('gemini-3.8-flash-tts');
+        const parsedFirst = parseGeminiError(firstErr);
+        // Fast-fail immediately on 429 rate-limit or 401 auth errors (never stall for retries on exhausted quota!)
+        if (parsedFirst.statusCode === 429) {
+          ttsRateLimitUntil.set(primaryTtsModel, Date.now() + 5 * 60_000);
+          return res.status(429).json({ error: parsedFirst.message, retryable: false });
         }
+        if (parsedFirst.isAuth) {
+          return res.status(parsedFirst.statusCode).json({ error: parsedFirst.message, retryable: false });
+        }
+        console.warn('[Anbe-SIVAM /api/sivam/tts] retry once:', parsedFirst.statusCode);
+        await new Promise((r) => setTimeout(r, 150));
+        interaction = await runLockedTts(primaryTtsModel);
       }
 
       const base64Audio = interaction.output_audio?.data;
       if (!base64Audio) {
-        return res.status(502).json({ error: 'No audio returned by TTS model.' });
+        return res.status(502).json({ error: 'No audio returned by TTS model.', retryable: true });
       }
       return res.json({
         audioBase64: base64Audio,
@@ -1603,13 +1626,138 @@ async function createServer() {
       });
     } catch (err: unknown) {
       const parsed = parseGeminiError(err);
+      if (parsed.statusCode === 429) {
+        ttsRateLimitUntil.set('gemini-3.8-flash-lite-tts', Date.now() + 5 * 60_000);
+      }
       console.error('[Anbe-SIVAM /api/sivam/tts]', parsed.statusCode, parsed.message);
-      return res.status(parsed.statusCode).json({ error: parsed.message });
+      return res.status(parsed.statusCode).json({
+        error: parsed.message,
+        retryable: parsed.statusCode !== 429 && !parsed.isAuth,
+      });
+    }
+  };
+
+  // 4a-stream. Low-Latency Streaming Neural TTS (NDJSON PCM16 24kHz chunks for sub-second first-word audio)
+  const handleTtsStream = async (req: express.Request, res: express.Response) => {
+    try {
+      if (!getApiKey()) {
+        return res.status(503).json({ error: 'GEMINI_API_KEY is missing.', retryable: false });
+      }
+      const primaryTtsModel = 'gemini-3.8-flash-lite-tts' as const;
+      if ((ttsRateLimitUntil.get(primaryTtsModel) || 0) > Date.now()) {
+        return res.status(429).json({
+          error: 'Neural TTS quota temporarily cooling down.',
+          retryable: false,
+        });
+      }
+
+      const {
+        text,
+        voiceName = 'Puck',
+        language = 'auto',
+      } = req.body as {
+        text: string;
+        voiceName?: string;
+        language?: string;
+      };
+      const cleanText = String(text || '')
+        .replace(/\*[^*]{1,40}\*/g, ' ')
+        .replace(/\[[^\]]{1,40}\]/g, ' ')
+        .replace(/[♪♫🎵🎶]+/g, ' ')
+        .replace(/\b([A-Z]{4,})\b/g, (w) => w.charAt(0) + w.slice(1).toLowerCase())
+        .replace(/\.{3,}/g, ', ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 2600);
+      if (!cleanText) {
+        return res.status(400).json({ error: 'Text is required.', retryable: false });
+      }
+
+      const allowedVoices = new Set(['Puck', 'Zephyr', 'Kore', 'Charon', 'Aoede']);
+      const safeVoiceName =
+        voiceName === 'Robot'
+          ? 'Puck'
+          : allowedVoices.has(voiceName)
+          ? voiceName
+          : voiceName === 'Fenrir' || voiceName === 'Orus'
+          ? 'Charon'
+          : voiceName === 'Leda'
+          ? 'Aoede'
+          : 'Puck';
+      const isExplicitTamil = language === 'ta-IN' || language === 'ta';
+      const resolvedLanguage = isExplicitTamil ? 'ta-IN' : language === 'en-US' ? 'en-US' : 'en-IN';
+
+      const stream = await getClients().ttsAi.interactions.create({
+        model: primaryTtsModel,
+        input: [{ type: 'text', text: cleanText }],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [{ language: resolvedLanguage, voice: safeVoiceName }],
+          seed: 42,
+        },
+        stream: true,
+        store: false,
+      });
+
+      let headersSent = false;
+      let closedByClient = false;
+      req.on('close', () => {
+        closedByClient = true;
+      });
+
+      for await (const event of stream) {
+        if (closedByClient) break;
+        const delta =
+          event.event_type === 'step.delta'
+            ? event.delta
+            : (event as unknown as { delta?: { type?: string; data?: string; mime_type?: string } }).delta;
+        if (delta && delta.type === 'audio' && delta.data) {
+          if (!headersSent) {
+            res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-transform');
+            res.setHeader('X-Accel-Buffering', 'no');
+            res.flushHeaders?.();
+            headersSent = true;
+          }
+          res.write(
+            `${JSON.stringify({
+              audio: delta.data,
+              mimeType: delta.mime_type || 'audio/l16;codec=pcm;rate=24000',
+            })}\n`
+          );
+        }
+      }
+
+      if (!headersSent) {
+        return res.status(502).json({ error: 'No streaming audio chunks returned.', retryable: true });
+      }
+      if (!closedByClient) {
+        res.end();
+      }
+    } catch (err: unknown) {
+      const parsed = parseGeminiError(err);
+      if (parsed.statusCode === 429) {
+        ttsRateLimitUntil.set('gemini-3.8-flash-lite-tts', Date.now() + 5 * 60_000);
+      }
+      console.error('[Anbe-SIVAM /api/sivam/tts-stream]', parsed.statusCode, parsed.message);
+      if (!res.headersSent) {
+        return res.status(parsed.statusCode).json({
+          error: parsed.message,
+          retryable: parsed.statusCode !== 429 && !parsed.isAuth,
+        });
+      }
+      try {
+        res.end();
+      } catch {
+        // ignore
+      }
     }
   };
 
   app.post('/api/sivam/tts', handleTts);
   app.post('/api/herba/tts', handleTts);
+  app.post('/api/sivam/tts-stream', handleTtsStream);
+  app.post('/api/herba/tts-stream', handleTtsStream);
 
   // 4b. Prepare a singable song clip (Tamil / Tanglish / English) for any requested or user-favorite song
   app.post('/api/sivam/prepare-song', async (req, res) => {
@@ -1644,7 +1792,9 @@ async function createServer() {
             model,
             contents: prompt,
             config: {
-              ...(model === 'gemini-4-hydrogen'
+              ...(model === 'gemini-3.5-flash-lite'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+                : model === 'gemini-4-hydrogen'
                 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                 : {}),
               responseMimeType: 'application/json',
@@ -1862,7 +2012,9 @@ export class ErrorOverlay extends HTMLElement {}
           }
           const allowedLiveVoices = new Set(['Puck', 'Zephyr', 'Kore', 'Charon', 'Aoede']);
           const safeLiveVoice =
-            msg.voiceName && allowedLiveVoices.has(msg.voiceName)
+            msg.voiceName === 'Robot'
+              ? 'Puck'
+              : msg.voiceName && allowedLiveVoices.has(msg.voiceName)
               ? msg.voiceName
               : msg.voiceName === 'Fenrir' || msg.voiceName === 'Orus'
               ? 'Charon'
@@ -1873,33 +2025,29 @@ export class ErrorOverlay extends HTMLElement {}
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
-              temperature: 0.6,
+              temperature: 0.35,
               speechConfig: {
                 voiceConfig: {
                   prebuiltVoiceConfig: { voiceName: safeLiveVoice },
                 },
               },
-              ...(isKidModeSession
-                ? {
-                    realtimeInputConfig: {
-                      automaticActivityDetection: {
-                        disabled: false,
-                        startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
-                        endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
-                        prefixPaddingMs: 120,
-                        silenceDurationMs: 800,
-                      },
-                      activityHandling: ActivityHandling.NO_INTERRUPTION,
-                    },
-                  }
-                : {}),
+              realtimeInputConfig: {
+                automaticActivityDetection: {
+                  disabled: false,
+                  startOfSpeechSensitivity: StartSensitivity.START_SENSITIVITY_HIGH,
+                  endOfSpeechSensitivity: EndSensitivity.END_SENSITIVITY_HIGH,
+                  prefixPaddingMs: 100,
+                  silenceDurationMs: isKidModeSession ? 650 : 700,
+                },
+                ...(isKidModeSession ? { activityHandling: ActivityHandling.NO_INTERRUPTION } : {}),
+              },
               inputAudioTranscription: {},
               outputAudioTranscription: {},
               tools: [{ functionDeclarations: msg.kidMode ? LIVE_KID_SIVAM_TOOLS : LIVE_SIVAM_TOOLS }],
               systemInstruction: `${
                 msg.systemInstruction ||
                 'You are Anbu, a candid, straightforward, witty close friend and honest critic who helps with anything (goals, life, writing/talking for them, games, and fun banter) without ever forcing tasks. You are not a therapist, doctor, or emergency service.'
-              }\n\n[ABSOLUTE SINGLE VOICE LOCK — MANDATORY]\n- ALWAYS speak in ONE single, identical, steady natural voice (your exact assigned preset voice) across every single sentence, turn, language, story, and rhyme.\n- NEVER imitate cartoon characters, never do character voices or sound-effect impersonations, and never change vocal pitch, accent, gender, or speaker identity between sentences or turns.\n- Whenever asked to sing a song or recite a Tamil/English kids rhyme in Live Voice, recite/sing it warmly in that exact same steady Anbu voice — never switch voices or wait for an external player.\n- Speak at a naturally brisk, lively conversational pace (about 10% faster than slow speech) with crisp, even delivery.`,
+              }\n\n[ABSOLUTE CONSTANT VOICE & TONE LOCK — MANDATORY]\n- ALWAYS speak in ONE single, identical, steady, natural everyday conversational voice (your exact assigned preset voice) with a constant mid-warm casual register from the first word to the last word of every turn.\n- NEVER switch between a bold/deep movie-trailer or radio-announcer voice and a casual voice. Keep your vocal depth, pitch, resonance, energy, and accent 100% flat and uniform across every single sentence, turn, emotion, language, story, and rhyme.\n- NEVER imitate cartoon characters, never do dramatic narrator voices or theatrical voice acting, and never drop into an artificially deep/booming voice for emphasis.\n- Whenever asked to sing a song or recite a Tamil/English kids rhyme in Live Voice, recite/sing it warmly in that exact same steady casual Anbu voice.\n- Speak at a naturally brisk, lively conversational pace (about 10% faster than slow speech) with crisp, even delivery.`,
             },
             callbacks: {
               onopen: () => {

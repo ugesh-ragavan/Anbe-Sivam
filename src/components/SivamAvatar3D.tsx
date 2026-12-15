@@ -684,21 +684,20 @@ export const SivamAvatar3D: React.FC<SivamAvatar3DProps> = ({
 
       const pose = STATE_POSES[animState] || STATE_POSES.idle;
 
-      // Audio energy (calmly smoothed)
-      let rawLevel = 0.08;
-      if (previewTalking) {
+      // Audio energy (real audio takes priority over preview demo)
+      const liveSpeakingNow = !isPaused && animState === 'speaking' && !isVoiceMuted;
+      let rawLevel = 0.06;
+      if (liveSpeakingNow) {
+        rawLevel = THREE.MathUtils.clamp(audioLevelRef?.current ?? 0, 0, 1.0);
+      } else if (previewTalking) {
         const env =
           0.42 +
           0.30 * Math.sin(sim.t * 9.8) +
           0.22 * Math.sin(sim.t * 16.4 + 1.1) +
           0.10 * Math.cos(sim.t * 5.8);
         rawLevel = THREE.MathUtils.clamp(env, 0.08, 0.92);
-      } else if (speaking || (animState === 'listening' && !isMicMuted)) {
-        rawLevel = THREE.MathUtils.clamp(
-          audioLevelRef?.current ?? (speaking ? 0.45 : 0.15),
-          0.05,
-          1.0
-        );
+      } else if (animState === 'listening' && !isMicMuted) {
+        rawLevel = THREE.MathUtils.clamp(audioLevelRef?.current ?? 0.1, 0, 1.0);
       }
       sim.audioGlow = THREE.MathUtils.damp(sim.audioGlow, rawLevel, 8, dt);
 
@@ -733,20 +732,22 @@ export const SivamAvatar3D: React.FC<SivamAvatar3DProps> = ({
       let targetSmile = THREE.MathUtils.clamp(pose.smile + emotionSmileBoost, 0.24, 1.0);
 
       if (speaking) {
-        const syllable = 0.62 + 0.38 * Math.sin(sim.t * 12.6 + Math.sin(sim.t * 4.0));
-        targetOpen = THREE.MathUtils.clamp(rawLevel * 0.88 * syllable + 0.06, 0.05, 0.84);
+        targetOpen =
+          rawLevel > 0.015
+            ? THREE.MathUtils.clamp(Math.pow(rawLevel, 0.84) * 0.92, 0, 0.86)
+            : 0;
         const vowelWave = Math.sin(sim.t * 8.6);
-        targetWidth = vowelWave * 0.38 * rawLevel;
-        targetPucker = Math.max(0, -vowelWave) * 0.44 * rawLevel;
+        targetWidth = vowelWave * 0.36 * targetOpen;
+        targetPucker = Math.max(0, -vowelWave) * 0.42 * targetOpen;
         targetSmile = THREE.MathUtils.lerp(targetSmile, 0.52, 0.35);
       } else if (isPaused) {
         targetOpen = 0;
       }
 
-      sim.mouthOpen = THREE.MathUtils.damp(sim.mouthOpen, targetOpen, speaking ? 22 : 10, dt);
+      sim.mouthOpen = THREE.MathUtils.damp(sim.mouthOpen, targetOpen, speaking ? 36 : 18, dt);
       sim.mouthSmile = THREE.MathUtils.damp(sim.mouthSmile, targetSmile, 6, dt);
-      sim.mouthWidth = THREE.MathUtils.damp(sim.mouthWidth, targetWidth, 14, dt);
-      sim.mouthPucker = THREE.MathUtils.damp(sim.mouthPucker, targetPucker, 14, dt);
+      sim.mouthWidth = THREE.MathUtils.damp(sim.mouthWidth, targetWidth, 20, dt);
+      sim.mouthPucker = THREE.MathUtils.damp(sim.mouthPucker, targetPucker, 20, dt);
       sim.mouthAsym = THREE.MathUtils.damp(sim.mouthAsym, pose.mouthAsym, 6, dt);
 
       // 2. Calm Spontaneous Blinking & Soft Eyelids

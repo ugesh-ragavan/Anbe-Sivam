@@ -35,6 +35,7 @@ import type {
   UserProfile,
 } from '../types';
 import { detectDefaultCountryCode } from './crisisController';
+import { resolveEffectiveVoiceName } from './anbuAgent';
 
 export const MAX_CLOUD_MESSAGES = 80;
 export const ADMIN_EMAIL = 'its.me.ugesh@gmail.com';
@@ -371,6 +372,8 @@ export async function loadSivamWorkspaceCloud(params: {
         avatarStyle:
           initial.settings.avatarStyle === 'sivam_rive' ||
           initial.settings.avatarStyle === 'sivam_curly' ||
+          initial.settings.avatarStyle === 'sivam_anu' ||
+          initial.settings.avatarStyle === 'sivam_lux' ||
           initial.settings.avatarStyle === 'sivam_3d'
             ? 'minimal_boy'
             : initial.settings.avatarStyle,
@@ -434,40 +437,48 @@ export async function loadSivamWorkspaceCloud(params: {
     activationCodeUsed: typeof u.activationCodeUsed === 'string' ? u.activationCodeUsed : null,
   };
 
+  const resolvedAvatarStyle: AvatarStyle = (() => {
+    let localPref: string | null = null;
+    try {
+      localPref = window.localStorage.getItem('sivam_preferred_avatar_v1');
+    } catch {
+      // ignore storage access issues
+    }
+    // Firestore stores custom illustrated avatars under the legacy 'minimal_boy'
+    // allowlist value while the exact style is remembered in localStorage.
+    if (u.avatarStyle === 'minimal_boy' || !u.avatarStyle) {
+      if (
+        localPref === 'sivam_curly' ||
+        localPref === 'sivam_anu' ||
+        localPref === 'sivam_lux' ||
+        localPref === 'minimal_boy' ||
+        localPref === 'sivam_rive'
+      ) {
+        return localPref;
+      }
+      return 'sivam_rive';
+    }
+    return u.avatarStyle === 'handsome_boy' ||
+      u.avatarStyle === 'cute_robot' ||
+      u.avatarStyle === 'holo_blob' ||
+      u.avatarStyle === 'sivam_rive' ||
+      u.avatarStyle === 'sivam_curly' ||
+      u.avatarStyle === 'sivam_anu' ||
+      u.avatarStyle === 'sivam_lux'
+      ? (u.avatarStyle as AvatarStyle)
+      : 'sivam_rive';
+  })();
+
   const settings: CompanionSettings = {
-    voiceName: clampStr(u.voiceName || 'Zephyr', 40),
+    voiceName: resolveEffectiveVoiceName(
+      clampStr(u.voiceName || 'Puck', 40),
+      resolvedAvatarStyle
+    ),
     speechLanguage:
       u.speechLanguage === 'ta-IN' || u.speechLanguage === 'en-IN' || u.speechLanguage === 'en-US'
         ? u.speechLanguage
         : 'auto',
-    avatarStyle: (() => {
-      let localPref: string | null = null;
-      try {
-        localPref = window.localStorage.getItem('sivam_preferred_avatar_v1');
-      } catch {
-        // ignore storage access issues
-      }
-      // Firestore stores 'sivam_rive' (SIVAM Classic · Wavy Hair) and 'sivam_curly'
-      // under the legacy 'minimal_boy' allowlist value. Default to 'sivam_rive'
-      // whenever users sign in unless they explicitly selected another style.
-      if (u.avatarStyle === 'minimal_boy' || !u.avatarStyle) {
-        if (
-          localPref === 'sivam_curly' ||
-          localPref === 'minimal_boy' ||
-          localPref === 'sivam_rive'
-        ) {
-          return localPref;
-        }
-        return 'sivam_rive';
-      }
-      return u.avatarStyle === 'handsome_boy' ||
-        u.avatarStyle === 'cute_robot' ||
-        u.avatarStyle === 'holo_blob' ||
-        u.avatarStyle === 'sivam_rive' ||
-        u.avatarStyle === 'sivam_curly'
-        ? (u.avatarStyle as AvatarStyle)
-        : 'sivam_rive';
-    })(),
+    avatarStyle: resolvedAvatarStyle,
     speakResponses: u.speakResponses !== false,
     memoryEnabled: u.memoryEnabled !== false,
     askPermissionBeforeAdvice: u.askPermissionBeforeAdvice !== false,
@@ -633,6 +644,8 @@ export async function updateSettingsCloud(
     payload.avatarStyle =
       settings.avatarStyle === 'sivam_rive' ||
       settings.avatarStyle === 'sivam_curly' ||
+      settings.avatarStyle === 'sivam_anu' ||
+      settings.avatarStyle === 'sivam_lux' ||
       settings.avatarStyle === 'sivam_3d'
         ? 'minimal_boy'
         : settings.avatarStyle;

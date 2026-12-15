@@ -36,6 +36,7 @@ import {
   inferMemoryCategory,
   normalizePillarId,
   normalizeVoiceName,
+  resolveVoiceForAvatarChange,
 } from './anbuAgent';
 import { normalizeUserPersona } from './localWorkspace';
 import { ANBU_FAVORITE_SONGS, type SongVibe } from './anbuSongs';
@@ -567,6 +568,8 @@ const VALID_EMOTIONS = new Set<MoodEmotion>(MOOD_EMOTIONS.map((m) => m.id));
 const VALID_AVATARS = new Set<AvatarStyle>([
   'sivam_rive',
   'sivam_curly',
+  'sivam_anu',
+  'sivam_lux',
   'minimal_boy',
   'handsome_boy',
   'cute_robot',
@@ -989,7 +992,12 @@ export async function executeSivamTool(
         patch.voiceName = normalizeVoiceName(args.voice_name);
       }
       if (typeof args.avatar_style === 'string' && VALID_AVATARS.has(args.avatar_style as AvatarStyle)) {
-        patch.avatarStyle = args.avatar_style as AvatarStyle;
+        const nextStyle = args.avatar_style as AvatarStyle;
+        patch.avatarStyle = nextStyle;
+        if (!patch.voiceName) {
+          const autoVoice = resolveVoiceForAvatarChange(nextStyle, db.settings.voiceName);
+          if (autoVoice) patch.voiceName = autoVoice;
+        }
       }
       if (typeof args.speak_responses === 'boolean') {
         patch.speakResponses = args.speak_responses;

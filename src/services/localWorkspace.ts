@@ -17,6 +17,7 @@ import {
   INITIAL_RESILIENCE_RECEIPTS,
   INITIAL_RHYTHM_TASKS,
   normalizePillarId,
+  resolveEffectiveVoiceName,
 } from './anbuAgent';
 import { DEFAULT_KID_MODE_CONFIG, normalizeKidModeConfig } from './kidMode';
 
@@ -180,6 +181,13 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
       mergedSettings.avatarStyle = 'sivam_rive';
       window.localStorage.setItem(AVATAR_RIVE_MIGRATED_KEY, '1');
     }
+    if (String(mergedSettings.avatarStyle || '').startsWith('sivam_female_')) {
+      mergedSettings.avatarStyle = 'sivam_rive';
+    }
+    mergedSettings.voiceName = resolveEffectiveVoiceName(
+      mergedSettings.voiceName,
+      mergedSettings.avatarStyle
+    );
 
     const migratedTasks = (
       Array.isArray(parsed.rhythmTasks) ? parsed.rhythmTasks : INITIAL_RHYTHM_TASKS

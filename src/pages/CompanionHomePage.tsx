@@ -63,9 +63,9 @@ import type { ActiveSongSession, AnbuSong } from '../services/anbuSongs';
 import {
   ANBU_QUICK_PULSES,
   DEFAULT_CORE_PILLARS,
+  getVoiceOptionsForAvatar,
   hasTamilScript,
-  normalizeVoiceName,
-  SIVAM_VOICE_OPTIONS,
+  resolveEffectiveVoiceName,
 } from '../services/anbuAgent';
 import { KID_QUICK_PULSES } from '../services/kidMode';
 
@@ -322,11 +322,31 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   const [imageError, setImageError] = useState<string | null>(null);
   const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
+  const [mediaMenuOpen, setMediaMenuOpen] = useState(false);
+  const mediaMenuRef = useRef<HTMLDivElement | null>(null);
   const [dictating, setDictating] = useState(false);
   const [showPendingCodeBox, setShowPendingCodeBox] = useState(false);
   const [pendingCodeInput, setPendingCodeInput] = useState('');
   const [pendingCodeBusy, setPendingCodeBusy] = useState(false);
   const [pendingCodeError, setPendingCodeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!mediaMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (mediaMenuRef.current && !mediaMenuRef.current.contains(e.target as Node)) {
+        setMediaMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMediaMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [mediaMenuOpen]);
 
   const kidMode = db.settings.kidMode;
   const isKidMode = !isPendingApproval && Boolean(kidMode?.enabled);
@@ -790,25 +810,6 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                   <span>Stop</span>
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (assistantState === 'speaking' || isBusy) {
-                    onInterrupt();
-                  }
-                  setAvatarPaused((p) => !p);
-                }}
-                aria-pressed={avatarPaused}
-                title={avatarPaused ? 'Resume avatar motion' : 'Pause avatar motion'}
-                className={`inline-flex items-center justify-center rounded-xl p-1.5 text-xs font-semibold border transition cursor-pointer ${
-                  avatarPaused
-                    ? 'bg-sanctuary-dew text-sanctuary-deep border-sanctuary-dew'
-                    : 'bg-black/20 border-sanctuary-mist/20 text-sanctuary-mist hover:text-sanctuary-light hover:bg-black/30'
-                }`}
-              >
-                {avatarPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-              </button>
             </div>
           </div>
 
@@ -821,11 +822,11 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               <select
                 id="anbu-mobile-voice-select"
                 aria-label="Change Anbu voice"
-                value={normalizeVoiceName(db.settings.voiceName)}
+                value={resolveEffectiveVoiceName(db.settings.voiceName, db.settings.avatarStyle)}
                 onChange={(e) => onChangeVoice?.(e.target.value)}
                 className="bg-transparent font-semibold text-sanctuary-light text-[11px] focus:outline-none cursor-pointer pr-0.5"
               >
-                {SIVAM_VOICE_OPTIONS.map((v) => (
+                {getVoiceOptionsForAvatar(db.settings.avatarStyle).map((v) => (
                   <option key={v.id} value={v.id} className="bg-[#1C3B47] text-sanctuary-light">
                     {v.label}
                   </option>
@@ -860,11 +861,11 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               <select
                 id="anbu-quick-voice-select"
                 aria-label="Change Anbu voice"
-                value={normalizeVoiceName(db.settings.voiceName)}
+                value={resolveEffectiveVoiceName(db.settings.voiceName, db.settings.avatarStyle)}
                 onChange={(e) => onChangeVoice?.(e.target.value)}
                 className="bg-transparent font-semibold text-sanctuary-light text-xs focus:outline-none cursor-pointer pr-1"
               >
-                {SIVAM_VOICE_OPTIONS.map((v) => (
+                {getVoiceOptionsForAvatar(db.settings.avatarStyle).map((v) => (
                   <option key={v.id} value={v.id} className="bg-[#1C3B47] text-sanctuary-light">
                     {v.label}
                   </option>
@@ -890,26 +891,6 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 <span>Stop</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => {
-                if (assistantState === 'speaking' || isBusy) {
-                  onInterrupt();
-                }
-                setAvatarPaused((p) => !p);
-              }}
-              aria-pressed={avatarPaused}
-              title={avatarPaused ? 'Resume avatar motion' : 'Pause avatar motion'}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold border transition cursor-pointer ${
-                avatarPaused
-                  ? 'bg-sanctuary-dew text-sanctuary-deep border-sanctuary-dew'
-                  : 'bg-black/20 border-sanctuary-mist/20 text-sanctuary-mist hover:text-sanctuary-light hover:bg-black/30'
-              }`}
-            >
-              {avatarPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-              <span>{avatarPaused ? 'Resume' : 'Pause'}</span>
-            </button>
           </div>
         </header>
 
@@ -1061,7 +1042,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
         {/* Anbu Blank-Slate "Memory Loss Patient" Awakening Stage Bubble */}
         {!chatDrawerOpen && amnesiaOverlay && (
-          <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
+          <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:pl-20 sm:pr-20 sm:pb-4 w-full flex justify-center">
             <div
               className={`max-w-lg w-full max-h-[44dvh] overflow-y-auto overscroll-contain rounded-2xl backdrop-blur-md px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-2xl border transition-all duration-300 ${
                 amnesiaOverlay.phase === 'confused'
@@ -1105,7 +1086,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           onSelectGame &&
           onStartCustomChatGame &&
           onCloseGameTime && (
-            <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
+            <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:pl-20 sm:pr-20 sm:pb-4 w-full flex justify-center">
               <GameTimeCard
                 selectedGame={gameSession.gameId}
                 customGameName={gameSession.customGameName}
@@ -1128,7 +1109,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         {!chatDrawerOpen && (
           <>
             {activeSong && onStopSong && onReplaySong && onNextFavoriteSong && onToggleFavoriteSong && onPickSong ? (
-              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
+              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:pl-20 sm:pr-20 sm:pb-4 w-full flex justify-center">
                 <SongPlayerCard
                   session={activeSong}
                   userFavoriteSongs={userFavoriteSongs}
@@ -1140,7 +1121,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 />
               </div>
             ) : activeLecture && onToggleLecturePause && onSelectLectureChapter && onStopLecture ? (
-              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
+              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:pl-20 sm:pr-20 sm:pb-4 w-full flex justify-center">
                 <LecturePlayerCard
                   session={activeLecture}
                   onTogglePause={onToggleLecturePause}
@@ -1160,7 +1141,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 />
               </div>
             ) : lecturePickerOpen && onStartLecture && onCloseLecturePicker ? (
-              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
+              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:pl-20 sm:pr-20 sm:pb-4 w-full flex justify-center">
                 <LectureTopicPicker
                   suggestedTopics={suggestedLectureTopics}
                   onStartLecture={(topic, count) => onStartLecture(topic, count)}
@@ -1168,7 +1149,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 />
               </div>
             ) : showActiveSprintOnly && activeFocusSprint && onCompleteFocusSprint ? (
-              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:px-6 sm:pb-4 sm:pr-24 w-full flex justify-center sm:justify-start">
+              <div className="shrink-0 z-20 px-2.5 pb-2.5 sm:pl-20 sm:pr-20 sm:pb-4 w-full flex justify-center">
                 <div className="pointer-events-auto max-w-xl w-full max-h-[52dvh] overflow-y-auto overscroll-contain rounded-2xl bg-[#163039]/92 backdrop-blur-md border border-sanctuary-mist/25 px-3 py-2.5 sm:px-4 sm:py-3 text-sanctuary-light shadow-xl">
                   <FocusSprintCard
                     sprint={activeFocusSprint}
@@ -1183,31 +1164,67 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </>
         )}
 
-        {/* Floating Circular Chat Stream Toggle (moves cleanly out of the dock's way on mobile when a stage window is open) */}
-        <button
-          type="button"
-          onClick={() => setChatDrawerOpen((open) => !open)}
-          aria-expanded={chatDrawerOpen}
-          aria-label={chatDrawerOpen ? 'Close conversation panel' : 'Open conversation panel'}
-          title={chatDrawerOpen ? 'Close conversation' : 'Open conversation stream'}
-          className={`absolute z-30 rounded-full bg-[#132931] hover:bg-[#1A3944] border border-sanctuary-mist/25 text-sanctuary-light shadow-xl flex items-center justify-center transition cursor-pointer ${
+        {/* Bottom-Right Floating Action Cluster: Translucent Pause + Conversation Stream Toggle */}
+        <div
+          className={`absolute z-30 flex items-center gap-2 ${
             hasStageOverlay && !chatDrawerOpen
-              ? 'top-[42px] right-3 h-9 w-9 sm:top-auto sm:bottom-5 sm:right-5 sm:h-12 sm:w-12'
-              : 'bottom-4 right-4 sm:bottom-5 sm:right-5 h-12 w-12'
+              ? 'top-[42px] right-3 sm:top-auto sm:bottom-5 sm:right-5'
+              : 'bottom-4 right-4 sm:bottom-5 sm:right-5'
           }`}
         >
-          {chatDrawerOpen ? (
-            <X className="w-5 h-5" />
-          ) : (
-            <MessageSquare className={hasStageOverlay ? 'w-4 h-4 sm:w-5 sm:h-5' : 'w-5 h-5'} />
-          )}
-          {!chatDrawerOpen && hasUserSpoken && (
-            <span
-              className="absolute top-2 right-2 h-2 w-2 rounded-full bg-sanctuary-dew"
-              aria-hidden="true"
-            />
-          )}
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (assistantState === 'speaking' || isBusy) {
+                onInterrupt();
+              }
+              setAvatarPaused((p) => !p);
+            }}
+            aria-pressed={avatarPaused}
+            aria-label={avatarPaused ? 'Resume avatar motion' : 'Pause avatar motion'}
+            title={avatarPaused ? 'Resume avatar motion' : 'Pause avatar motion'}
+            className={`rounded-full border backdrop-blur-md shadow-lg flex items-center justify-center transition cursor-pointer ${
+              avatarPaused
+                ? 'bg-sanctuary-dew/75 hover:bg-sanctuary-dew/90 text-sanctuary-deep border-sanctuary-dew/80'
+                : 'bg-[#132931]/40 hover:bg-[#1A3944]/65 border-sanctuary-mist/25 text-sanctuary-light/90'
+            } ${
+              hasStageOverlay && !chatDrawerOpen
+                ? 'h-8 w-8 sm:h-9 sm:w-9'
+                : 'h-9 w-9'
+            }`}
+          >
+            {avatarPaused ? (
+              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            ) : (
+              <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setChatDrawerOpen((open) => !open)}
+            aria-expanded={chatDrawerOpen}
+            aria-label={chatDrawerOpen ? 'Close conversation panel' : 'Open conversation panel'}
+            title={chatDrawerOpen ? 'Close conversation' : 'Open conversation stream'}
+            className={`relative rounded-full bg-[#132931] hover:bg-[#1A3944] border border-sanctuary-mist/25 text-sanctuary-light shadow-xl flex items-center justify-center transition cursor-pointer ${
+              hasStageOverlay && !chatDrawerOpen
+                ? 'h-9 w-9 sm:h-12 sm:w-12'
+                : 'h-12 w-12'
+            }`}
+          >
+            {chatDrawerOpen ? (
+              <X className="w-5 h-5" />
+            ) : (
+              <MessageSquare className={hasStageOverlay ? 'w-4 h-4 sm:w-5 sm:h-5' : 'w-5 h-5'} />
+            )}
+            {!chatDrawerOpen && hasUserSpoken && (
+              <span
+                className="absolute top-2 right-2 h-2 w-2 rounded-full bg-sanctuary-dew"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+        </div>
 
         {/* Slide-Over Frosted Conversation Drawer inside the Hero Stage */}
         {chatDrawerOpen && (
@@ -1551,45 +1568,62 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               : 'Auto'}
           </button>
 
-          {/* Live Camera Snap Button ("Show Anbu" — private temp memory only) */}
-          {!isKidMode && (
+          {/* Unified "Show Anbu" Camera & Add Photo Button (visible on both laptop & mobile) */}
+          <div ref={mediaMenuRef} className="relative shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setImageError(null);
-                setCameraModalOpen(true);
-                onTriggerEmote?.('camera');
-              }}
+              onClick={() => setMediaMenuOpen((open) => !open)}
               disabled={isBusy}
-              aria-label="Snap live camera photo for Anbu"
-              title="Live Camera Snap — Show Anbu your notebook, outfit, meal, or desk (never saved to DB)"
-              className={`inline-flex items-center justify-center rounded-xl h-10 w-10 sm:h-auto sm:w-auto sm:p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
+              aria-expanded={mediaMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Show Anbu — Camera or Add Photo"
+              title="Show Anbu — Snap live camera or upload photo/screenshot (temp memory only)"
+              className={`inline-flex items-center justify-center rounded-xl h-10 w-10 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
                 cameraModalOpen || cameraActive
                   ? 'bg-red-500/25 border-red-300/70 text-red-100'
+                  : attachedImage || mediaMenuOpen
+                  ? 'bg-sanctuary-dew/20 border-sanctuary-dew text-sanctuary-dew'
                   : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
               }`}
             >
               <Camera className="w-4 h-4" />
             </button>
-          )}
 
-          {/* Show Anbu (Upload Photo / Screenshot Button) */}
-          {!isKidMode && (
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isBusy}
-              aria-label="Upload photo or screenshot for Anbu"
-              title="Upload photo or paste a screenshot (never saved — auto-wipes from temp memory)"
-              className={`inline-flex items-center justify-center rounded-xl h-10 w-10 sm:h-auto sm:w-auto sm:p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
-                attachedImage
-                  ? 'bg-sanctuary-dew/20 border-sanctuary-dew text-sanctuary-dew'
-                  : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
-              }`}
-            >
-              <ImagePlus className="w-4 h-4" />
-            </button>
-          )}
+            {mediaMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Show Anbu media options"
+                className="absolute bottom-full left-0 mb-2 z-40 w-52 rounded-xl bg-[#132931]/98 backdrop-blur-md border border-sanctuary-mist/25 shadow-2xl p-1.5 space-y-1"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMediaMenuOpen(false);
+                    setImageError(null);
+                    setCameraModalOpen(true);
+                    onTriggerEmote?.('camera');
+                  }}
+                  className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-sanctuary-light hover:bg-white/12 transition cursor-pointer"
+                >
+                  <Camera className="w-4 h-4 text-sanctuary-dew shrink-0" />
+                  <span>Live Camera Snap</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMediaMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-sanctuary-light hover:bg-white/12 transition cursor-pointer"
+                >
+                  <ImagePlus className="w-4 h-4 text-sanctuary-dew shrink-0" />
+                  <span>Add Photo / Screenshot</span>
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Speech-to-Text Dictation Button (Desktop bar — hidden on mobile to keep input wide & uncluttered) */}
           <button
@@ -1598,7 +1632,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             disabled={isBusy}
             aria-label={dictating ? 'Stop voice dictation' : 'Dictate message with microphone'}
             title={dictating ? 'Stop dictation' : `Speak to type (${voiceDisplayLang})`}
-            className={`hidden sm:inline-flex items-center justify-center rounded-xl p-2.5 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
+            className={`hidden sm:inline-flex items-center justify-center rounded-xl h-10 w-10 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
               dictating
                 ? 'bg-sanctuary-amber text-white border-sanctuary-amber animate-pulse'
                 : 'bg-black/20 hover:bg-white/12 text-sanctuary-light border-sanctuary-mist/20'
@@ -1613,7 +1647,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             onPaste={(e) => {
-              if (!isKidMode) void handlePasteImage(e);
+              void handlePasteImage(e);
             }}
             placeholder={
               dictating
@@ -1630,7 +1664,18 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             className="flex-1 min-w-0 h-10 sm:h-auto rounded-xl bg-[#132931]/90 border border-sanctuary-mist/20 px-3 sm:px-4 sm:py-2.5 text-sm text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
           />
 
-          {/* Sound Output Toggle */}
+          {/* Send Button (placed before Mute button) */}
+          <button
+            type="submit"
+            disabled={(!inputText.trim() && !attachedImage) || isBusy}
+            aria-label="Send message"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/14 hover:bg-white/22 border border-sanctuary-mist/25 text-sanctuary-light h-10 w-10 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2.5 text-xs sm:text-sm font-semibold transition disabled:opacity-40 cursor-pointer shrink-0"
+          >
+            <Send className="w-4 h-4" />
+            <span className="hidden sm:inline">Send</span>
+          </button>
+
+          {/* Sound Output Mute / Unmute Toggle (switched after Send button) */}
           <button
             type="button"
             onClick={onToggleSpeakResponses}
@@ -1647,17 +1692,6 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             ) : (
               <VolumeX className="w-4 h-4" />
             )}
-          </button>
-
-          {/* Send Button */}
-          <button
-            type="submit"
-            disabled={(!inputText.trim() && !attachedImage) || isBusy}
-            aria-label="Send message"
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/14 hover:bg-white/22 border border-sanctuary-mist/25 text-sanctuary-light h-10 w-10 sm:h-auto sm:w-auto sm:px-3.5 sm:py-2.5 text-xs sm:text-sm font-semibold transition disabled:opacity-40 cursor-pointer shrink-0"
-          >
-            <Send className="w-4 h-4" />
-            <span className="hidden sm:inline">Send</span>
           </button>
 
           {/* Primary Start Voice / End Voice Button */}

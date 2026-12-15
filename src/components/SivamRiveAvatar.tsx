@@ -11,7 +11,7 @@ import {
   type SivamMoodMode,
   type SivamStateMachineInputs,
 } from '../avatarRive/sivamStateMachine';
-import { paintSivam2D, paintSivamCurly2D, type Sivam2DVariant } from './sivam2dCharacter';
+import { paintSivamVariant2D, type Sivam2DVariant } from './sivam2dCharacter';
 import {
   AVATAR_EMOTE_DURATIONS_MS,
   computeAvatarEmoteMotion,
@@ -280,9 +280,13 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
       const isSpeaking = liveSpeaking || inDemoSpeech;
 
       let mouthOpen = 0;
-      if (inDemoSpeech) {
+      if (liveSpeaking) {
+        const raw = audioLevelRef?.current ?? 0;
+        // Strictly audio-driven lip-sync: close mouth cleanly during silent pauses / buffering
+        mouthOpen = raw > 0.015 ? Math.min(100, Math.pow(raw, 0.82) * 112) : 0;
+      } else if (inDemoSpeech) {
         const elapsedSec = (now - demoSpeechStartRef.current) / 1000;
-        // Expressive multi-syllable vowel cadence (Rest -> Wide_E -> Open_A -> Round_O)
+        // Expressive multi-syllable vowel cadence (Settings "Test Lip-Sync" preview only)
         const env = Math.sin(Math.min(1, elapsedSec / 0.14) * (Math.PI / 2)) *
           Math.min(1, Math.max(0, (demoSpeechUntilRef.current - now) / 220));
         const syll =
@@ -291,15 +295,6 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
           0.22 * Math.sin(elapsedSec * 7.2 + 0.9) +
           0.16 * Math.cos(elapsedSec * 18.4);
         mouthOpen = Math.max(0, Math.min(100, syll * 92 * env));
-      } else if (liveSpeaking) {
-        const raw = audioLevelRef?.current ?? 0;
-        if (raw > 0.025) {
-          mouthOpen = Math.min(100, raw * 118);
-        } else {
-          // Gentle natural fallback speech modulation while TTS is active without PCM samples
-          mouthOpen =
-            (0.42 + 0.34 * Math.sin(now * 0.012) + 0.2 * Math.cos(now * 0.019)) * 74;
-        }
       }
 
       const inputs: SivamStateMachineInputs = {
@@ -485,14 +480,15 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
                 ? 'caring'
                 : emotion;
 
-            const paintFn = propsRef.current.variant === 'curly' ? paintSivamCurly2D : paintSivam2D;
+            const activeVariant = propsRef.current.variant || 'wavy';
             ctx.save();
             ctx.translate(cx + motion.dx * r, cy + motion.dy * r);
             if (motion.rotRad !== 0) ctx.rotate(motion.rotRad);
             if (motion.scaleX !== 1 || motion.scaleY !== 1) {
               ctx.scale(motion.scaleX, motion.scaleY);
             }
-            paintFn(
+            paintSivamVariant2D(
+              activeVariant,
               ctx,
               0,
               0,

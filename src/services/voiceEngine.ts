@@ -117,7 +117,7 @@ async function preferPrimarySpeakerSink(el: HTMLAudioElement): Promise<void> {
  * so direct <audio playsinline> playback on iPhone/Android keeps accurate real-time lip-sync
  * without attaching createMediaElementSource (which can re-route audio back to Web Audio / earpiece).
  */
-function extractWavRmsEnvelope(bytes: Uint8Array, stepMs = 33): { samples: Float32Array; stepSec: number } | null {
+function extractWavRmsEnvelope(bytes: Uint8Array, stepMs = 16): { samples: Float32Array; stepSec: number } | null {
   try {
     if (bytes.byteLength < 44) return null;
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -167,7 +167,6 @@ function extractWavRmsEnvelope(bytes: Uint8Array, stepMs = 33): { samples: Float
       const endFrame = Math.min(totalFrames, startFrame + framesPerBucket);
       let sumSq = 0;
       let count = 0;
-      // Stride by 2 samples for speed while remaining visually identical at 30fps
       for (let f = startFrame; f < endFrame; f += 2) {
         const samplePos = dataOffset + f * bytesPerFrame;
         if (samplePos + 2 > bytes.byteLength) break;
@@ -175,7 +174,9 @@ function extractWavRmsEnvelope(bytes: Uint8Array, stepMs = 33): { samples: Float
         sumSq += s * s;
         count++;
       }
-      envelope[b] = count > 0 ? Math.min(1, Math.sqrt(sumSq / count) * 4.2) : 0;
+      const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+      // Noise gate silent pauses cleanly to 0 so lips close between words
+      envelope[b] = rms < 0.014 ? 0 : Math.min(1, Math.pow(rms * 4.6, 0.85));
     }
 
     return { samples: envelope, stepSec: stepMs / 1000 };
@@ -273,6 +274,7 @@ export class HerbaVoiceEngine {
   private inputCtx: AudioContext | null = null;
   private outputCtx: AudioContext | null = null;
   private outputGain: GainNode | null = null;
+  private liveRobotChain: { input: AudioNode; dispose: () => void } | null = null;
   private liveStreamDest: MediaStreamAudioDestinationNode | null = null;
   private liveSpeakerEl: HTMLAudioElement | null = null;
   private ttsAudioEl: HTMLAudioElement | null = null;
@@ -312,6 +314,9 @@ export class HerbaVoiceEngine {
   private userSilenceFrames = 0;
   private speakToken = 0;
   private synthKeepAliveTimer: number | null = null;
+  private synthEnvelopeRaf: number | null = null;
+  private neuralTtsCooldownUntil = 0;
+  private lockedBrowserVoiceKey: string | null = null;
   private kidModeActive = false;
   private kidSilenceTimer: number | null = null;
   private ttsPlaybackActive = false;
@@ -327,8 +332,11 @@ export class HerbaVoiceEngine {
   // Keep Live PCM playback rate at exact 1.0 so Live Voice pitch matches Neural TTS 1:1 (brisk pace handled via Live cadence)
   private static readonly LIVE_PCM_PLAYBACK_RATE = 1.0;
 
-  constructor(callbacks: VoiceCallbacks) {
+  constructor(callbacks: VoiceCallbacks, externalAudioLevelRef?: { current: number }) {
     this.callbacks = callbacks;
+    if (externalAudioLevelRef) {
+      this.audioLevelRef = externalAudioLevelRef;
+    }
   }
 
   /**
@@ -547,17 +555,24 @@ export class HerbaVoiceEngine {
           const v = (dataBuf[i] - 128) / 128;
           sumSq += v * v;
         }
-        level = Math.min(1, Math.sqrt(sumSq / dataBuf.length) * 3.8);
-      } else if (!this.isMicMuted && this.inputAnalyser && this.liveModeActive) {
+        const rms = Math.sqrt(sumSq / dataBuf.length);
+        level = rms < 0.015 ? 0 : Math.min(1, Math.pow(rms * 4.4, 0.85));
+      } else if (
+        !this.ttsPlaybackActive &&
+        !this.isMicMuted &&
+        this.inputAnalyser &&
+        this.liveModeActive
+      ) {
         this.inputAnalyser.getByteTimeDomainData(dataBuf);
         let sumSq = 0;
         for (let i = 0; i < dataBuf.length; i++) {
           const v = (dataBuf[i] - 128) / 128;
           sumSq += v * v;
         }
-        level = Math.min(1, Math.sqrt(sumSq / dataBuf.length) * 3.2);
+        const rms = Math.sqrt(sumSq / dataBuf.length);
+        level = rms < 0.014 ? 0 : Math.min(1, rms * 3.2);
       }
-      if (this.synthEnvelopeTimer === null) {
+      if (this.synthEnvelopeTimer === null && this.synthEnvelopeRaf === null) {
         this.audioLevelRef.current = level;
       }
       this.analyserRaf = requestAnimationFrame(tick);
@@ -867,6 +882,13 @@ export class HerbaVoiceEngine {
     outAnalyser.fftSize = 256;
     outAnalyser.connect(outGain);
     this.outputAnalyser = outAnalyser;
+    if (this.liveRobotChain) {
+      this.liveRobotChain.dispose();
+      this.liveRobotChain = null;
+    }
+    if (String(options.voiceName || '').trim().toLowerCase() === 'robot') {
+      this.liveRobotChain = this.createRobotEffectChain(outputCtx, outAnalyser);
+    }
 
     const inAnalyser = inputCtx.createAnalyser();
     inAnalyser.fftSize = 256;
@@ -1085,7 +1107,8 @@ export class HerbaVoiceEngine {
   private startMicCapture(): void {
     if (!this.inputCtx || !this.micStream || !this.inputAnalyser) return;
     const source = this.inputCtx.createMediaStreamSource(this.micStream);
-    const processor = this.inputCtx.createScriptProcessor(4096, 1, 1);
+    // Use 2048-sample buffer (~42-128ms) for snappy low-latency Live Voice turn-taking
+    const processor = this.inputCtx.createScriptProcessor(2048, 1, 1);
     this.processor = processor;
 
     // Route processor through a zero-gain node so it stays active WITHOUT feeding mic audio back out the speakers
@@ -1192,7 +1215,7 @@ export class HerbaVoiceEngine {
     const src = this.outputCtx.createBufferSource();
     src.buffer = audioBuf;
     src.playbackRate.value = liveRate;
-    src.connect(this.outputAnalyser);
+    src.connect(this.liveRobotChain ? this.liveRobotChain.input : this.outputAnalyser);
 
     const now = this.outputCtx.currentTime;
     if (this.nextStartTime < now) this.nextStartTime = now + 0.035;
@@ -1203,6 +1226,7 @@ export class HerbaVoiceEngine {
     src.onended = () => {
       this.activeSources = this.activeSources.filter((s) => s !== src);
       if (this.activeSources.length === 0) {
+        this.audioLevelRef.current = 0;
         this.lastOutputEndedAt = Date.now();
         if (this.liveModeActive) {
           this.callbacks.onStateChange(this.isMicMuted ? 'muted' : 'listening', 'Live Voice');
@@ -1454,7 +1478,10 @@ export class HerbaVoiceEngine {
     token: number,
     extra?: { singing?: boolean; vibe?: SongVibe; kidMode?: boolean }
   ): Promise<string | null> {
-    const maxAttempts = 3;
+    if (Date.now() < this.neuralTtsCooldownUntil) {
+      return null;
+    }
+    const maxAttempts = 2;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (this.speakToken !== token || this.isSpeakerMuted) return null;
       const controller = new AbortController();
@@ -1478,6 +1505,15 @@ export class HerbaVoiceEngine {
         if (res.ok) {
           const data = (await res.json()) as { audioBase64?: string };
           if (data.audioBase64) return data.audioBase64;
+        } else {
+          // Fast-fail immediately on 429 rate-limit or 401/403 auth errors (never stall retrying!)
+          if (res.status === 429) {
+            this.neuralTtsCooldownUntil = Date.now() + 60_000;
+            return null;
+          }
+          if (res.status === 401 || res.status === 403 || res.status === 400) {
+            return null;
+          }
         }
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') {
@@ -1493,10 +1529,227 @@ export class HerbaVoiceEngine {
       }
 
       if (attempt < maxAttempts - 1 && this.speakToken === token && !this.isSpeakerMuted) {
-        await new Promise((r) => window.setTimeout(r, 350 * (attempt + 1)));
+        await new Promise((r) => window.setTimeout(r, 200));
       }
     }
     return null;
+  }
+
+  /**
+   * Low-latency streaming Neural TTS (/api/sivam/tts-stream):
+   * Plays raw 24kHz PCM16 chunks gaplessly as they stream in (~400-700ms first-word audio)
+   * with live 60fps AnalyserNode lip-sync and zero voice/pitch drift.
+   */
+  private async streamAndPlayNeuralTts(
+    text: string,
+    voiceName: string,
+    language: string,
+    token: number,
+    speakingDetail?: string
+  ): Promise<boolean> {
+    if (Date.now() < this.neuralTtsCooldownUntil || this.speakToken !== token || this.isSpeakerMuted) {
+      return false;
+    }
+
+    this.unlockAudio();
+    const ctx = this.ttsCtx;
+    if (!ctx) return false;
+    try {
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+    } catch {
+      return false;
+    }
+    if (ctx.state !== 'running') return false;
+
+    const controller = new AbortController();
+    this.activeTtsFetchAbort = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), HerbaVoiceEngine.TTS_FETCH_TIMEOUT_MS);
+
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 256;
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = this.isSpeakerMuted ? 0 : 1;
+    analyser.connect(gainNode);
+    gainNode.connect(ctx.destination);
+    const isRobotVoice = String(voiceName || '').trim().toLowerCase() === 'robot';
+    const robotChain = isRobotVoice ? this.createRobotEffectChain(ctx, analyser) : null;
+
+    const scheduledSources: AudioBufferSourceNode[] = [];
+    let nextPlayTime = 0;
+    let startedAnyAudio = false;
+    let stopped = false;
+    let streamFinished = false;
+    let resolvePlaybackDone: (() => void) | null = null;
+    const playbackDonePromise = new Promise<void>((resolve) => {
+      resolvePlaybackDone = resolve;
+    });
+
+    const dataBuf = new Uint8Array(256);
+    const tickAnalyser = () => {
+      if (stopped) return;
+      if (scheduledSources.length > 0 && !this.isSpeakerMuted) {
+        analyser.getByteTimeDomainData(dataBuf);
+        let sumSq = 0;
+        for (let i = 0; i < dataBuf.length; i++) {
+          const v = (dataBuf[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / dataBuf.length);
+        this.audioLevelRef.current = rms < 0.015 ? 0 : Math.min(1, Math.pow(rms * 4.5, 0.85));
+      } else {
+        this.audioLevelRef.current = 0;
+      }
+      this.synthEnvelopeRaf = requestAnimationFrame(tickAnalyser);
+    };
+
+    const cleanup = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timeoutId);
+      if (this.activeTtsFetchAbort === controller) {
+        this.activeTtsFetchAbort = null;
+      }
+      if (this.synthEnvelopeRaf !== null) {
+        cancelAnimationFrame(this.synthEnvelopeRaf);
+        this.synthEnvelopeRaf = null;
+      }
+      for (const s of scheduledSources) {
+        try {
+          s.onended = null;
+          s.stop();
+        } catch {
+          // ignore
+        }
+      }
+      scheduledSources.length = 0;
+      robotChain?.dispose();
+      this.audioLevelRef.current = 0;
+      if (this.cancelCurrentPlayback === cancelAndAbort) {
+        this.cancelCurrentPlayback = null;
+      }
+      resolvePlaybackDone?.();
+    };
+
+    const cancelAndAbort = () => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+      cleanup();
+    };
+
+    this.cancelCurrentPlayback = cancelAndAbort;
+
+    try {
+      const res = await fetch('/api/sivam/tts-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, voiceName, language }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        if (res.status === 429) {
+          this.neuralTtsCooldownUntil = Date.now() + 60_000;
+        }
+        cleanup();
+        return false;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let lineBuf = '';
+
+      const scheduleChunk = (base64Pcm: string) => {
+        if (stopped || this.speakToken !== token || this.isSpeakerMuted) return;
+        const floats = pcm16Base64ToFloat32(base64Pcm);
+        if (floats.length === 0) return;
+        const buf = ctx.createBuffer(1, floats.length, 24000);
+        buf.copyToChannel(floats, 0);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = 1.0;
+        src.connect(robotChain ? robotChain.input : analyser);
+
+        const now = ctx.currentTime;
+        if (nextPlayTime < now + 0.015) {
+          nextPlayTime = now + 0.02;
+        }
+        src.start(nextPlayTime);
+        nextPlayTime += buf.duration;
+        scheduledSources.push(src);
+
+        if (!startedAnyAudio) {
+          startedAnyAudio = true;
+          this.callbacks.onStateChange('speaking', speakingDetail);
+          this.synthEnvelopeRaf = requestAnimationFrame(tickAnalyser);
+        }
+
+        src.onended = () => {
+          const idx = scheduledSources.indexOf(src);
+          if (idx >= 0) scheduledSources.splice(idx, 1);
+          if (streamFinished && scheduledSources.length === 0) {
+            cleanup();
+          }
+        };
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (stopped || this.speakToken !== token || this.isSpeakerMuted) {
+          try {
+            await reader.cancel();
+          } catch {
+            // ignore
+          }
+          cleanup();
+          return startedAnyAudio;
+        }
+        if (done) break;
+        lineBuf += decoder.decode(value, { stream: true });
+        let nlIdx = lineBuf.indexOf('\n');
+        while (nlIdx >= 0) {
+          const line = lineBuf.slice(0, nlIdx).trim();
+          lineBuf = lineBuf.slice(nlIdx + 1);
+          if (line) {
+            try {
+              const parsed = JSON.parse(line) as { audio?: string };
+              if (parsed.audio) scheduleChunk(parsed.audio);
+            } catch {
+              // ignore malformed partial line
+            }
+          }
+          nlIdx = lineBuf.indexOf('\n');
+        }
+      }
+
+      if (lineBuf.trim()) {
+        try {
+          const parsed = JSON.parse(lineBuf.trim()) as { audio?: string };
+          if (parsed.audio) scheduleChunk(parsed.audio);
+        } catch {
+          // ignore
+        }
+      }
+
+      streamFinished = true;
+      if (!startedAnyAudio) {
+        cleanup();
+        return false;
+      }
+      if (scheduledSources.length > 0) {
+        await playbackDonePromise;
+      } else {
+        cleanup();
+      }
+      return true;
+    } catch {
+      cleanup();
+      return startedAnyAudio;
+    }
   }
 
   private activeVoiceRate = HerbaVoiceEngine.BASE_SPEECH_SPEED;
@@ -1591,9 +1844,23 @@ export class HerbaVoiceEngine {
     };
 
     try {
-      // Keep entire replies & sung verses intact in a single continuous TTS request for constant voice tone
+      // Keep entire replies intact in a single continuous TTS stream/request for constant voice & tone
       const chunks = this.splitIntoSpeechChunks(cleanSpeech, HerbaVoiceEngine.SPEECH_CHUNK_CHARS);
       if (chunks.length === 0) return;
+
+      // 1. Desktop low-latency streaming Neural TTS (starts speaking in ~400-700ms with 60fps AnalyserNode lip-sync)
+      if (!isMobileDevice() && chunks.length === 1 && Date.now() >= this.neuralTtsCooldownUntil) {
+        const streamedOk = await this.streamAndPlayNeuralTts(chunks[0], voiceName, language, token);
+        if (streamedOk) {
+          if (this.speakToken === token) {
+            this.callbacks.onStateChange(
+              this.isVoiceRunning() ? (this.isMicMuted ? 'muted' : 'listening') : 'idle'
+            );
+          }
+          return;
+        }
+        if (this.speakToken !== token || this.isSpeakerMuted) return;
+      }
 
       const isKidTts = Boolean(opts?.kidMode);
       let usedNeuralTts = false;
@@ -1607,7 +1874,6 @@ export class HerbaVoiceEngine {
 
       for (let i = 0; i < chunks.length; i++) {
         if (this.speakToken !== token || this.isSpeakerMuted) return;
-        this.callbacks.onStateChange('speaking');
 
         const audioBase64 = nextAudioPromise ? await nextAudioPromise : null;
         if (this.speakToken !== token || this.isSpeakerMuted) return;
@@ -1627,20 +1893,30 @@ export class HerbaVoiceEngine {
           usedNeuralTts = true;
           const hasMoreChunks = i + 1 < chunks.length;
           try {
-            await this.playWavWithAnalyser(audioBase64, !hasMoreChunks, token);
+            await this.playWavWithAnalyser(
+              audioBase64,
+              !hasMoreChunks,
+              token,
+              undefined,
+              voiceName
+            );
           } catch {
-            // If WAV decode/playback failed, finish seamlessly via browser synthesis
             if (this.speakToken === token && !this.isSpeakerMuted) {
-              await this.speakWithBrowserSynthesis(chunks.slice(i).join(' '), language, token);
+              await this.speakWithBrowserSynthesis(
+                chunks.slice(i).join(' '),
+                language,
+                token,
+                undefined,
+                voiceName
+              );
             }
             return;
           }
         } else if (!usedNeuralTts) {
           break;
         } else {
-          const remainingText = chunks.slice(i).join(' ');
-          await this.speakWithBrowserSynthesis(remainingText, language, token);
-          return;
+          // Never switch voice engines mid-reply if chunk 0 already spoke via Neural TTS
+          break;
         }
       }
 
@@ -1654,7 +1930,7 @@ export class HerbaVoiceEngine {
       }
 
       if (this.speakToken !== token || this.isSpeakerMuted) return;
-      await this.speakWithBrowserSynthesis(cleanSpeech, language, token);
+      await this.speakWithBrowserSynthesis(cleanSpeech, language, token, undefined, voiceName);
     } finally {
       if (this.speakToken === token) {
         this.ttsPlaybackActive = false;
@@ -1736,8 +2012,6 @@ export class HerbaVoiceEngine {
     };
 
     try {
-      this.callbacks.onStateChange('speaking', 'Singing for you...');
-
       // Synthesize intro + lyrics inside ONE single consistent Anbu voice request (zero voice switch, zero dual audio)
       const cleanIntro = intro.replace(/[*_~`#♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
       const combinedText = cleanIntro ? `${cleanIntro} ... ${cleanLyrics}` : cleanLyrics;
@@ -1752,14 +2026,32 @@ export class HerbaVoiceEngine {
 
       if (songAudio) {
         try {
-          await this.playWavWithAnalyser(songAudio, true, token);
+          await this.playWavWithAnalyser(
+            songAudio,
+            true,
+            token,
+            'Singing for you...',
+            voiceName
+          );
         } catch {
           if (this.speakToken === token && !this.isSpeakerMuted) {
-            await this.speakWithBrowserSynthesis(combinedText, language, token);
+            await this.speakWithBrowserSynthesis(
+              combinedText,
+              language,
+              token,
+              'Singing for you...',
+              voiceName
+            );
           }
         }
       } else {
-        await this.speakWithBrowserSynthesis(combinedText, language, token);
+        await this.speakWithBrowserSynthesis(
+          combinedText,
+          language,
+          token,
+          'Singing for you...',
+          voiceName
+        );
       }
 
       return this.speakToken === token;
@@ -1822,15 +2114,19 @@ export class HerbaVoiceEngine {
     const language = options.language || 'auto';
 
     try {
-      this.callbacks.onStateChange('speaking', 'Lecture Time');
-
       // Single Neural TTS call for the whole 45-55s chapter (~650-900 chars fits cleanly in 1 request!)
       const audioBase64 = await this.fetchNeuralTtsAudio(cleanSpeech, voiceName, language, token);
       if (this.speakToken !== token || this.isSpeakerMuted) return false;
 
       if (audioBase64) {
         try {
-          await this.playWavWithAnalyser(audioBase64, false, token);
+          await this.playWavWithAnalyser(
+            audioBase64,
+            false,
+            token,
+            'Lecture Time',
+            voiceName
+          );
           return this.speakToken === token && !this.isSpeakerMuted;
         } catch {
           if (this.speakToken !== token || this.isSpeakerMuted) return false;
@@ -1838,7 +2134,13 @@ export class HerbaVoiceEngine {
       }
 
       // Fallback seamlessly to browser synthesis if Neural TTS had a transient hiccup
-      await this.speakWithBrowserSynthesis(cleanSpeech, language, token);
+      await this.speakWithBrowserSynthesis(
+        cleanSpeech,
+        language,
+        token,
+        'Lecture Time',
+        voiceName
+      );
       return this.speakToken === token && !this.isSpeakerMuted;
     } finally {
       if (this.speakToken === token) {
@@ -1851,10 +2153,100 @@ export class HerbaVoiceEngine {
     }
   }
 
+  /**
+   * Studio-clean friendly companion robot DSP chain (crisp metallic comb resonator +
+   * subtle 54Hz synth ring modulation mixed with dry vocal clarity so every word in
+   * English & Tamil stays 100% intelligible).
+   */
+  private createRobotEffectChain(
+    ctx: AudioContext,
+    destination: AudioNode
+  ): { input: AudioNode; dispose: () => void } {
+    const input = ctx.createGain();
+    input.gain.value = 1.0;
+
+    // 1. Crisp dry vocal core (high-pass slightly so low rumble stays tight)
+    const dryHp = ctx.createBiquadFilter();
+    dryHp.type = 'highpass';
+    dryHp.frequency.value = 165;
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 0.62;
+    input.connect(dryHp);
+    dryHp.connect(dryGain);
+    dryGain.connect(destination);
+
+    // 2. Short metallic comb-resonator (~7.1ms delay -> ~141Hz friendly bot sheen)
+    const combDelay = ctx.createDelay(0.05);
+    combDelay.delayTime.value = 0.0071;
+    const combFeedback = ctx.createGain();
+    combFeedback.gain.value = 0.46;
+    const combBp = ctx.createBiquadFilter();
+    combBp.type = 'bandpass';
+    combBp.frequency.value = 1550;
+    combBp.Q.value = 0.85;
+    const combWet = ctx.createGain();
+    combWet.gain.value = 0.52;
+
+    input.connect(combDelay);
+    combDelay.connect(combFeedback);
+    combFeedback.connect(combDelay);
+    combDelay.connect(combBp);
+    combBp.connect(combWet);
+    combWet.connect(destination);
+
+    // 3. Subtle 54Hz synth ring-modulator sheen
+    const ringModGain = ctx.createGain();
+    ringModGain.gain.value = 0.0;
+    const ringOsc = ctx.createOscillator();
+    ringOsc.type = 'sine';
+    ringOsc.frequency.value = 54;
+    const ringDepth = ctx.createGain();
+    ringDepth.gain.value = 0.24;
+    const ringOut = ctx.createGain();
+    ringOut.gain.value = 0.22;
+
+    ringOsc.connect(ringDepth);
+    ringDepth.connect(ringModGain.gain);
+    input.connect(ringModGain);
+    ringModGain.connect(ringOut);
+    ringOut.connect(destination);
+    ringOsc.start();
+
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      try {
+        ringOsc.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        input.disconnect();
+        dryHp.disconnect();
+        dryGain.disconnect();
+        combDelay.disconnect();
+        combFeedback.disconnect();
+        combBp.disconnect();
+        combWet.disconnect();
+        ringOsc.disconnect();
+        ringDepth.disconnect();
+        ringModGain.disconnect();
+        ringOut.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+
+    return { input, dispose };
+  }
+
   private async playWavWithAnalyser(
     base64Wav: string,
     resetStateOnEnd = true,
-    token = this.speakToken
+    token = this.speakToken,
+    speakingDetail?: string,
+    voiceName = 'Puck'
   ): Promise<void> {
     if (this.speakToken !== token || this.isSpeakerMuted) return;
 
@@ -1864,16 +2256,18 @@ export class HerbaVoiceEngine {
 
     this.unlockAudio();
 
-    // Prefer direct <audio playsinline> playback across desktop & mobile because:
-    // 1. HTMLAudioElement supports preservesPitch=true so 1.10x speech speed keeps Anbu's EXACT pitch & timbre locked
-    // 2. On iPhone/Android it routes cleanly through the primary bottom loudspeaker (never earpiece)
-    // 3. extractWavRmsEnvelope drives accurate real-time lip-sync synced to audio.currentTime
-    try {
-      await this.playWavViaSpeakerElement(bytes, resetStateOnEnd, token);
-      return;
-    } catch (err) {
-      if (this.speakToken !== token || this.isSpeakerMuted) return;
-      console.warn('[HerbaVoice] <audio playsinline> playback fallback to Web Audio:', err);
+    const isRobotVoice = String(voiceName || '').trim().toLowerCase() === 'robot';
+
+    // Prefer direct <audio playsinline> playback for human voices (preservesPitch=true + mobile loudspeaker);
+    // for Robot voice, route through Web Audio so our real-time metallic synth-bot DSP applies!
+    if (!isRobotVoice) {
+      try {
+        await this.playWavViaSpeakerElement(bytes, resetStateOnEnd, token, speakingDetail);
+        return;
+      } catch (err) {
+        if (this.speakToken !== token || this.isSpeakerMuted) return;
+        console.warn('[HerbaVoice] <audio playsinline> playback fallback to Web Audio:', err);
+      }
     }
 
     const ctx = this.ttsCtx;
@@ -1893,11 +2287,11 @@ export class HerbaVoiceEngine {
       const buffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
       if (this.speakToken !== token || this.isSpeakerMuted) return;
 
+      const robotChain = isRobotVoice ? this.createRobotEffectChain(ctx, analyser) : null;
       const src = ctx.createBufferSource();
       src.buffer = buffer;
-      // Keep Web Audio fallback at 1.0x so AudioBufferSourceNode never pitch-shifts Anbu's voice
       src.playbackRate.value = 1.0;
-      src.connect(analyser);
+      src.connect(robotChain ? robotChain.input : analyser);
       analyser.connect(ctx.destination);
 
       this.activeSources.push(src);
@@ -1912,7 +2306,8 @@ export class HerbaVoiceEngine {
           const v = (dataBuf[i] - 128) / 128;
           sumSq += v * v;
         }
-        this.audioLevelRef.current = Math.min(1, Math.sqrt(sumSq / dataBuf.length) * 4.2);
+        const rms = Math.sqrt(sumSq / dataBuf.length);
+        this.audioLevelRef.current = rms < 0.015 ? 0 : Math.min(1, Math.pow(rms * 4.6, 0.85));
         requestAnimationFrame(loop);
       };
       requestAnimationFrame(loop);
@@ -1934,6 +2329,7 @@ export class HerbaVoiceEngine {
           } catch {
             // ignore
           }
+          robotChain?.dispose();
           this.activeSources = this.activeSources.filter((s) => s !== src);
           this.audioLevelRef.current = 0;
           if (this.cancelCurrentPlayback === finish) {
@@ -1949,27 +2345,29 @@ export class HerbaVoiceEngine {
 
         this.cancelCurrentPlayback = finish;
         src.onended = finish;
+        this.callbacks.onStateChange('speaking', speakingDetail);
         src.start(0);
       });
       return;
     }
 
     // Desktop fallback when AudioContext is suspended/unavailable
-    await this.playWavViaSpeakerElement(bytes, resetStateOnEnd, token);
+    await this.playWavViaSpeakerElement(bytes, resetStateOnEnd, token, speakingDetail);
   }
 
   /**
-   * Direct <audio playsinline> WAV playback with real PCM16 lip-sync envelope synced to currentTime.
+   * Direct <audio playsinline> WAV playback with 60fps real PCM16 lip-sync envelope synced to audio.currentTime.
    * Uses the OS media/loudspeaker pipeline on iPhone & Android so audio never routes to the earpiece.
    */
   private async playWavViaSpeakerElement(
     bytes: Uint8Array,
     resetStateOnEnd: boolean,
-    token: number
+    token: number,
+    speakingDetail?: string
   ): Promise<void> {
     if (this.speakToken !== token || this.isSpeakerMuted) return;
 
-    const envelope = extractWavRmsEnvelope(bytes, 33);
+    const envelope = extractWavRmsEnvelope(bytes, 16);
 
     await new Promise<void>((resolve, reject) => {
       const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
@@ -2002,34 +2400,42 @@ export class HerbaVoiceEngine {
         resolve();
       }, 90_000);
 
-      const startTime = performance.now();
-      this.synthEnvelopeTimer = window.setInterval(() => {
+      // Frame-accurate 60fps rAF lip-sync loop driven strictly by audio.currentTime (zero fake sine wave when paused/buffering)
+      const syncEnvelopeFrame = () => {
         if (done) return;
-        if (envelope && Number.isFinite(audio.currentTime) && !audio.paused) {
+        if (
+          envelope &&
+          !audio.paused &&
+          audio.readyState >= 2 &&
+          Number.isFinite(audio.currentTime) &&
+          audio.currentTime > 0
+        ) {
           const idx = Math.min(
             envelope.samples.length - 1,
             Math.max(0, Math.floor(audio.currentTime / envelope.stepSec))
           );
           this.audioLevelRef.current = envelope.samples[idx] ?? 0;
         } else {
-          const t = (performance.now() - startTime) / 1000;
-          const env =
-            0.32 +
-            0.34 * Math.abs(Math.sin(t * 7.8)) +
-            0.22 * Math.abs(Math.sin(t * 13.4 + 0.9));
-          this.audioLevelRef.current = Math.min(1, env);
+          this.audioLevelRef.current = 0;
         }
-      }, 33);
+        this.synthEnvelopeRaf = requestAnimationFrame(syncEnvelopeFrame);
+      };
+      this.synthEnvelopeRaf = requestAnimationFrame(syncEnvelopeFrame);
 
       const cleanup = () => {
         if (done) return;
         done = true;
         clearTimeout(safetyTimer);
+        if (this.synthEnvelopeRaf !== null) {
+          cancelAnimationFrame(this.synthEnvelopeRaf);
+          this.synthEnvelopeRaf = null;
+        }
         if (this.synthEnvelopeTimer !== null) {
           clearInterval(this.synthEnvelopeTimer);
           this.synthEnvelopeTimer = null;
         }
         this.audioLevelRef.current = 0;
+        audio.onplaying = null;
         audio.onended = null;
         audio.onerror = null;
         try {
@@ -2055,6 +2461,11 @@ export class HerbaVoiceEngine {
       };
 
       this.cancelCurrentPlayback = cancelAndResolve;
+      audio.onplaying = () => {
+        if (!done && this.speakToken === token) {
+          this.callbacks.onStateChange('speaking', speakingDetail);
+        }
+      };
       audio.onended = cancelAndResolve;
       audio.onerror = () => {
         cleanup();
@@ -2070,7 +2481,9 @@ export class HerbaVoiceEngine {
   private async speakWithBrowserSynthesis(
     text: string,
     language = 'auto',
-    token = this.speakToken
+    token = this.speakToken,
+    speakingDetail?: string,
+    voiceName = 'Puck'
   ): Promise<void> {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       this.callbacks.onStateChange(
@@ -2082,22 +2495,69 @@ export class HerbaVoiceEngine {
     window.speechSynthesis.cancel();
     const cleanedBrowserText = text.replace(/[♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
     const chunks = this.splitIntoSpeechChunks(cleanedBrowserText, 240);
-    const isTamil = /[\u0B80-\u0BFF]/.test(cleanedBrowserText) || language === 'ta-IN';
-    const targetLang = isTamil ? 'ta-IN' : language !== 'auto' ? language : 'en-IN';
+    // Lock ONE single consistent browser fallback voice per gender so tone never jumps mid-conversation
+    const isExplicitTamil = language === 'ta-IN' || language === 'ta';
+    const targetLang = isExplicitTamil ? 'ta-IN' : language === 'en-US' ? 'en-US' : 'en-IN';
+    const wantsFemale = /^(zephyr|kore|aoede|leda)$/i.test(String(voiceName || '').trim());
+    const genderKey = wantsFemale ? 'female' : 'male';
     const voices = window.speechSynthesis.getVoices();
+    const cachedVoice =
+      this.lockedBrowserVoiceKey && this.lockedBrowserVoiceKey.startsWith(`${genderKey}|`)
+        ? voices.find((v) => `${genderKey}|${v.voiceURI}|${v.lang}` === this.lockedBrowserVoiceKey)
+        : undefined;
+    const femaleHintRe =
+      /female|woman|zira|samantha|victoria|karen|veena|heera|neerja|priya|lekha|aria|jenny|sara|sonia|natasha|tessa|fiona|moira|kathy|alice|google.*female|pallavi/i;
+    const maleHintRe =
+      /\bmale\b|man|david|mark|alex|daniel|rishi|prabhat|madhur|guy|ryan|christopher|george|james|thomas|valluvar/i;
+    const langVoices = voices.filter((v) =>
+      v.lang.toLowerCase().startsWith(targetLang.split('-')[0].toLowerCase())
+    );
+    const exactLangVoices = langVoices.filter(
+      (v) => v.lang.toLowerCase() === targetLang.toLowerCase()
+    );
+    const pickByGender = (pool: SpeechSynthesisVoice[]) =>
+      pool.find((v) => (wantsFemale ? femaleHintRe.test(v.name) : maleHintRe.test(v.name)));
     const matchedVoice =
-      voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
-      voices.find((v) => v.lang.toLowerCase().startsWith(targetLang.split('-')[0].toLowerCase()));
+      cachedVoice ||
+      pickByGender(exactLangVoices) ||
+      pickByGender(langVoices) ||
+      pickByGender(voices) ||
+      exactLangVoices[0] ||
+      langVoices[0] ||
+      voices[0];
+    if (matchedVoice && !isExplicitTamil) {
+      this.lockedBrowserVoiceKey = `${genderKey}|${matchedVoice.voiceURI}|${matchedVoice.lang}`;
+    }
 
-    const startTime = performance.now();
-    this.synthEnvelopeTimer = window.setInterval(() => {
-      const t = (performance.now() - startTime) / 1000;
-      const env =
-        0.32 +
-        0.34 * Math.abs(Math.sin(t * 7.8)) +
-        0.22 * Math.abs(Math.sin(t * 13.4 + 0.9));
-      this.audioLevelRef.current = Math.min(1, env);
-    }, 33);
+    let speakingNow = false;
+    let sawBoundaryEvents = false;
+    let boundaryEnergy = 0;
+    let lastBoundaryAt = 0;
+    let lastFrameAt = performance.now();
+
+    // Sync lip movement cleanly to utterance onstart/onboundary/onend (closed mouth before start & after end)
+    const tickBrowserLipSync = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameAt) / 1000));
+      lastFrameAt = now;
+      if (!speakingNow) {
+        boundaryEnergy = 0;
+        this.audioLevelRef.current = 0;
+      } else if (sawBoundaryEvents) {
+        // Decay smoothly toward 0 between word boundaries so lips close during pauses
+        boundaryEnergy = Math.max(0, boundaryEnergy - dt * 3.6);
+        const ageSec = (now - lastBoundaryAt) / 1000;
+        const microSyll = ageSec < 0.28 ? 0.72 + 0.28 * Math.sin(ageSec * 28) : 0;
+        this.audioLevelRef.current = Math.min(1, boundaryEnergy * microSyll);
+      } else {
+        // Fallback cadence for browsers without onboundary — only active strictly between onstart & onend
+        const t = now / 1000;
+        const phraseGate = Math.sin(t * 2.1) > -0.78 ? 1 : 0;
+        const syll = 0.28 + 0.42 * Math.abs(Math.sin(t * 9.5)) + 0.22 * Math.abs(Math.sin(t * 15.2));
+        this.audioLevelRef.current = phraseGate ? Math.min(0.88, syll) : 0;
+      }
+      this.synthEnvelopeRaf = requestAnimationFrame(tickBrowserLipSync);
+    };
+    this.synthEnvelopeRaf = requestAnimationFrame(tickBrowserLipSync);
 
     this.synthKeepAliveTimer = window.setInterval(() => {
       if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
@@ -2107,18 +2567,19 @@ export class HerbaVoiceEngine {
     }, 10_000);
 
     try {
-      this.callbacks.onStateChange('speaking');
       for (const chunk of chunks) {
         if (this.speakToken !== token || this.isSpeakerMuted) break;
         await new Promise<void>((resolve) => {
           let settled = false;
-          // Chrome/Android speechSynthesis can occasionally drop onend — guard with generous duration timeout
           const watchdogMs = Math.max(9000, chunk.length * 140);
           const watchdog = window.setTimeout(() => finish(), watchdogMs);
 
           const finish = () => {
             if (settled) return;
             settled = true;
+            speakingNow = false;
+            boundaryEnergy = 0;
+            this.audioLevelRef.current = 0;
             clearTimeout(watchdog);
             if (this.cancelCurrentPlayback === finish) {
               this.cancelCurrentPlayback = null;
@@ -2128,16 +2589,40 @@ export class HerbaVoiceEngine {
 
           this.cancelCurrentPlayback = finish;
           const utter = new SpeechSynthesisUtterance(chunk);
-          utter.lang = targetLang;
+          utter.lang = matchedVoice?.lang || targetLang;
           if (matchedVoice) utter.voice = matchedVoice;
-          utter.rate = Math.max(0.75, Math.min(1.35, (isTamil ? 0.96 : 1.0) * this.activeVoiceRate));
-          utter.pitch = this.activeVoicePitch;
+          const isRobotFallback = String(voiceName || '').trim().toLowerCase() === 'robot';
+          utter.rate = Math.max(
+            0.75,
+            Math.min(1.35, (isExplicitTamil ? 0.96 : isRobotFallback ? 1.04 : 1.0) * this.activeVoiceRate)
+          );
+          utter.pitch = isRobotFallback ? 0.82 : 1.0;
+          utter.onstart = () => {
+            if (settled || this.speakToken !== token) return;
+            speakingNow = true;
+            boundaryEnergy = 0.72;
+            lastBoundaryAt = performance.now();
+            this.callbacks.onStateChange('speaking', speakingDetail);
+          };
+          utter.onboundary = (ev) => {
+            if (settled || this.speakToken !== token) return;
+            sawBoundaryEvents = true;
+            speakingNow = true;
+            const len = typeof ev.charLength === 'number' && ev.charLength > 0 ? ev.charLength : 4;
+            boundaryEnergy = Math.min(0.95, 0.52 + Math.min(8, len) * 0.055);
+            lastBoundaryAt = performance.now();
+          };
           utter.onend = finish;
           utter.onerror = finish;
           window.speechSynthesis.speak(utter);
         });
       }
     } finally {
+      speakingNow = false;
+      if (this.synthEnvelopeRaf !== null) {
+        cancelAnimationFrame(this.synthEnvelopeRaf);
+        this.synthEnvelopeRaf = null;
+      }
       if (this.synthEnvelopeTimer !== null) {
         clearInterval(this.synthEnvelopeTimer);
         this.synthEnvelopeTimer = null;
@@ -2176,6 +2661,10 @@ export class HerbaVoiceEngine {
         // ignore
       }
       this.activeTtsAudio = null;
+    }
+    if (this.synthEnvelopeRaf !== null) {
+      cancelAnimationFrame(this.synthEnvelopeRaf);
+      this.synthEnvelopeRaf = null;
     }
     if (this.synthEnvelopeTimer !== null) {
       clearInterval(this.synthEnvelopeTimer);
@@ -2230,6 +2719,10 @@ export class HerbaVoiceEngine {
     this.stopLiveWatchdogs();
     this.stopAnalyserLoop();
     this.clearAudioQueue();
+    if (this.liveRobotChain) {
+      this.liveRobotChain.dispose();
+      this.liveRobotChain = null;
+    }
     if (this.processor) {
       try {
         this.processor.disconnect();

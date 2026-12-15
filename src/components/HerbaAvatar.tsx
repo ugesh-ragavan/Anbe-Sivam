@@ -1222,9 +1222,11 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
       const rawLevel =
         effectiveMicMuted && !speaking
           ? 0
-          : speaking || st === 'listening'
-          ? Math.max(0, Math.min(1, audioLevelRef?.current ?? (speaking ? 0.45 : 0.18)))
-          : 0.1;
+          : speaking
+          ? Math.max(0, Math.min(1, audioLevelRef?.current ?? 0))
+          : st === 'listening'
+          ? Math.max(0, Math.min(1, audioLevelRef?.current ?? 0.12))
+          : 0.08;
 
       const activeEmo: AvatarEmotion =
         st === 'thinking' || st === 'working'
@@ -1243,14 +1245,15 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
       sim.earCover += ((effectiveMicMuted ? 1 : 0) - sim.earCover) * rate(dt, 0.075);
 
       if (speaking) {
-        const targetOpen = Math.max(0.06, Math.min(1.0, rawLevel * 1.15));
-        const targetWide = Math.sin(sim.t * 11.5) * 0.45 * rawLevel;
-        const tau = targetOpen > sim.mouth ? 0.018 : 0.014;
+        const targetOpen = rawLevel > 0.015 ? Math.min(1.0, Math.pow(rawLevel, 0.82) * 1.12) : 0;
+        const targetWide = Math.sin(sim.t * 11.5) * 0.42 * targetOpen;
+        const tau = targetOpen > sim.mouth ? 0.012 : 0.015;
         sim.mouth += (targetOpen - sim.mouth) * rate(dt, tau);
-        sim.wide += (targetWide - sim.wide) * rate(dt, 0.03);
+        if (targetOpen === 0 && sim.mouth < 0.012) sim.mouth = 0;
+        sim.wide += (targetWide - sim.wide) * rate(dt, 0.025);
       } else {
-        sim.mouth += (0 - sim.mouth) * rate(dt, 0.055);
-        sim.wide += (0 - sim.wide) * rate(dt, 0.06);
+        sim.mouth += (0 - sim.mouth) * rate(dt, 0.035);
+        sim.wide += (0 - sim.wide) * rate(dt, 0.045);
       }
 
       // Natural blinking every 2.6 - 5.2s
@@ -1556,7 +1559,21 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
 
 export const HerbaAvatar: React.FC<HerbaAvatarProps> = (props) => {
   const activeStyle = props.style ?? 'sivam_rive';
-  if (activeStyle === 'sivam_rive' || activeStyle === 'sivam_curly' || activeStyle === 'sivam_3d') {
+  const isIllustratedCompanion =
+    activeStyle === 'sivam_rive' ||
+    activeStyle === 'sivam_curly' ||
+    activeStyle === 'sivam_anu' ||
+    activeStyle === 'sivam_lux' ||
+    activeStyle === 'sivam_3d';
+  if (isIllustratedCompanion) {
+    const variant =
+      activeStyle === 'sivam_curly'
+        ? 'curly'
+        : activeStyle === 'sivam_anu'
+        ? 'anu'
+        : activeStyle === 'sivam_lux'
+        ? 'lux'
+        : 'wavy';
     return (
       <SivamRiveAvatar
         animationState={props.animationState}
@@ -1564,7 +1581,7 @@ export const HerbaAvatar: React.FC<HerbaAvatarProps> = (props) => {
         statusDetail={props.statusDetail}
         emotion={props.emotion}
         moodMode={props.moodMode ?? null}
-        variant={activeStyle === 'sivam_curly' ? 'curly' : 'wavy'}
+        variant={variant}
         micMuted={props.micMuted}
         voiceMuted={props.voiceMuted}
         reducedMotion={props.reducedMotion}

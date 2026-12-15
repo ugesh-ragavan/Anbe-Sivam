@@ -62,8 +62,12 @@ import {
   DEFAULT_CHECKIN_SCHEDULE,
   DEFAULT_PERSONA_CALIBRATION,
   detectToneBalancePreset,
-  normalizeVoiceName,
-  SIVAM_VOICE_OPTIONS,
+  getVoiceOptionsForAvatar,
+  isFemaleAvatar,
+  isMaleAvatar,
+  isRobotAvatar,
+  resolveEffectiveVoiceName,
+  resolveVoiceForAvatarChange,
   TONE_BALANCE_PRESETS,
   type ToneBalancePreset,
 } from '../services/anbuAgent';
@@ -124,10 +128,12 @@ export interface SivamSettingsPageProps {
 }
 
 const AVATAR_OPTIONS: Array<{ id: AvatarStyle; label: string }> = [
-  { id: 'sivam_rive', label: 'SIVAM Classic · Wavy Hair' },
-  { id: 'sivam_curly', label: 'SIVAM Warm · Curly Hair' },
-  { id: 'minimal_boy', label: 'Warm Companion · Glasses' },
-  { id: 'handsome_boy', label: 'Friendly Guide' },
+  { id: 'sivam_rive', label: 'Classic Wavy (Male)' },
+  { id: 'sivam_curly', label: 'Curly Hair (Male)' },
+  { id: 'sivam_anu', label: 'Monochrome Indian (Female)' },
+  { id: 'sivam_lux', label: 'Stylish Portrait (Female)' },
+  { id: 'minimal_boy', label: 'Classic Glasses (Male)' },
+  { id: 'handsome_boy', label: 'Friendly Guide (Male)' },
   { id: 'cute_robot', label: 'Gentle Bot' },
   { id: 'holo_blob', label: 'Calm Aura' },
 ];
@@ -219,7 +225,10 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const trustedContacts: TrustedContact[] = db.settings.trustedContacts || [];
   const convMode: ConversationLanguageMode = db.settings.conversationMode || 'auto';
   const micInputMode: MicInputMode = db.settings.micInputMode || 'auto';
-  const selectedVoice = normalizeVoiceName(db.settings.voiceName);
+  const selectedVoice = resolveEffectiveVoiceName(
+    db.settings.voiceName,
+    db.settings.avatarStyle
+  );
   const activeUiThemeId: UiThemeId = db.settings.uiTheme || getStoredSivamThemeId();
   const activeUiTheme = getSivamTheme(activeUiThemeId);
 
@@ -604,9 +613,14 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                       ? 'sivam_rive'
                       : db.settings.avatarStyle
                   }
-                  onChange={(e) =>
-                    onUpdateSettings({ avatarStyle: e.target.value as AvatarStyle })
-                  }
+                  onChange={(e) => {
+                    const nextStyle = e.target.value as AvatarStyle;
+                    const mappedVoice = resolveVoiceForAvatarChange(nextStyle, selectedVoice);
+                    void onUpdateSettings({
+                      avatarStyle: nextStyle,
+                      ...(mappedVoice ? { voiceName: mappedVoice } : {}),
+                    });
+                  }}
                   className="w-full rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2.5 text-sm text-sanctuary-deep cursor-pointer"
                 >
                   {AVATAR_OPTIONS.map((opt) => (
@@ -620,12 +634,27 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
 
             {/* Companion Voice Selector + Test Voice */}
             <div>
-              <label
-                htmlFor="sivam-voice-select"
-                className="block text-xs font-semibold text-sanctuary-muted mb-1"
-              >
-                Companion Voice
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label
+                  htmlFor="sivam-voice-select"
+                  className="block text-xs font-semibold text-sanctuary-muted"
+                >
+                  Companion Voice
+                </label>
+                {isRobotAvatar(db.settings.avatarStyle) ? (
+                  <span className="text-[11px] font-medium text-sanctuary-pine">
+                    Robot voice
+                  </span>
+                ) : isFemaleAvatar(db.settings.avatarStyle) ? (
+                  <span className="text-[11px] font-medium text-sanctuary-pine">
+                    Female voices
+                  </span>
+                ) : isMaleAvatar(db.settings.avatarStyle) ? (
+                  <span className="text-[11px] font-medium text-sanctuary-pine">
+                    Male voices
+                  </span>
+                ) : null}
+              </div>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
                   <Volume2 className="w-4 h-4 text-sanctuary-pine absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -642,7 +671,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                     }}
                     className="w-full rounded-2xl border border-sanctuary-mist bg-sanctuary-paper pl-9 pr-3.5 py-2.5 text-sm text-sanctuary-deep cursor-pointer"
                   >
-                    {SIVAM_VOICE_OPTIONS.map((v) => (
+                    {getVoiceOptionsForAvatar(db.settings.avatarStyle).map((v) => (
                       <option key={v.id} value={v.id}>
                         {v.label} — {v.tagline}
                       </option>
