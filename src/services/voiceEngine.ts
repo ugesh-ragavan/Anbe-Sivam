@@ -327,6 +327,10 @@ export class HerbaVoiceEngine {
   private lastDispatchedUserAt = 0;
   private silenceFlushFramesRemaining = 0;
   private silentPcmCache: { len: number; rate: number; base64: string } | null = null;
+  private livePcmQueue: Float32Array[] = [];
+  private livePcmQueueSamples = 0;
+  private livePcmFlushTimer: number | null = null;
+  private livePcmContinuousStream = false;
   private userVoiceActive = false;
   private userSilenceFrames = 0;
   private speakToken = 0;
@@ -631,6 +635,7 @@ export class HerbaVoiceEngine {
       } else if (
         this.liveModelTurnActive &&
         this.activeSources.length === 0 &&
+        this.livePcmQueueSamples === 0 &&
         this.outputCtx &&
         this.nextStartTime > 0 &&
         this.outputCtx.currentTime > this.nextStartTime + 1.2
@@ -862,11 +867,12 @@ export class HerbaVoiceEngine {
     outGain.gain.value = this.isSpeakerMuted ? 0 : 1;
     this.outputGain = outGain;
 
-    // On mobile (iPhone & Android), route Web Audio output through a MediaStreamAudioDestinationNode
-    // into a gesture-unlocked <audio playsinline> element so the OS routes to the primary loudspeaker
-    // instead of the earpiece receiver. Automatically fall back to outputCtx.destination if unavailable.
+    // On iPhone/iPad (iOS Safari), route Web Audio output through a MediaStreamAudioDestinationNode
+    // into a gesture-unlocked <audio playsinline> element so iOS uses the primary loudspeaker instead of earpiece.
+    // On Android, MODE_NORMAL is already active via androidSpeakerSafe mic constraints, so routing directly to
+    // outputCtx.destination avoids WebRTC/MediaStream re-encoding jitter, micro-breaks, and EQ pumping!
     let routedViaSpeakerEl = false;
-    if (mobile && typeof outputCtx.createMediaStreamDestination === 'function') {
+    if (isIOSDevice() && typeof outputCtx.createMediaStreamDestination === 'function') {
       const speakerEl = this.ensureSpeakerAudioElement('live');
       if (speakerEl) {
         try {
@@ -1091,6 +1097,7 @@ export class HerbaVoiceEngine {
         }
 
         if (msg.type === 'turn_complete') {
+          this.flushLivePcmQueue(true);
           this.liveModelTurnActive = false;
           if (!this.ttsPlaybackActive) {
             this.ignoreLiveAudioUntilNextTurn = false;
@@ -1236,8 +1243,9 @@ export class HerbaVoiceEngine {
   private startMicCapture(): void {
     if (!this.inputCtx || !this.micStream || !this.inputAnalyser) return;
     const source = this.inputCtx.createMediaStreamSource(this.micStream);
-    // Use 2048-sample buffer (~42-128ms) for snappy low-latency Live Voice turn-taking
-    const processor = this.inputCtx.createScriptProcessor(2048, 1, 1);
+    // Use 4096 samples (~85ms) on mobile/TV to keep main-thread audio scheduling silky smooth with zero jitters
+    const bufSize = isMobileDevice() || this.useTvSafeMic ? 4096 : 2048;
+    const processor = this.inputCtx.createScriptProcessor(bufSize, 1, 1);
     this.processor = processor;
 
     // Route processor through a zero-gain node so it stays active WITHOUT feeding mic audio back out the speakers
@@ -1253,12 +1261,6 @@ export class HerbaVoiceEngine {
       if (this.isMicMuted || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
       const float32 = e.inputBuffer.getChannelData(0);
 
-      let sumSq = 0;
-      for (let i = 0; i < float32.length; i++) {
-        sumSq += float32[i] * float32[i];
-      }
-      const rms = Math.sqrt(sumSq / float32.length);
-
       // Universal Half-Duplex Acoustic Echo Suppression across ALL devices (desktop, laptop, iOS, Android, TV):
       // Never stream microphone audio back into Gemini Live while Anbu is actively speaking or during
       // the post-playback speaker/room reverb tail — completely preventing Anbu from hearing itself!
@@ -1270,6 +1272,7 @@ export class HerbaVoiceEngine {
         !this.isSpeakerMuted &&
         (this.liveModelTurnActive ||
           this.activeSources.length > 0 ||
+          this.livePcmQueueSamples > 0 ||
           outputStillScheduled ||
           this.ttsPlaybackActive ||
           this.activeTtsAudio !== null);
@@ -1299,6 +1302,12 @@ export class HerbaVoiceEngine {
         }
         return;
       }
+
+      let sumSq = 0;
+      for (let i = 0; i < float32.length; i++) {
+        sumSq += float32[i] * float32[i];
+      }
+      const rms = Math.sqrt(sumSq / float32.length);
 
       // Automatic lightweight client-side Voice Activity Detection (VAD) for live UI feedback
       const vadThreshold = speakerSafeNoAec ? 0.032 : 0.02;
@@ -1335,8 +1344,82 @@ export class HerbaVoiceEngine {
       void this.liveSpeakerEl.play().catch(() => {});
     }
     const floats = pcm16Base64ToFloat32(base64);
-    const audioBuf = this.outputCtx.createBuffer(1, floats.length, 24000);
-    audioBuf.copyToChannel(floats, 0);
+    if (floats.length === 0) return;
+
+    this.livePcmQueue.push(floats);
+    this.livePcmQueueSamples += floats.length;
+
+    const mobile = isMobileDevice();
+    const isColdStart = this.activeSources.length === 0;
+    // At turn start / after a gap, pre-buffer ~110ms (2640 samples @ 24kHz) on mobile (65ms on desktop)
+    // so consecutive chunks NEVER starve behind mobile network jitter.
+    const minBatchSamples = isColdStart
+      ? mobile
+        ? 2640
+        : 1560
+      : mobile
+      ? 2160
+      : 1200;
+
+    if (this.livePcmQueueSamples >= minBatchSamples) {
+      this.flushLivePcmQueue(false);
+      return;
+    }
+
+    if (this.livePcmFlushTimer === null) {
+      const maxWaitMs = isColdStart ? (mobile ? 85 : 55) : (mobile ? 50 : 32);
+      this.livePcmFlushTimer = window.setTimeout(() => {
+        this.livePcmFlushTimer = null;
+        this.flushLivePcmQueue(false);
+      }, maxWaitMs);
+    }
+  }
+
+  private flushLivePcmQueue(forceTurnEnd: boolean): void {
+    if (this.livePcmFlushTimer !== null) {
+      clearTimeout(this.livePcmFlushTimer);
+      this.livePcmFlushTimer = null;
+    }
+    if (!this.outputCtx || !this.outputAnalyser || this.livePcmQueueSamples === 0) {
+      return;
+    }
+
+    // Concatenate queued PCM frames into ONE smooth continuous AudioBuffer
+    const totalSamples = this.livePcmQueueSamples;
+    const merged = new Float32Array(totalSamples);
+    let offset = 0;
+    for (const chunk of this.livePcmQueue) {
+      merged.set(chunk, offset);
+      offset += chunk.length;
+    }
+    this.livePcmQueue = [];
+    this.livePcmQueueSamples = 0;
+
+    const now = this.outputCtx.currentTime;
+    const hadUnderrunOrStart = !this.livePcmContinuousStream || this.nextStartTime <= now + 0.004;
+    if (hadUnderrunOrStart) {
+      // Gentle 2.5ms raised fade-in ONLY after silence/underrun to prevent hardware DAC clicks
+      const fadeSamples = Math.min(60, Math.floor(merged.length / 4));
+      for (let i = 0; i < fadeSamples; i++) {
+        const gain = 0.5 * (1 - Math.cos((Math.PI * i) / fadeSamples));
+        merged[i] *= gain;
+      }
+      const leadSec = isMobileDevice() ? 0.11 : 0.055;
+      this.nextStartTime = now + leadSec;
+    }
+
+    if (forceTurnEnd) {
+      // Tiny 2ms tail fade-out on final sample of the turn so the last consonant never clicks
+      const tailFade = Math.min(48, Math.floor(merged.length / 4));
+      for (let i = 0; i < tailFade; i++) {
+        const idx = merged.length - 1 - i;
+        const gain = 0.5 * (1 - Math.cos((Math.PI * i) / tailFade));
+        merged[idx] *= gain;
+      }
+    }
+
+    const audioBuf = this.outputCtx.createBuffer(1, merged.length, 24000);
+    audioBuf.copyToChannel(merged, 0);
 
     const liveRate = HerbaVoiceEngine.LIVE_PCM_PLAYBACK_RATE;
     const src = this.outputCtx.createBufferSource();
@@ -1344,15 +1427,15 @@ export class HerbaVoiceEngine {
     src.playbackRate.value = liveRate;
     src.connect(this.liveRobotChain ? this.liveRobotChain.input : this.outputAnalyser);
 
-    const now = this.outputCtx.currentTime;
-    if (this.nextStartTime < now) this.nextStartTime = now + 0.035;
     src.start(this.nextStartTime);
     this.nextStartTime += audioBuf.duration / liveRate;
+    this.livePcmContinuousStream = !forceTurnEnd;
 
     this.activeSources.push(src);
     src.onended = () => {
       this.activeSources = this.activeSources.filter((s) => s !== src);
-      if (this.activeSources.length === 0) {
+      if (this.activeSources.length === 0 && this.livePcmQueueSamples === 0) {
+        this.livePcmContinuousStream = false;
         this.audioLevelRef.current = 0;
         this.lastOutputEndedAt = Date.now();
         if (this.liveModeActive) {
@@ -1363,6 +1446,13 @@ export class HerbaVoiceEngine {
   }
 
   private clearAudioQueue(): void {
+    if (this.livePcmFlushTimer !== null) {
+      clearTimeout(this.livePcmFlushTimer);
+      this.livePcmFlushTimer = null;
+    }
+    this.livePcmQueue = [];
+    this.livePcmQueueSamples = 0;
+    this.livePcmContinuousStream = false;
     for (const s of this.activeSources) {
       try {
         s.onended = null;
@@ -2538,15 +2628,19 @@ export class HerbaVoiceEngine {
       (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
       audio.volume = 1;
       audio.muted = this.isSpeakerMuted;
-      const pitchAudio = audio as HTMLAudioElement & {
-        preservesPitch?: boolean;
-        webkitPreservesPitch?: boolean;
-        mozPreservesPitch?: boolean;
-      };
-      if ('preservesPitch' in pitchAudio) pitchAudio.preservesPitch = true;
-      if ('webkitPreservesPitch' in pitchAudio) pitchAudio.webkitPreservesPitch = true;
-      if ('mozPreservesPitch' in pitchAudio) pitchAudio.mozPreservesPitch = true;
-      audio.playbackRate = this.activeVoiceRate;
+      const effectiveRate =
+        Math.abs(this.activeVoiceRate - 1.0) < 0.03 ? 1.0 : this.activeVoiceRate;
+      if (effectiveRate !== 1.0) {
+        const pitchAudio = audio as HTMLAudioElement & {
+          preservesPitch?: boolean;
+          webkitPreservesPitch?: boolean;
+          mozPreservesPitch?: boolean;
+        };
+        if ('preservesPitch' in pitchAudio) pitchAudio.preservesPitch = true;
+        if ('webkitPreservesPitch' in pitchAudio) pitchAudio.webkitPreservesPitch = true;
+        if ('mozPreservesPitch' in pitchAudio) pitchAudio.mozPreservesPitch = true;
+      }
+      audio.playbackRate = effectiveRate;
       void preferPrimarySpeakerSink(audio);
       this.activeTtsAudio = audio;
 
