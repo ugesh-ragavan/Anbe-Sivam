@@ -1,5 +1,6 @@
 import type { HerbaState, MicInputMode } from '../types';
 import { AnbuSongAccompaniment, type SongVibe } from './anbuSongs';
+import { authFetch, getFirebaseIdToken } from './apiClient';
 
 export interface VoiceCallbacks {
   onStateChange: (state: HerbaState, detail?: string) => void;
@@ -10,6 +11,7 @@ export interface VoiceCallbacks {
   ) => Promise<Array<{ id?: string; name: string; response: Record<string, unknown> }>>;
   onFallbackUserUtterance: (text: string) => void;
   onError: (message: string) => void;
+  onUpgradeRequired?: (message: string) => void;
   onSessionNotice?: (message: string) => void;
   onCrisisDetected?: (transcript: string) => void;
   onUserSpeechActivity?: (isSpeaking: boolean) => void;
@@ -750,6 +752,10 @@ export class HerbaVoiceEngine {
       } catch (err) {
         if (this.startSeq !== mySeq) return 'failed';
         this.stopLiveResources();
+        if ((err as { code?: string })?.code === 'UPGRADE_REQUIRED') {
+          this.callbacks.onStateChange('idle');
+          return 'failed';
+        }
         const micInfo = classifyMicError(err);
         if (micInfo.isMicBlocked) {
           this.callbacks.onError(micInfo.userMessage);
@@ -930,6 +936,11 @@ export class HerbaVoiceEngine {
     inAnalyser.fftSize = 256;
     this.inputAnalyser = inAnalyser;
 
+    const liveAuthToken = await getFirebaseIdToken(false);
+    if (this.startSeq !== mySeq) {
+      throw new Error('Voice start superseded');
+    }
+
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(`${proto}//${window.location.host}/ws/live`);
     this.ws = ws;
@@ -963,6 +974,7 @@ export class HerbaVoiceEngine {
         ws.send(
           JSON.stringify({
             type: 'init',
+            idToken: liveAuthToken,
             systemInstruction: options.systemInstruction,
             voiceName: options.voiceName || 'Puck',
             isCustomerIntroMode: options.isCustomerIntroMode,
@@ -991,6 +1003,7 @@ export class HerbaVoiceEngine {
         if (this.ws !== ws) return;
         let msg: {
           type: string;
+          code?: string;
           data?: string;
           text?: string;
           message?: string;
@@ -1027,6 +1040,27 @@ export class HerbaVoiceEngine {
         }
 
         if (msg.type === 'error') {
+          if (msg.code === 'UPGRADE_REQUIRED') {
+            const upgradeMsg =
+              msg.message ||
+              'Live Streaming Voice is a Pro feature. Start your 7-day free trial to talk live with Anbu!';
+            this.userInitiatedStop = true;
+            this.callbacks.onUpgradeRequired?.(upgradeMsg);
+            try {
+              ws.close();
+            } catch {
+              // ignore
+            }
+            const err = new Error(upgradeMsg) as Error & { code?: string };
+            err.code = 'UPGRADE_REQUIRED';
+            if (!this.isLiveConnected) {
+              finishReject(err);
+            } else {
+              this.stopLiveResources();
+              this.callbacks.onStateChange('idle');
+            }
+            return;
+          }
           if (!this.isLiveConnected) {
             finishReject(new Error(msg.message || 'Live session error'));
           } else {
@@ -1733,7 +1767,7 @@ export class HerbaVoiceEngine {
       const timeoutId = window.setTimeout(() => controller.abort(), HerbaVoiceEngine.TTS_FETCH_TIMEOUT_MS);
 
       try {
-        const res = await fetch('/api/sivam/tts', {
+        const res = await authFetch('/api/sivam/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1888,7 +1922,7 @@ export class HerbaVoiceEngine {
     this.cancelCurrentPlayback = cancelAndAbort;
 
     try {
-      const res = await fetch('/api/sivam/tts-stream', {
+      const res = await authFetch('/api/sivam/tts-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, voiceName, language }),

@@ -14,6 +14,13 @@ import type {
   SivamMoodMode,
   UserFeelingPreset,
 } from '../types';
+import {
+  formatIstDate,
+  getIstHour,
+  getIstIsoDate,
+  getIstWeekDates,
+  toIstIsoDate,
+} from '../utils/istTime';
 
 export interface SivamVoiceOption {
   id: string;
@@ -339,30 +346,11 @@ export function normalizePillarId(raw?: string): string {
 }
 
 export function getTodayIsoDate(offsetDays = 0): string {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return getIstIsoDate(offsetDays);
 }
 
 export function getCurrentWeekDates(): Array<{ iso: string; label: string; isToday: boolean }> {
-  const today = new Date();
-  const dayOfWeek = today.getDay(); // 0 = Sun, 1 = Mon
-  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-  const monday = new Date(today);
-  monday.setDate(today.getDate() + diffToMonday);
-  const todayIso = getTodayIsoDate(0);
-  const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  return labels.map((label, idx) => {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + idx);
-    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-      d.getDate()
-    ).padStart(2, '0')}`;
-    return { iso, label, isToday: iso === todayIso };
-  });
+  return getIstWeekDates();
 }
 
 export const DEFAULT_CORE_PILLARS: LifePillar[] = [
@@ -697,7 +685,7 @@ export function inferFlowFromText(text: string): RhythmFlow {
 }
 
 export function inferCurrentFlowFallback(): 'morning' | 'afternoon' | 'evening' {
-  const hr = new Date().getHours();
+  const hr = getIstHour();
   if (hr < 12) return 'morning';
   if (hr < 17) return 'afternoon';
   return 'evening';
@@ -949,10 +937,10 @@ export function detectAutonomousActions(
   let resilienceWin: DetectedResilienceWin | null = null;
   if (!task && !pillarFocus && WIN_PATTERNS.some((re) => re.test(text))) {
     resilienceWin = {
-      title: `Receipt of Resilience · ${new Date().toLocaleDateString('en-US', {
+      title: `Receipt of Resilience · ${formatIstDate(new Date(), {
         month: 'short',
         day: 'numeric',
-      })}`,
+      }, 'en-US')}`,
       content: text.slice(0, 600),
       pillar: inferPillarFromText(text, pillars),
     };
@@ -1340,7 +1328,7 @@ export function analyzeProactiveNudge(
 ): import('../types').ProactiveNudge | null {
   const snap = buildLifeSnapshot(db);
   const name = snap.userName && snap.userName !== 'Friend' ? snap.userName : 'friend';
-  const hour = new Date().getHours();
+  const hour = getIstHour();
 
   // 1. Heavy task list / Overload detection
   if (snap.todayQuestStats.openCount >= 5) {
@@ -1385,7 +1373,7 @@ export function analyzeProactiveNudge(
   // 3. Evening highlight wrap-up if user completed quests today and hasn't woven today's story
   const todayIso = getTodayIsoDate(0);
   const hasStoryToday = (db.journalEntries || []).some(
-    (j) => j.entryType === 'auto_story' && j.createdAt.slice(0, 10) === todayIso
+    (j) => j.entryType === 'auto_story' && toIstIsoDate(j.createdAt) === todayIso
   );
   if (hour >= 19 && snap.todayQuestStats.completedCount >= 1 && !hasStoryToday) {
     return {

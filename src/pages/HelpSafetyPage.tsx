@@ -33,7 +33,7 @@ export const HelpSafetyPage: React.FC<HelpSafetyPageProps> = ({
               Help, AI Disclosure &amp; Crisis Resources
             </h1>
             <p className="mt-1 text-sm text-sanctuary-muted">
-              Clear boundaries, how Anbe - SIVAM works, and immediate human support options near you.
+              Clear boundaries, how ANBU'DEN works, and immediate human support options near you.
             </p>
           </div>
           <button
@@ -54,7 +54,7 @@ export const HelpSafetyPage: React.FC<HelpSafetyPageProps> = ({
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm text-sanctuary-muted leading-relaxed">
             <div className="rounded-2xl bg-sanctuary-paper/65 border border-sanctuary-border p-4 space-y-1.5">
-              <p className="font-bold text-sanctuary-ink">What SIVAM can support</p>
+              <p className="font-bold text-sanctuary-ink">What ANBU'DEN can support</p>
               <ul className="list-disc pl-4 space-y-1">
                 <li>AI emotional support and guided self-help for everyday emotional difficulty.</li>
                 <li>Naming feelings, reflecting accurately, asking one useful question, and choosing one small next step.</li>
@@ -64,7 +64,7 @@ export const HelpSafetyPage: React.FC<HelpSafetyPageProps> = ({
             </div>
 
             <div className="rounded-2xl bg-sanctuary-paper/65 border border-sanctuary-border p-4 space-y-1.5">
-              <p className="font-bold text-sanctuary-ink">What SIVAM is NOT</p>
+              <p className="font-bold text-sanctuary-ink">What ANBU'DEN is NOT</p>
               <ul className="list-disc pl-4 space-y-1">
                 <li>Not an autonomous therapist, doctor, psychiatrist, crisis counsellor, emergency service, diagnostician, or medication advisor.</li>
                 <li>Never diagnoses conditions, gives medication advice, or makes medical treatment claims.</li>
@@ -85,7 +85,7 @@ export const HelpSafetyPage: React.FC<HelpSafetyPageProps> = ({
             <div>
               <p className="font-bold text-sanctuary-ink">Reflect Mode</p>
               <p className="mt-1">
-                Built for unhurried listening and self-understanding. Anbe - SIVAM reflects back what you share and asks permission before offering suggestions or exercises. You can also say “log my mood as anxious, 7 out of 10” or “save that to my journal”.
+                Built for unhurried listening and self-understanding. ANBU'DEN reflects back what you share and asks permission before offering suggestions or exercises. You can also say “log my mood as anxious, 7 out of 10” or “save that to my journal”.
               </p>
             </div>
             <div>

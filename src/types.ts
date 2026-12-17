@@ -205,6 +205,7 @@ export interface ActivationCodeRecord {
   maxUses: number;
   usedCount: number;
   grantsRole?: 'member' | 'admin';
+  durationDays?: number | null;
   lastUsedBy?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -226,6 +227,15 @@ export interface MaintenanceModeState {
   enabled: boolean;
   message: string;
   updatedBy: string;
+  updatedAt: string;
+}
+
+export interface VaultMetadata {
+  version: 1;
+  mode: 'passphrase' | 'auto';
+  saltB64: string;
+  iterations: number;
+  verifier: string;
   updatedAt: string;
 }
 
@@ -580,5 +590,43 @@ export interface SivamDatabase {
   dailyAnchors?: DailyAnchor[];
   resilienceReceipts?: ResilienceReceipt[];
   pillarFocuses?: PillarFocusItem[];
+  vaultMeta?: VaultMetadata | null;
   messages: TranscriptEntry[];
 }
+
+export type SubscriptionPlanMode = 'free' | 'pro';
+
+export type SubscriptionStatus =
+  | 'free'
+  | 'trialing'
+  | 'active'
+  | 'past_due'
+  | 'canceled';
+
+export type BillingCycle = 'monthly' | 'yearly';
+
+export interface UserBillingSubscription {
+  plan: SubscriptionPlanMode;
+  status: SubscriptionStatus;
+  billingCycle: BillingCycle | null;
+  subscriptionId: string | null;
+  customerId: string | null;
+  promoCode?: string | null;
+  trialDays?: number | null;
+  hasUsedTrial: boolean;
+  cancelAtCycleEnd: boolean;
+  trialEndsAt: string | null;
+  currentPeriodEnd: string | null;
+  graceUntil: string | null;
+  dailyMessageCount: number;
+  lastMessageDate: string;
+  updatedAt: string;
+}
+
+export const FREE_TIER_LIMITS = {
+  dailyMessages: 10,
+  maxCorePillars: 3,
+  maxActiveQuests: 5,
+  maxManualJournalEntries: 10,
+} as const;
+

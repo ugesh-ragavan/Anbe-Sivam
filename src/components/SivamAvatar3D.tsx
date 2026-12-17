@@ -955,7 +955,7 @@ export const SivamAvatar3D: React.FC<SivamAvatar3DProps> = ({
     <div
       ref={stageRef}
       className={`relative w-full h-full min-h-0 min-w-0 flex flex-col items-center justify-center select-none overflow-hidden ${className}`}
-      aria-label={`SIVAM 3D companion avatar, state ${meta.label}`}
+      aria-label={`ANBU'DEN 3D companion avatar, state ${meta.label}`}
     >
       <div ref={canvasMountRef} className="w-full flex-1 min-h-0" />
 

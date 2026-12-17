@@ -169,7 +169,7 @@ export const LifePillarsView: React.FC<LifePillarsViewProps> = ({
             <div>
               <p className="text-sm font-semibold text-sanctuary-ink">Equilibrium Note</p>
               <p className="text-xs text-sanctuary-muted mt-0.5 leading-relaxed">
-                When Health dips while Career speeds up, SIVAM gently lowers friction and invites a small recovery pause before burnout sets in.
+                When Health dips while Career speeds up, Anbu gently lowers friction and invites a small recovery pause before burnout sets in.
               </p>
             </div>
           </div>
@@ -236,7 +236,7 @@ export const RhythmTasksView: React.FC<RhythmTasksViewProps> = ({
               Rhythm &amp; Tasks
             </h1>
             <p className="text-sm text-sanctuary-muted mt-1">
-              Low-anxiety daily flows. Mention any reminder in chat and SIVAM quietly captures it here with an Undo option.
+              Low-anxiety daily flows. Mention any reminder in chat and Anbu quietly captures it here with an Undo option.
             </p>
           </div>
           <button

@@ -621,7 +621,7 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
         <canvas
           ref={pixarCanvasRef}
           className={`w-full h-full block ${riveReady ? 'hidden' : 'block'}`}
-          aria-label={`Anbe - SIVAM companion avatar, ${moodMeta.label}, ${effectiveAnimationState}`}
+          aria-label={`ANBU'DEN companion avatar, ${moodMeta.label}, ${effectiveAnimationState}`}
         />
 
         {/* Real @rive-app/canvas Target (active when custom .riv file loads successfully) */}
@@ -641,7 +641,7 @@ export const SivamRiveAvatar: React.FC<SivamRiveAvatarProps> = ({
               width={500}
               height={500}
               className="w-full h-full block rounded-full"
-              aria-label={`Anbe - SIVAM Rive companion avatar, ${moodMeta.label}`}
+              aria-label={`ANBU'DEN Rive companion avatar, ${moodMeta.label}`}
             />
           </div>
         )}

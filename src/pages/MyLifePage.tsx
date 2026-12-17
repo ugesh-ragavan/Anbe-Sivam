@@ -19,16 +19,19 @@ import {
   Target,
   Trash2,
   X,
+  Crown,
+  Lock,
 } from 'lucide-react';
-import type {
-  DailyAnchor,
-  JournalEntry,
-  LifePillar,
-  MoodCheckIn,
-  PillarPulse,
-  ResilienceReceipt,
-  RhythmFlow,
-  RhythmTask,
+import {
+  FREE_TIER_LIMITS,
+  type DailyAnchor,
+  type JournalEntry,
+  type LifePillar,
+  type MoodCheckIn,
+  type PillarPulse,
+  type ResilienceReceipt,
+  type RhythmFlow,
+  type RhythmTask,
 } from '../types';
 import {
   computePillarPulse,
@@ -77,6 +80,8 @@ export interface MyLifePageProps {
   onAddAnchor: (input: { title: string; pillar: string; frequency: 'daily' | 'weekly' }) => void;
   onToggleAnchorDate: (anchorId: string, isoDate: string) => void;
   onDeleteAnchor: (anchorId: string) => void;
+  isPro?: boolean;
+  onRequireUpgrade?: (reason?: string) => void;
 }
 
 const CUSTOM_PILLAR_IDEAS = ['Finance', 'Hobbies', 'Relationships', 'Creativity'];
@@ -138,6 +143,8 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
   onApproveQueuedTask,
   onToggleAnchorDate,
   onDeleteAnchor,
+  isPro = false,
+  onRequireUpgrade,
 }) => {
   const todayIso = getTodayIsoDate(0);
 
@@ -176,6 +183,22 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
     () => tasks.filter((t) => t.queueStatus === 'pending_review'),
     [tasks]
   );
+
+  const activeQuestCount = useMemo(
+    () => tasks.filter((t) => !t.completed && t.queueStatus !== 'pending_review').length,
+    [tasks]
+  );
+
+  const canAddActiveQuests = (countToAdd = 1): boolean => {
+    if (isPro) return true;
+    if (activeQuestCount + countToAdd <= FREE_TIER_LIMITS.maxActiveQuests) {
+      return true;
+    }
+    onRequireUpgrade?.(
+      `Free plan is limited to ${FREE_TIER_LIMITS.maxActiveQuests} active quests at a time. Complete a quest or start your 7-day Pro trial for unlimited quests!`
+    );
+    return false;
+  };
 
   // All today's tasks (filtered by selected pillar if not 'all')
   const todayTasks = useMemo(
@@ -337,6 +360,8 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
         .split(/;\s*/)
         .map((s) => s.trim())
         .filter((s) => s.length >= 2);
+      if (items.length === 0) return;
+      if (!canAddActiveQuests(items.length)) return;
       for (const item of items) {
         const pillarId =
           effectiveSelectedId !== 'all'
@@ -362,6 +387,7 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
       .filter((line) => line.length >= 2)
       .slice(0, 15);
     if (lines.length === 0) return;
+    if (!canAddActiveQuests(lines.length)) return;
     for (const line of lines) {
       const pillarId =
         effectiveSelectedId !== 'all'
@@ -399,7 +425,9 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
         handleBulkAddLines();
         return;
       }
-      for (const item of parsed.slice(0, 15)) {
+      const itemsToAdd = parsed.slice(0, 15);
+      if (!canAddActiveQuests(itemsToAdd.length)) return;
+      for (const item of itemsToAdd) {
         const pillarId =
           effectiveSelectedId !== 'all' ? effectiveSelectedId : normalizePillarId(item.pillarId);
         const flow: RhythmFlow =
@@ -430,6 +458,12 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
 
   const handleCreatePillar = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isPro && activePillars.length >= FREE_TIER_LIMITS.maxCorePillars) {
+      onRequireUpgrade?.(
+        'Custom Life Pillars are a Pro feature. Start your 7-day free trial to add unlimited pillars!'
+      );
+      return;
+    }
     const cleaned = newPillarName.trim();
     if (cleaned.length < 2) return;
     onAddPillar({
@@ -515,6 +549,7 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
 
   const handleAddShapedQuests = () => {
     if (!shapedResult) return;
+    if (!canAddActiveQuests(shapedResult.steps.length)) return;
     onAddPillarGoal(
       shapedResult.pillarId,
       shapedResult.goalTitle,
@@ -896,7 +931,7 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
           <div className="flex items-center gap-2">
             <Inbox className="w-4 h-4 text-sanctuary-amber" />
             <h2 className="text-sm font-bold text-sanctuary-deep">
-              SIVAM Inbox · <span className="tabular-nums">{inboxTasks.length}</span> from chat
+              Anbu Inbox · <span className="tabular-nums">{inboxTasks.length}</span> from chat
             </h2>
           </div>
 
@@ -916,7 +951,10 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => onApproveQueuedTask(task.id)}
+                    onClick={() => {
+                      if (!canAddActiveQuests(1)) return;
+                      onApproveQueuedTask(task.id);
+                    }}
                     className="inline-flex items-center gap-1 rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3 py-1.5 text-xs font-semibold cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5" />
@@ -1001,11 +1039,29 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
 
           <button
             type="button"
-            onClick={() => setShowAddPillar((prev) => !prev)}
-            className="min-h-[38px] inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-semibold text-sanctuary-pine hover:text-sanctuary-deep bg-sanctuary-paper hover:bg-sanctuary-tint border border-dashed border-sanctuary-mist transition cursor-pointer whitespace-nowrap shrink-0"
+            onClick={() => {
+              if (!isPro && activePillars.length >= FREE_TIER_LIMITS.maxCorePillars) {
+                onRequireUpgrade?.(
+                  'Custom Life Pillars are a Pro feature. Start your 7-day free trial to add unlimited pillars!'
+                );
+                return;
+              }
+              setShowAddPillar((prev) => !prev);
+            }}
+            className="min-h-[38px] inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-sanctuary-pine hover:text-sanctuary-deep bg-sanctuary-paper hover:bg-sanctuary-tint border border-dashed border-sanctuary-mist transition cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" />
+            {!isPro && activePillars.length >= FREE_TIER_LIMITS.maxCorePillars ? (
+              <Lock className="w-3.5 h-3.5 text-amber-600" />
+            ) : (
+              <Plus className="w-3.5 h-3.5" />
+            )}
             <span>Add Pillar</span>
+            {!isPro && activePillars.length >= FREE_TIER_LIMITS.maxCorePillars && (
+              <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                <Crown className="w-2.5 h-2.5 text-amber-600" />
+                Pro
+              </span>
+            )}
           </button>
         </div>
 
@@ -1169,6 +1225,11 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
             {totalTodayCount === 0
               ? 'All clear'
               : `${completedTodayCount} of ${totalTodayCount} done (${todayCompletionPct}%)`}
+            {!isPro && (
+              <span className="ml-2 text-sanctuary-pine">
+                · {activeQuestCount}/{FREE_TIER_LIMITS.maxActiveQuests} active
+              </span>
+            )}
           </span>
         </div>
 

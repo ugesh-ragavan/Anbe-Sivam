@@ -1,6 +1,6 @@
 {
-  "name": "Anbe-Sivam",
-  "description": "A N B E - S I V A M\nSupportive Intelligence for Vulnerability, Awareness \u0026 Mindfulness\nA companion that listens without judgement and helps people understand themselves.",
+  "name": "ANBU'DEN",
+  "description": "ANBU'DEN — A cozy, warm AI companion space where Anbu listens without judgement and helps you understand yourself.",
   "requestFramePermissions": [
     "microphone"
   ],

@@ -2,7 +2,7 @@
   "entities": {
     "UserWorkspace": {
       "title": "UserWorkspace",
-      "description": "Private adult user profile, AI disclosure confirmation, country helpline preference, and companion voice/memory settings owned exclusively by the signed-in user.",
+      "description": "Private adult user profile, AI disclosure confirmation, zero-knowledge vault metadata, country helpline preference, and companion voice/memory settings owned exclusively by the signed-in user.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -48,7 +48,18 @@
         },
         "avatarStyle": {
           "type": "string",
-          "enum": ["minimal_boy", "handsome_boy", "cute_robot", "holo_blob"]
+          "enum": [
+            "minimal_boy",
+            "handsome_boy",
+            "cute_robot",
+            "holo_blob",
+            "sivam_rive",
+            "sivam_curly",
+            "sivam_anu",
+            "sivam_lux",
+            "sivam_bob",
+            "sivam_3d"
+          ]
         },
         "speakResponses": {
           "type": "boolean"
@@ -72,7 +83,11 @@
         "activationCodeUsed": {
           "type": "string",
           "maxLength": 40,
-          "description": "Activation or access-request code used by the account (UG3010 admin, ANBU55 user, ANBU00 pending admin approval, or custom admin code)."
+          "description": "Single-use or managed invite code from /activationCodes redeemed atomically during activation, or ANBU00 for pending approval."
+        },
+        "vaultMeta": {
+          "type": "object",
+          "description": "Client-side PBKDF2-SHA256 salt, iteration count, and AES-GCM verifier for zero-knowledge vault unlock."
         },
         "createdAt": {
           "type": "string",
@@ -103,7 +118,7 @@
     },
     "UserMemoryItem": {
       "title": "UserMemoryItem",
-      "description": "User-controlled memory note that can be viewed, edited, or deleted by the user at any time.",
+      "description": "Zero-knowledge encrypted user-controlled memory note (enc:v1:<iv>:<ciphertext>) editable and deletable by owner.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -114,7 +129,7 @@
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 280
+          "maxLength": 1200
         },
         "category": {
           "type": "string",
@@ -133,7 +148,7 @@
     },
     "MoodCheckInRecord": {
       "title": "MoodCheckInRecord",
-      "description": "User-selected daily mood emotion and intensity check-in (never an AI diagnosis).",
+      "description": "User-selected daily mood emotion and intensity check-in with AES-GCM encrypted optional note.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -163,7 +178,7 @@
         },
         "note": {
           "type": "string",
-          "maxLength": 600
+          "maxLength": 1600
         },
         "tags": {
           "type": "array"
@@ -177,7 +192,7 @@
     },
     "JournalEntryRecord": {
       "title": "JournalEntryRecord",
-      "description": "Private user journal entry with optional mood tag and gentle reflective follow-up questions.",
+      "description": "Zero-knowledge encrypted private user journal/story entry with encrypted follow-up questions.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -188,12 +203,12 @@
         "title": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 140
+          "maxLength": 600
         },
         "content": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 6000
+          "maxLength": 16000
         },
         "moodEmotion": {
           "type": "string",
@@ -218,7 +233,7 @@
     },
     "PracticeSessionRecord": {
       "title": "PracticeSessionRecord",
-      "description": "Record of a user-completed structured coping exercise.",
+      "description": "Record of a user-completed structured coping exercise with encrypted reflection note.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -254,7 +269,7 @@
         },
         "reflectionNote": {
           "type": "string",
-          "maxLength": 1200
+          "maxLength": 3200
         },
         "beforeMood": {
           "type": "string",
@@ -286,7 +301,7 @@
     },
     "CompanionMessageRecord": {
       "title": "CompanionMessageRecord",
-      "description": "Private conversation turn between the user and Anbe - SIVAM.",
+      "description": "Zero-knowledge encrypted conversation turn between the user and Anbe - SIVAM.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -301,7 +316,7 @@
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 6000
+          "maxLength": 16000
         },
         "mode": {
           "type": "string",
@@ -320,9 +335,113 @@
       },
       "required": ["ownerId", "role", "text", "createdAt"]
     },
+    "LifePillarRecord": {
+      "title": "LifePillarRecord",
+      "description": "User life pillar with AES-GCM encrypted intention and long-term goals.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "intention": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "focusAreas": { "type": "array" },
+        "isCore": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "goals": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "intention",
+        "focusAreas",
+        "isCore",
+        "archived",
+        "goals",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuestRecord": {
+      "title": "QuestRecord",
+      "description": "User daily quest / rhythm task with AES-GCM encrypted title.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 700
+        },
+        "flow": {
+          "type": "string",
+          "enum": ["morning", "afternoon", "evening", "anytime"]
+        },
+        "pillar": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "completed": { "type": "boolean" },
+        "source": { "type": "string", "enum": ["manual", "agentic"] },
+        "queueStatus": { "type": "string", "enum": ["approved", "pending_review"] },
+        "scheduledDay": { "type": "string", "enum": ["today", "tomorrow"] },
+        "scheduledTime": { "type": "string", "maxLength": 16 },
+        "snoozeCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "flow",
+        "pillar",
+        "completed",
+        "source",
+        "queueStatus",
+        "scheduledDay",
+        "snoozeCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WinRecord": {
+      "title": "WinRecord",
+      "description": "Zero-knowledge encrypted Win Wall / Resilience Receipt entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "context": { "type": "string", "maxLength": 1600 },
+        "pillar": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "date": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "source": { "type": "string", "enum": ["manual", "chat", "task"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "context", "pillar", "date", "source", "createdAt"]
+    },
     "ActivationCode": {
       "title": "ActivationCode",
-      "description": "Admin-issued invite/activation code required for new member signup and account activation.",
+      "description": "Admin-issued atomic invite/activation code (admin grants strictly require maxUses == 1).",
       "type": "object",
       "properties": {
         "code": {
@@ -357,6 +476,10 @@
           "type": "string",
           "enum": ["member", "admin"]
         },
+        "durationDays": {
+          "type": "number",
+          "description": "Number of days the activated account receives Pro trial access before moving to Free plan (0 = immediate Free plan)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -379,7 +502,7 @@
     },
     "RegisteredEmail": {
       "title": "RegisteredEmail",
-      "description": "Immutable unique-email ownership lock keyed by canonical lowercase email address to prevent duplicate account registrations.",
+      "description": "Immutable unique-email ownership lock keyed by canonical lowercase email address.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -396,31 +519,23 @@
     },
     "SystemStatus": {
       "title": "SystemStatus",
-      "description": "Admin-controlled global app maintenance / 404 screen state toggled during development.",
+      "description": "Admin-controlled global app maintenance / 404 screen state.",
       "type": "object",
       "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "message": {
-          "type": "string",
-          "maxLength": 240
-        },
+        "enabled": { "type": "boolean" },
+        "message": { "type": "string", "maxLength": 240 },
         "updatedBy": {
           "type": "string",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["enabled", "message", "updatedBy", "updatedAt"]
     },
     "UserPersona": {
       "title": "UserPersona",
-      "description": "Living user_persona profile capturing the user's situation, lifestyle, career, goals, insecurities, strengths, growth edges, and values organically through conversation so Anbu can support their better self wisely.",
+      "description": "Encrypted living user_persona profile capturing personal reflections and preferences.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -428,38 +543,16 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "summary": {
-          "type": "string",
-          "maxLength": 320
-        },
-        "situation": {
-          "type": "array"
-        },
-        "lifestyle": {
-          "type": "array"
-        },
-        "career": {
-          "type": "array"
-        },
-        "goals": {
-          "type": "array"
-        },
-        "insecurities": {
-          "type": "array"
-        },
-        "strengths": {
-          "type": "array"
-        },
-        "growthEdges": {
-          "type": "array"
-        },
-        "values": {
-          "type": "array"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "summary": { "type": "string", "maxLength": 1200 },
+        "situation": { "type": "array" },
+        "lifestyle": { "type": "array" },
+        "career": { "type": "array" },
+        "goals": { "type": "array" },
+        "insecurities": { "type": "array" },
+        "strengths": { "type": "array" },
+        "growthEdges": { "type": "array" },
+        "values": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "ownerId",
@@ -474,6 +567,49 @@
         "values",
         "updatedAt"
       ]
+    },
+    "UserBillingSubscription": {
+      "title": "UserBillingSubscription",
+      "description": "Server-managed Razorpay subscription tier, trial state, period dates, and daily Free message quota counter.",
+      "type": "object",
+      "properties": {
+        "plan": { "type": "string", "enum": ["free", "pro"] },
+        "status": { "type": "string", "enum": ["free", "trialing", "active", "past_due", "canceled"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "yearly"] },
+        "subscriptionId": { "type": "string", "maxLength": 120 },
+        "customerId": { "type": "string", "maxLength": 120 },
+        "hasUsedTrial": { "type": "boolean" },
+        "cancelAtCycleEnd": { "type": "boolean" },
+        "trialEndsAt": { "type": "string", "maxLength": 40 },
+        "currentPeriodEnd": { "type": "string", "maxLength": 40 },
+        "graceUntil": { "type": "string", "maxLength": 40 },
+        "dailyMessageCount": { "type": "number" },
+        "lastMessageDate": { "type": "string", "maxLength": 16 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plan", "status", "hasUsedTrial", "cancelAtCycleEnd", "dailyMessageCount", "lastMessageDate", "updatedAt"]
+    },
+    "WebhookEvent": {
+      "title": "WebhookEvent",
+      "description": "Server-only Razorpay webhook idempotency log keyed by x-razorpay-event-id.",
+      "type": "object",
+      "properties": {
+        "event": { "type": "string", "maxLength": 80 },
+        "subscriptionId": { "type": "string", "maxLength": 120 },
+        "processedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["event", "processedAt"]
+    },
+    "TrialEmail": {
+      "title": "TrialEmail",
+      "description": "Server-only normalized email record preventing repeat 7-day free trial abuse.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "hasUsedTrial": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "hasUsedTrial", "updatedAt"]
     }
   },
   "firestore": {
@@ -483,39 +619,63 @@
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserWorkspace" },
-      "description": "Private user workspace settings, adults-only disclosure confirmation, activation status, and voice/memory preferences."
+      "description": "Private user workspace settings, vault metadata, and activation status."
     },
     "/activationCodes/{codeId}": {
       "schema": { "$ref": "#/entities/ActivationCode" },
-      "description": "Admin-managed invite activation codes redeemed atomically during member signup/activation."
+      "description": "Admin-managed atomic invite activation codes redeemed during signup/activation."
     },
     "/registeredEmails/{emailId}": {
       "schema": { "$ref": "#/entities/RegisteredEmail" },
-      "description": "Unique canonical lowercase email lock ensuring no duplicate email can be registered across multiple accounts."
+      "description": "Unique canonical lowercase email lock."
     },
     "/users/{userId}/memories/{memoryId}": {
       "schema": { "$ref": "#/entities/UserMemoryItem" },
-      "description": "Editable, deletable user-controlled companion memory notes."
+      "description": "Zero-knowledge encrypted companion memory notes."
     },
     "/users/{userId}/moodCheckIns/{moodId}": {
       "schema": { "$ref": "#/entities/MoodCheckInRecord" },
-      "description": "User-logged daily mood emotions and 1-10 intensity check-ins."
+      "description": "User-logged daily mood emotions and encrypted reflection notes."
     },
     "/users/{userId}/journalEntries/{entryId}": {
       "schema": { "$ref": "#/entities/JournalEntryRecord" },
-      "description": "Private reflective journal entries with optional follow-up questions."
+      "description": "Zero-knowledge encrypted journal entries and story chapters."
     },
     "/users/{userId}/practiceSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/PracticeSessionRecord" },
-      "description": "Completed structured coping practice sessions."
+      "description": "Completed structured coping practice sessions with encrypted notes."
     },
     "/users/{userId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/CompanionMessageRecord" },
-      "description": "Private conversation transcript between the user and Anbe - SIVAM."
+      "description": "Zero-knowledge encrypted conversation transcript."
     },
     "/users/{userId}/userPersona/{docId}": {
       "schema": { "$ref": "#/entities/UserPersona" },
-      "description": "Private living user_persona profile document (docId: profile) owned exclusively by the signed-in user."
+      "description": "Zero-knowledge encrypted living user_persona profile document (docId: profile)."
+    },
+    "/users/{userId}/pillars/{pillarId}": {
+      "schema": { "$ref": "#/entities/LifePillarRecord" },
+      "description": "Life pillars with AES-GCM encrypted intentions and long-term goals."
+    },
+    "/users/{userId}/quests/{questId}": {
+      "schema": { "$ref": "#/entities/QuestRecord" },
+      "description": "Daily rhythm quests with AES-GCM encrypted titles."
+    },
+    "/users/{userId}/wins/{winId}": {
+      "schema": { "$ref": "#/entities/WinRecord" },
+      "description": "Win Wall / Resilience Receipts with AES-GCM encrypted titles and context."
+    },
+    "/users/{userId}/billing/{docId}": {
+      "schema": { "$ref": "#/entities/UserBillingSubscription" },
+      "description": "Server-managed user billing subscription state (docId: subscription); read-only to owner."
+    },
+    "/webhookEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/WebhookEvent" },
+      "description": "Server-only Razorpay webhook idempotency registry."
+    },
+    "/trialEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/TrialEmail" },
+      "description": "Server-only email trial usage lock preventing repeat trial creation."
     }
   }
 }

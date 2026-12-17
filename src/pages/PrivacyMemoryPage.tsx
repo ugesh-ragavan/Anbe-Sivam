@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { MemoryCategory, MemoryItem, SivamDatabase } from '../types';
 import { hasUserPersonaContent } from '../services/localWorkspace';
+import { formatIstDate } from '../utils/istTime';
 
 export interface PrivacyMemoryPageProps {
   db: SivamDatabase;
@@ -92,7 +93,7 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
             Memory &amp; Privacy Controls
           </h1>
           <p className="mt-1 text-sm text-sanctuary-muted">
-            You are always in charge of what Anbe - SIVAM remembers and what stays stored in your private account.
+            You are always in charge of what ANBU'DEN remembers and what stays stored in your private account.
           </p>
         </header>
 
@@ -112,8 +113,8 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
               <h2 className="text-base font-bold text-sanctuary-ink">Companion Memory</h2>
               <p className="text-xs sm:text-sm text-sanctuary-muted mt-0.5 max-w-xl">
                 {db.settings.memoryEnabled
-                  ? 'Enabled — Anbe - SIVAM can gently keep preferences, boundaries, and coping notes you choose to share.'
-                  : 'Disabled — Anbe - SIVAM will not read saved memories or store new ones during conversation.'}
+                  ? "Enabled — ANBU'DEN can gently keep preferences, boundaries, and coping notes you choose to share."
+                  : "Disabled — ANBU'DEN will not read saved memories or store new ones during conversation."}
               </p>
             </div>
           </div>
@@ -138,7 +139,7 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-sanctuary-ink">
-                What Anbe - SIVAM Remembers ({db.memories.length})
+                What Anbu Remembers ({db.memories.length})
               </h2>
               <p className="text-xs text-sanctuary-muted mt-0.5">
                 View, add, edit, or forget any item at any time.
@@ -224,7 +225,7 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
 
           {db.memories.length === 0 ? (
             <div className="rounded-2xl bg-sanctuary-paper/70 border border-sanctuary-border/80 p-6 text-center text-xs text-sanctuary-muted">
-              No saved memories yet. Add a preference or boundary above, or tell Anbe - SIVAM in conversation whenever you want something remembered.
+              No saved memories yet. Add a preference or boundary above, or tell Anbu in conversation whenever you want something remembered.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -278,7 +279,7 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
                           <p className="text-sm text-sanctuary-ink">{item.text}</p>
                           <p className="text-[11px] text-sanctuary-muted mt-0.5 tabular-nums">
                             {MEMORY_CATEGORIES.find((c) => c.id === item.category)?.label || item.category} · Updated{' '}
-                            {new Date(item.updatedAt).toLocaleDateString()}
+                            {formatIstDate(item.updatedAt)}
                           </p>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -397,7 +398,7 @@ export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({
             <p>
               Adults-only MVP (18+). Disclosure accepted{' '}
               {db.profile.disclosureAcceptedAt
-                ? `on ${new Date(db.profile.disclosureAcceptedAt).toLocaleDateString()}`
+                ? `on ${formatIstDate(db.profile.disclosureAcceptedAt)}`
                 : 'during onboarding'}
               .
             </p>

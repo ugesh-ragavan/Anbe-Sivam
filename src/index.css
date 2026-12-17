@@ -185,11 +185,248 @@
   animation-play-state: paused !important;
 }
 
+@keyframes sivamStrokeDraw {
+  from {
+    stroke-dashoffset: var(--dash, 320);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes sivamRippleExpand {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale3d(0.42, 0.42, 1);
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0.35;
+    transform: translate3d(0, 0, 0) scale3d(1.12, 1.08, 1);
+  }
+}
+
+@keyframes sivamThumbEmerge {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 34px, 0) rotate(-6deg) scale3d(0.9, 0.9, 1);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) rotate(2deg) scale3d(1.03, 1.03, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes sivamThumbBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0) rotate(2.5deg);
+  }
+}
+
+@keyframes sivamMachineMorphIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale3d(0.86, 0.9, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes sivamCrankSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sivamIdeaRibbonFeed {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -46px, 0);
+  }
+  20% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+    transform: translate3d(0, 14px, 0);
+  }
+  100% {
+    opacity: 0.85;
+    transform: translate3d(0, 26px, 0);
+  }
+}
+
+@keyframes sivamBubbleInflate {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 20px, 0) scale3d(0.32, 0.28, 1);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale3d(1.04, 1.04, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes sivamChatBuddyPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale3d(0.75, 0.75, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes sivamAuraBreath {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translate3d(0, 0, 0) scale3d(0.96, 0.96, 1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1.06, 1.06, 1);
+  }
+}
+
+@keyframes sivamWarmWave {
+  0% {
+    opacity: 0;
+    transform: translate3d(-8px, 12px, 0) rotate(-18deg) scale3d(0.8, 0.8, 1);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(14deg) scale3d(1, 1, 1);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) rotate(-12deg) scale3d(1, 1, 1);
+  }
+  80% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(12deg) scale3d(1, 1, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(5deg) scale3d(1, 1, 1);
+  }
+}
+
+.sivam-stroke-draw {
+  stroke-dasharray: var(--dash, 320);
+  stroke-dashoffset: var(--dash, 320);
+  animation: sivamStrokeDraw var(--draw-dur, 580ms) cubic-bezier(0.22, 1, 0.36, 1) var(--draw-delay, 0ms) forwards;
+}
+
+.sivam-ripple-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sivamRippleExpand 850ms cubic-bezier(0.22, 1, 0.36, 1) var(--ripple-delay, 0ms) both;
+  will-change: transform, opacity;
+}
+
+.sivam-thumb-fine {
+  transform-box: fill-box;
+  transform-origin: 50% 88%;
+  animation:
+    sivamThumbEmerge 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 120ms both,
+    sivamThumbBob 900ms ease-in-out 560ms infinite;
+  will-change: transform, opacity;
+}
+
+.sivam-machine-morph {
+  transform-origin: 180px 190px;
+  animation: sivamMachineMorphIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.sivam-crank-turn {
+  transform-origin: 256px 192px;
+  animation: sivamCrankSpin 780ms linear infinite;
+  will-change: transform;
+}
+
+.sivam-idea-ribbon {
+  animation: sivamIdeaRibbonFeed 920ms cubic-bezier(0.22, 1, 0.36, 1) 80ms forwards;
+  will-change: transform, opacity;
+}
+
+.sivam-bubble-inflate {
+  transform-origin: 180px 210px;
+  animation: sivamBubbleInflate 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  will-change: transform, opacity;
+}
+
+.sivam-chat-buddy-l {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: sivamChatBuddyPop 340ms cubic-bezier(0.34, 1.56, 0.64, 1) 120ms both;
+  will-change: transform, opacity;
+}
+
+.sivam-chat-buddy-r {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: sivamChatBuddyPop 340ms cubic-bezier(0.34, 1.56, 0.64, 1) 190ms both;
+  will-change: transform, opacity;
+}
+
+.sivam-aura-breath {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sivamAuraBreath 1.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.sivam-warm-wave {
+  animation: sivamWarmWave 840ms cubic-bezier(0.34, 1.56, 0.64, 1) 100ms both;
+  will-change: transform, opacity;
+  transform-origin: 26px 46px;
+}
+
+.sivam-spring-pop {
+  transition:
+    transform 520ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 360ms ease-out;
+  will-change: transform, opacity;
+}
+
+.sivam-teal-expand {
+  transition:
+    transform 560ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 300ms ease-out;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .sivam-splash-reduced-fade {
+    transition-property: opacity !important;
+    transition-duration: 500ms !important;
+    transition-timing-function: ease !important;
   }
 }

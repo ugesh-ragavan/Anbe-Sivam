@@ -59,7 +59,7 @@ export const SIVAM_THEMES: SivamThemeDefinition[] = [
   {
     id: 'coastal_calm',
     name: 'Coastal Calm',
-    tagline: 'Anbe Classic',
+    tagline: "ANBU'DEN Classic",
     isDefault: true,
     swatches: ['#234653', '#477C83', '#B9D0CE', '#F8F4EC'],
     pillGradient: 'linear-gradient(90deg, #F8F4EC 0%, #B9D0CE 35%, #477C83 70%, #234653 100%)',

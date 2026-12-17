@@ -60,6 +60,12 @@ service cloud.firestore {
     function isOwner(userId) {
       return isVerifiedUser() && request.auth.uid == userId;
     }
+    function isAdminTargetUser(userId) {
+      return isAdmin()
+        && userId != request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.email.lower() != 'its.me.ugesh@gmail.com';
+    }
     function isActiveUserDoc(userId) {
       return exists(/databases/$(database)/documents/users/$(userId))
         && get(/databases/$(database)/documents/users/$(userId)).data.get('disabled', false) == false;
@@ -84,14 +90,6 @@ service cloud.firestore {
         'anxious', 'overwhelmed', 'sad', 'frustrated', 'lonely', 'conflicted'
       ];
     }
-    function isBuiltInCodeActive(codeId) {
-      return !exists(/databases/$(database)/documents/activationCodes/$(codeId))
-        || (
-          get(/databases/$(database)/documents/activationCodes/$(codeId)).data.active == true
-          && get(/databases/$(database)/documents/activationCodes/$(codeId)).data.usedCount
-             < get(/databases/$(database)/documents/activationCodes/$(codeId)).data.maxUses
-        );
-    }
     function hasAtomicCodeRedemption(codeId) {
       return isValidCodeId(codeId)
         && exists(/databases/$(database)/documents/activationCodes/$(codeId))
@@ -102,27 +100,18 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/activationCodes/$(codeId)).data.usedCount
            == get(/databases/$(database)/documents/activationCodes/$(codeId)).data.usedCount + 1;
     }
+    // Admin elevation is restricted exclusively to verified bootstrap admin or a single-use atomic invite doc.
     function isValidActivationGrant(data) {
       return data.activated == true
         && data.get('disabled', false) == false
         && ('activationCodeUsed' in data)
+        && hasAtomicCodeRedemption(data.activationCodeUsed)
+        && data.get('role', 'member') == get(/databases/$(database)/documents/activationCodes/$(data.activationCodeUsed)).data.get('grantsRole', 'member')
         && (
-          // Built-in 6-character Admin code: UG3010
-          (
-            data.activationCodeUsed == 'UG3010'
-            && isBuiltInCodeActive('UG3010')
-            && data.get('role', 'member') == 'admin'
-          ) ||
-          // Built-in 6-character Normal User code: ANBU55 (instant user access)
-          (
-            data.activationCodeUsed == 'ANBU55'
-            && isBuiltInCodeActive('ANBU55')
-            && data.get('role', 'member') == 'member'
-          ) ||
-          // Admin-issued custom code in /activationCodes/{codeId}
-          (
-            hasAtomicCodeRedemption(data.activationCodeUsed)
-            && data.get('role', 'member') == get(/databases/$(database)/documents/activationCodes/$(data.activationCodeUsed)).data.get('grantsRole', 'member')
+          data.get('role', 'member') == 'member'
+          || (
+            get(/databases/$(database)/documents/activationCodes/$(data.activationCodeUsed)).data.maxUses == 1
+            && get(/databases/$(database)/documents/activationCodes/$(data.activationCodeUsed)).data.usedCount == 0
           )
         );
     }
@@ -131,8 +120,18 @@ service cloud.firestore {
         && data.get('disabled', false) == false
         && data.get('role', 'member') == 'member'
         && ('activationCodeUsed' in data)
-        && data.activationCodeUsed == 'ANBU00'
-        && isBuiltInCodeActive('ANBU00');
+        && data.activationCodeUsed == 'ANBU00';
+    }
+    function isValidVaultMeta(meta) {
+      return meta is map
+        && meta.keys().hasAll(['version', 'mode', 'saltB64', 'iterations', 'verifier', 'updatedAt'])
+        && meta.keys().hasOnly(['version', 'mode', 'saltB64', 'iterations', 'verifier', 'updatedAt'])
+        && meta.version == 1
+        && meta.mode in ['passphrase', 'auto']
+        && meta.saltB64 is string && meta.saltB64.size() >= 8 && meta.saltB64.size() <= 120
+        && meta.iterations is number && meta.iterations >= 100000 && meta.iterations <= 1000000
+        && meta.verifier is string && meta.verifier.size() >= 10 && meta.verifier.size() <= 400
+        && meta.updatedAt is string && meta.updatedAt.size() <= 60;
     }
 
     // Entity Validation Blueprints (Pillar 2)
@@ -157,7 +156,7 @@ service cloud.firestore {
           'code', 'label', 'createdBy', 'active', 'maxUses', 'usedCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'code', 'label', 'createdBy', 'active', 'maxUses', 'usedCount', 'lastUsedBy', 'grantsRole', 'createdAt', 'updatedAt'
+          'code', 'label', 'createdBy', 'active', 'maxUses', 'usedCount', 'lastUsedBy', 'grantsRole', 'durationDays', 'createdAt', 'updatedAt'
         ])
         && data.code is string && data.code == codeId && isValidCodeId(data.code)
         && data.label is string && data.label.size() <= 80
@@ -167,6 +166,8 @@ service cloud.firestore {
         && data.usedCount is number && data.usedCount >= 0 && data.usedCount <= data.maxUses
         && isOptionalStringOrNull(data, 'lastUsedBy', 128)
         && (!('grantsRole' in data) || data.grantsRole in ['member', 'admin'])
+        && isOptionalNumberOrNull(data, 'durationDays', 0, 3650)
+        && (data.get('grantsRole', 'member') != 'admin' || data.maxUses == 1)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -183,7 +184,7 @@ service cloud.firestore {
           'countryCode', 'preferredLanguage', 'onboardingCompleted', 'voiceName',
           'speechLanguage', 'avatarStyle', 'speakResponses',
           'memoryEnabled', 'askPermissionBeforeAdvice',
-          'role', 'activated', 'disabled', 'activationCodeUsed',
+          'role', 'activated', 'disabled', 'activationCodeUsed', 'vaultMeta',
           'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId
@@ -197,7 +198,10 @@ service cloud.firestore {
         && data.onboardingCompleted is bool
         && data.voiceName is string && data.voiceName.size() >= 1 && data.voiceName.size() <= 40
         && data.speechLanguage in ['auto', 'ta-IN', 'en-IN', 'en-US']
-        && data.avatarStyle in ['minimal_boy', 'handsome_boy', 'cute_robot', 'holo_blob']
+        && data.avatarStyle in [
+          'minimal_boy', 'handsome_boy', 'cute_robot', 'holo_blob',
+          'sivam_rive', 'sivam_curly', 'sivam_anu', 'sivam_lux', 'sivam_bob', 'sivam_3d'
+        ]
         && data.speakResponses is bool
         && data.memoryEnabled is bool
         && data.askPermissionBeforeAdvice is bool
@@ -205,6 +209,7 @@ service cloud.firestore {
         && (!('activated' in data) || data.activated is bool)
         && (!('disabled' in data) || data.disabled is bool)
         && isOptionalStringOrNull(data, 'activationCodeUsed', 40)
+        && (!('vaultMeta' in data) || data.vaultMeta == null || isValidVaultMeta(data.vaultMeta))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -213,7 +218,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'text', 'category', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'text', 'category', 'createdAt', 'updatedAt'])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
-        && data.text is string && data.text.size() >= 1 && data.text.size() <= 280
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1200
         && data.category in ['preference', 'boundary', 'coping', 'context']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -225,7 +230,7 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && isValidEmotion(data.emotion)
         && data.intensity is number && data.intensity >= 1 && data.intensity <= 10
-        && data.note is string && data.note.size() <= 600
+        && data.note is string && data.note.size() <= 1600
         && data.tags is list && data.tags.size() <= 4
         && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 32))
         && data.createdAt is timestamp;
@@ -238,12 +243,12 @@ service cloud.firestore {
           'followUpQuestions', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
-        && data.content is string && data.content.size() >= 1 && data.content.size() <= 6000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 600
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 16000
         && (!('moodEmotion' in data) || data.moodEmotion == null || isValidEmotion(data.moodEmotion))
         && isOptionalNumberOrNull(data, 'moodIntensity', 1, 10)
         && data.followUpQuestions is list && data.followUpQuestions.size() <= 5
-        && (data.followUpQuestions.size() == 0 || (data.followUpQuestions[0] is string && data.followUpQuestions[0].size() <= 260))
+        && (data.followUpQuestions.size() == 0 || (data.followUpQuestions[0] is string && data.followUpQuestions[0].size() <= 900))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -266,7 +271,7 @@ service cloud.firestore {
           'self_compassion', 'problem_solving', 'sleep', 'small_step'
         ]
         && data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 60
-        && data.reflectionNote is string && data.reflectionNote.size() <= 1200
+        && data.reflectionNote is string && data.reflectionNote.size() <= 3200
         && (!('beforeMood' in data) || data.beforeMood == null || isValidEmotion(data.beforeMood))
         && isOptionalStringOrNull(data, 'afterFeeling', 200)
         && data.completedAt is string && data.completedAt.size() >= 4 && data.completedAt.size() <= 40
@@ -278,7 +283,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['ownerId', 'role', 'text', 'mode', 'toolsUsed', 'crisisFlag', 'createdAt'])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
         && data.role in ['assistant', 'user', 'system']
-        && data.text is string && data.text.size() >= 1 && data.text.size() <= 6000
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 16000
         && (!('mode' in data) || data.mode in ['reflect', 'practice'])
         && (!('toolsUsed' in data) || (
           data.toolsUsed is list && data.toolsUsed.size() <= 10
@@ -291,7 +296,7 @@ service cloud.firestore {
     function isValidPersonaList(listVal) {
       return listVal is list
         && listVal.size() <= 12
-        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 180));
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 600));
     }
 
     function isValidUserPersona(data, userId) {
@@ -304,7 +309,7 @@ service cloud.firestore {
           'goals', 'insecurities', 'strengths', 'growthEdges', 'values', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
-        && data.summary is string && data.summary.size() <= 320
+        && data.summary is string && data.summary.size() <= 1200
         && isValidPersonaList(data.situation)
         && isValidPersonaList(data.lifestyle)
         && isValidPersonaList(data.career)
@@ -314,6 +319,70 @@ service cloud.firestore {
         && isValidPersonaList(data.growthEdges)
         && isValidPersonaList(data.values)
         && data.updatedAt is timestamp;
+    }
+
+    function isValidPillar(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'intention', 'focusAreas', 'isCore', 'archived', 'goals', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'intention', 'focusAreas', 'isCore', 'archived', 'goals', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.intention is string && data.intention.size() <= 1200
+        && data.focusAreas is list && data.focusAreas.size() <= 10
+        && (data.focusAreas.size() == 0 || (data.focusAreas[0] is string && data.focusAreas[0].size() <= 80))
+        && data.isCore is bool
+        && data.archived is bool
+        && data.goals is list && data.goals.size() <= 25
+        && (data.goals.size() == 0 || (
+          data.goals[0] is map
+          && data.goals[0].keys().hasAll(['id', 'title', 'completed', 'source', 'createdAt'])
+          && data.goals[0].keys().hasOnly(['id', 'title', 'completed', 'source', 'createdAt'])
+          && data.goals[0].id is string && data.goals[0].id.size() <= 80
+          && data.goals[0].title is string && data.goals[0].title.size() >= 1 && data.goals[0].title.size() <= 600
+          && data.goals[0].completed is bool
+          && data.goals[0].source in ['manual', 'agentic']
+          && data.goals[0].createdAt is string && data.goals[0].createdAt.size() <= 40
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuest(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'flow', 'pillar', 'completed', 'source',
+          'queueStatus', 'scheduledDay', 'snoozeCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'flow', 'pillar', 'completed', 'source',
+          'queueStatus', 'scheduledDay', 'scheduledTime', 'snoozeCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 700
+        && data.flow in ['morning', 'afternoon', 'evening', 'anytime']
+        && data.pillar is string && data.pillar.size() >= 1 && data.pillar.size() <= 80
+        && data.completed is bool
+        && data.source in ['manual', 'agentic']
+        && data.queueStatus in ['approved', 'pending_review']
+        && data.scheduledDay in ['today', 'tomorrow']
+        && isOptionalStringOrNull(data, 'scheduledTime', 16)
+        && data.snoozeCount is number && data.snoozeCount >= 0 && data.snoozeCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWin(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'context', 'pillar', 'date', 'source', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'context', 'pillar', 'date', 'source', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 600
+        && data.context is string && data.context.size() <= 1600
+        && data.pillar is string && data.pillar.size() >= 1 && data.pillar.size() <= 80
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 40
+        && data.source in ['manual', 'chat', 'task']
+        && data.createdAt is timestamp;
     }
 
     // 0A. Unique Registered Email Registry (Blocks duplicate email registration across UIDs without leaking other emails)
@@ -331,6 +400,16 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isAdmin() && isValidEmailId(emailId);
+    }
+
+    // 0D. Server-Only Razorpay Webhook Idempotency Log
+    match /webhookEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // 0E. Server-Only Free Trial Eligibility Registry (prevents trial reuse across accounts)
+    match /trialEmails/{emailId} {
+      allow read, write: if false;
     }
 
     // 0C. Global App Config (Admin-controlled 404 Maintenance Mode)
@@ -366,10 +445,10 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Admin toggles active state, label, grantsRole, or maxUses
+          // Tier 1: Admin toggles active state, label, grantsRole, durationDays, or maxUses
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'label', 'maxUses', 'grantsRole', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'label', 'maxUses', 'grantsRole', 'durationDays', 'updatedAt'])
           ) ||
           // Tier 2: Unactivated, non-disabled user atomically redeems an active code alongside activating their own user doc
           (
@@ -445,6 +524,12 @@ service cloud.firestore {
               'memoryEnabled', 'askPermissionBeforeAdvice', 'countryCode', 'preferredLanguage', 'updatedAt'
             ])
           ) ||
+          // Action 2B: Owner updates Zero-Knowledge Privacy Vault metadata
+          (
+            isOwner(userId)
+            && existing().get('disabled', false) == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['vaultMeta', 'updatedAt'])
+          ) ||
           // Action 3: Bootstrap Admin self-bootstrap activation/role
           (
             isOwner(userId)
@@ -454,7 +539,7 @@ service cloud.firestore {
             && incoming().activated == true
             && incoming().get('disabled', false) == false
           ) ||
-          // Action 4: Unactivated, non-disabled user redeems UG3010 (admin), ANBU55 (member), or an Admin-issued code
+          // Action 4: Unactivated, non-disabled user redeems an Admin-issued atomic code document
           (
             isOwner(userId)
             && existing().get('disabled', false) == false
@@ -475,15 +560,19 @@ service cloud.firestore {
             isAdmin()
             && userId != request.auth.uid
             && existing().email.lower() != 'its.me.ugesh@gmail.com'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['disabled', 'activated', 'role', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['disabled', 'activated', 'role', 'activationCodeUsed', 'updatedAt'])
+            && isOptionalStringOrNull(incoming(), 'activationCodeUsed', 32)
+            && (!('role' in incoming()) || incoming().role in ['member', 'admin'])
           )
         );
-      allow delete: if isOwner(userId) && isValidId(userId) && existing().get('disabled', false) == false;
+      allow delete: if (isOwner(userId) && isValidId(userId) && existing().get('disabled', false) == false)
+        || (isAdmin() && isValidId(userId) && userId != request.auth.uid && existing().email.lower() != 'its.me.ugesh@gmail.com');
 
       // 2. User-Controlled Memory Notes
       match /memories/{memoryId} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(memoryId) && isActiveUserDoc(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(memoryId)
           && isValidMemoryItem(incoming(), userId)
@@ -498,26 +587,30 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isActiveUserDoc(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'category', 'updatedAt']);
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(memoryId) && isActiveUserDoc(userId);
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(memoryId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(memoryId));
       }
 
       // 3. Daily Mood Check-Ins
       match /moodCheckIns/{moodId} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(moodId) && isActiveUserDoc(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(moodId)
           && isValidMoodCheckIn(incoming(), userId)
           && incoming().createdAt == request.time
           && isActiveUserDoc(userId);
         allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(moodId) && isActiveUserDoc(userId);
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(moodId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(moodId));
       }
 
       // 4. Private Journal Entries
       match /journalEntries/{entryId} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && isActiveUserDoc(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(entryId)
           && isValidJournalEntry(incoming(), userId)
@@ -534,39 +627,45 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'content', 'moodEmotion', 'moodIntensity', 'followUpQuestions', 'updatedAt'
           ]);
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(entryId) && isActiveUserDoc(userId);
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(entryId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(entryId));
       }
 
       // 5. Completed Coping Practice Sessions
       match /practiceSessions/{sessionId} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId) && isActiveUserDoc(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(sessionId)
           && isValidPracticeSession(incoming(), userId)
           && incoming().createdAt == request.time
           && isActiveUserDoc(userId);
         allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(sessionId) && isActiveUserDoc(userId);
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(sessionId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(sessionId));
       }
 
       // 6. Private Companion Conversation Messages
       match /messages/{messageId} {
         allow get: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && isActiveUserDoc(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && isValidId(messageId)
           && isValidCompanionMessage(incoming(), userId)
           && incoming().createdAt == request.time
           && isActiveUserDoc(userId);
         allow update: if false;
-        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(messageId) && isActiveUserDoc(userId);
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(messageId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(messageId));
       }
 
       // 7. Living User Persona Profile (user_persona)
       match /userPersona/{docId} {
         allow get: if isOwner(userId) && isValidId(userId) && docId == 'profile' && isActiveUserDoc(userId);
-        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
         allow create: if isOwner(userId)
           && isValidId(userId) && docId == 'profile'
           && isValidUserPersona(incoming(), userId)
@@ -578,7 +677,86 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().updatedAt == request.time
           && isActiveUserDoc(userId);
-        allow delete: if isOwner(userId) && isValidId(userId) && docId == 'profile' && isActiveUserDoc(userId);
+        allow delete: if (isOwner(userId) && isValidId(userId) && docId == 'profile' && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && docId == 'profile');
+      }
+
+      // 8. Life Pillars & Encrypted Long-Term Goals
+      match /pillars/{pillarId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(pillarId) && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(pillarId)
+          && isValidPillar(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isActiveUserDoc(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(pillarId)
+          && isValidPillar(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isActiveUserDoc(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'intention', 'focusAreas', 'isCore', 'archived', 'goals', 'updatedAt'
+          ]);
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(pillarId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(pillarId));
+      }
+
+      // 9. Daily Rhythm Quests
+      match /quests/{questId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(questId) && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(questId)
+          && isValidQuest(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isActiveUserDoc(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(questId)
+          && isValidQuest(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isActiveUserDoc(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'flow', 'pillar', 'completed', 'source',
+            'queueStatus', 'scheduledDay', 'scheduledTime', 'snoozeCount', 'updatedAt'
+          ]);
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(questId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(questId));
+      }
+
+      // 10. Win Wall / Resilience Receipts
+      match /wins/{winId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(winId) && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(winId)
+          && isValidWin(incoming(), userId)
+          && incoming().createdAt == request.time
+          && isActiveUserDoc(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(winId)
+          && isValidWin(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && isActiveUserDoc(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'context']);
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(winId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(winId));
+      }
+
+      // 11. Server-Managed Subscription & Billing Status (owner can get 'subscription' doc; all writes server-side via firebase-admin)
+      match /billing/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && docId == 'subscription';
+        allow list, create, update, delete: if false;
       }
     }
   }

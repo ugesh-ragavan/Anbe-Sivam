@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BellOff,
   Check,
+  Clock,
   Cloud,
   Copy,
   Crown,
@@ -26,6 +27,7 @@ import {
   ShieldCheck,
   Smile,
   Sparkles,
+  Ticket,
   Trash2,
   Tv,
   UserCheck,
@@ -34,29 +36,38 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type {
-  ActivationCodeRecord,
-  AdminUserRecord,
-  AvatarStyle,
-  CheckInSchedule,
-  CompanionSettings,
-  ConversationLanguageMode,
-  MaintenanceModeState,
-  MicInputMode,
-  NavPage,
-  PersonaCalibration,
-  SivamDatabase,
-  SivamMoodMode,
-  TrustedContact,
-  UiThemeId,
-  UserProfile,
+import {
+  FREE_TIER_LIMITS,
+  type ActivationCodeRecord,
+  type AdminUserRecord,
+  type AvatarStyle,
+  type CheckInSchedule,
+  type CompanionSettings,
+  type ConversationLanguageMode,
+  type MaintenanceModeState,
+  type MicInputMode,
+  type NavPage,
+  type PersonaCalibration,
+  type SivamDatabase,
+  type SivamMoodMode,
+  type TrustedContact,
+  type UiThemeId,
+  type UserBillingSubscription,
+  type UserProfile,
 } from '../types';
 import {
-  ADMIN_ACTIVATION_CODE,
+  cancelRazorpaySubscriptionApi,
+  getDefaultFreeBillingSubscription,
+  getRemainingFreeMessages,
+  isEffectivePro,
+  type AdminUserBillingSummary,
+} from '../services/billingClient';
+import {
   ADMIN_EMAIL,
   REQUEST_ACCESS_ACTIVATION_CODE,
-  USER_ACTIVATION_CODE,
+  TRIAL_3DAY_ACTIVATION_CODE,
 } from '../services/sivamFirestore';
+import { formatIstDate, formatIstDateTime } from '../utils/istTime';
 import {
   buildPersonaPreviewSample,
   DEFAULT_CHECKIN_SCHEDULE,
@@ -98,6 +109,9 @@ export interface SivamSettingsPageProps {
     targetUid: string,
     patch: { disabled?: boolean; activated?: boolean; role?: 'member' | 'admin' }
   ) => Promise<void>;
+  adminBillingSummaries?: Record<string, AdminUserBillingSummary>;
+  onGrantThreeDayTrial?: (targetUid: string, targetEmail: string) => Promise<void>;
+  onDeleteUser?: (targetUid: string, targetEmail: string) => Promise<void>;
   activationCodes?: ActivationCodeRecord[];
   codesLoading?: boolean;
   onRefreshActivationCodes?: () => Promise<void>;
@@ -106,9 +120,11 @@ export interface SivamSettingsPageProps {
     label: string;
     maxUses: number;
     grantsRole?: 'member' | 'admin';
+    durationDays?: number | null;
   }) => Promise<ActivationCodeRecord>;
   onToggleActivationCode?: (code: string, active: boolean) => Promise<void>;
   onDeleteActivationCode?: (code: string) => Promise<void>;
+  onRevokeOtherActivationCodes?: () => Promise<void>;
   maintenanceMode?: MaintenanceModeState;
   onUpdateMaintenanceMode?: (enabled: boolean, message?: string) => Promise<void>;
   onPreview404?: () => void;
@@ -125,6 +141,16 @@ export interface SivamSettingsPageProps {
   onSpeakPreview?: (text: string, overrideVoiceName?: string) => void;
   onOpenCrisisSupport?: () => void;
   onNavigate?: (page: NavPage) => void;
+  vaultUnlocked?: boolean;
+  vaultMode?: 'passphrase' | 'auto' | 'uninitialized';
+  onConfigurePrivacyPassphrase?: (passphrase: string) => Promise<void>;
+  onUnlockPrivacyVault?: (passphrase: string) => Promise<{ ok: boolean; error?: string }>;
+  onLockPrivacyVault?: () => void;
+  subscription?: UserBillingSubscription;
+  isPro?: boolean;
+  onOpenUpgrade?: (reason?: string) => void;
+  onSubscriptionChange?: (next: UserBillingSubscription) => void;
+  onRedeemBillingCode?: (code: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const AVATAR_OPTIONS: Array<{ id: AvatarStyle; label: string }> = [
@@ -149,12 +175,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   usersLoading = false,
   onRefreshUsers,
   onUpdateUserAccess,
+  adminBillingSummaries = {},
+  onGrantThreeDayTrial,
+  onDeleteUser,
   activationCodes = [],
   codesLoading = false,
   onRefreshActivationCodes,
   onCreateActivationCode,
   onToggleActivationCode,
   onDeleteActivationCode,
+  onRevokeOtherActivationCodes,
   maintenanceMode,
   onUpdateMaintenanceMode,
   onPreview404,
@@ -170,7 +200,116 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   onResetAllData,
   onSpeakPreview,
   onOpenCrisisSupport,
+  vaultUnlocked = true,
+  vaultMode = 'auto',
+  onConfigurePrivacyPassphrase,
+  onUnlockPrivacyVault,
+  onLockPrivacyVault,
+  subscription,
+  isPro: isProProp,
+  onOpenUpgrade,
+  onSubscriptionChange,
+  onRedeemBillingCode,
 }) => {
+  const effectiveSub = subscription || getDefaultFreeBillingSubscription();
+  const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
+  const trialEndIso = effectiveSub.trialEndsAt || effectiveSub.currentPeriodEnd || null;
+  const trialEndMs = trialEndIso ? Date.parse(trialEndIso) : Number.NaN;
+  const hasActiveTrialCountdown =
+    effectiveSub.status === 'trialing' &&
+    Number.isFinite(trialEndMs) &&
+    trialEndMs > countdownNowMs;
+  const effectiveIsPro =
+    effectiveSub.status === 'trialing'
+      ? isEffectivePro(effectiveSub, countdownNowMs)
+      : (isProProp ?? isEffectivePro(effectiveSub, countdownNowMs));
+  const isPromo3DayTrial = effectiveSub.status === 'trialing' && !effectiveSub.subscriptionId;
+  const promoTrialDays =
+    typeof effectiveSub.trialDays === 'number' && effectiveSub.trialDays > 0
+      ? effectiveSub.trialDays
+      : isPromo3DayTrial
+      ? 3
+      : 7;
+  const isAdminProAccess =
+    effectiveIsPro &&
+    !effectiveSub.subscriptionId &&
+    !isPromo3DayTrial &&
+    (effectiveSub.promoCode === 'ADMIN' || isAdmin);
+  const remainingFreeMsgs = getRemainingFreeMessages(effectiveSub);
+  const [confirmCancelSub, setConfirmCancelSub] = useState(false);
+  const [cancelingSub, setCancelingSub] = useState(false);
+  const [billingNotice, setBillingNotice] = useState<string | null>(null);
+  const [billingError, setBillingError] = useState<string | null>(null);
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [redeemingCode, setRedeemingCode] = useState(false);
+
+  useEffect(() => {
+    setCountdownNowMs(Date.now());
+    if (!hasActiveTrialCountdown) return;
+    const timer = window.setInterval(() => {
+      setCountdownNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveTrialCountdown, trialEndIso]);
+
+  const remainingTrialMs =
+    effectiveIsPro && effectiveSub.status === 'trialing' && Number.isFinite(trialEndMs)
+      ? Math.max(0, trialEndMs - countdownNowMs)
+      : 0;
+  const trialTotalDurationMs = promoTrialDays * 24 * 3600 * 1000;
+  const trialProgressPct =
+    remainingTrialMs > 0
+      ? Math.min(100, Math.max(2, Math.round((remainingTrialMs / trialTotalDurationMs) * 100)))
+      : 0;
+  const countdownTotalSec = Math.floor(remainingTrialMs / 1000);
+  const countdownDays = Math.floor(countdownTotalSec / 86400);
+  const countdownHours = Math.floor((countdownTotalSec % 86400) / 3600);
+  const countdownMinutes = Math.floor((countdownTotalSec % 3600) / 60);
+  const countdownSeconds = countdownTotalSec % 60;
+
+  const handleConfirmCancelSubscription = async () => {
+    setBillingError(null);
+    setBillingNotice(null);
+    setCancelingSub(true);
+    try {
+      const res = await cancelRazorpaySubscriptionApi();
+      onSubscriptionChange?.(res.subscription);
+      setConfirmCancelSub(false);
+      setBillingNotice(
+        'Auto-renewal cancelled. You will keep full Pro access until the end of your current period.'
+      );
+    } catch (err) {
+      setBillingError(err instanceof Error ? err.message : 'Unable to cancel subscription right now.');
+    } finally {
+      setCancelingSub(false);
+    }
+  };
+
+  const handleRedeemPromoCodeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onRedeemBillingCode || redeemingCode) return;
+    const cleaned = promoCodeInput.trim();
+    if (!cleaned) {
+      setBillingError('Please enter a trial or admin code first.');
+      return;
+    }
+    setBillingError(null);
+    setBillingNotice(null);
+    setRedeemingCode(true);
+    try {
+      const result = await onRedeemBillingCode(cleaned);
+      if (!result.ok) {
+        setBillingError(result.error || 'That code could not be redeemed.');
+      } else {
+        setPromoCodeInput('');
+        setBillingNotice('Pro access activated on your account!');
+      }
+    } catch (err) {
+      setBillingError(err instanceof Error ? err.message : 'Could not redeem that code right now.');
+    } finally {
+      setRedeemingCode(false);
+    }
+  };
   const [name, setName] = useState(db.profile.name);
   const [savedName, setSavedName] = useState(false);
 
@@ -188,6 +327,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'pending'>('all');
   const [userSearch, setUserSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
+  const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+  const [deletingUid, setDeletingUid] = useState<string | null>(null);
   const [userActionError, setUserActionError] = useState<string | null>(null);
   const [maintenanceDraftMsg, setMaintenanceDraftMsg] = useState(
     maintenanceMode?.message ||
@@ -201,8 +342,11 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const [customCode, setCustomCode] = useState('');
   const [codeMaxUses, setCodeMaxUses] = useState<number>(1);
   const [codeRole, setCodeRole] = useState<'member' | 'admin'>('member');
+  const [codeDurationDays, setCodeDurationDays] = useState<string>('3');
   const [creatingCode, setCreatingCode] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [codeNotice, setCodeNotice] = useState<string | null>(null);
+  const [revokingCodes, setRevokingCodes] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   // Reset & Export confirmation state
@@ -211,6 +355,15 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [resetError, setResetError] = useState<string | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  // Zero-Knowledge Privacy Vault state
+  const [vaultPassInput, setVaultPassInput] = useState('');
+  const [vaultConfirmInput, setVaultConfirmInput] = useState('');
+  const [vaultUnlockInput, setVaultUnlockInput] = useState('');
+  const [vaultBusy, setVaultBusy] = useState(false);
+  const [vaultNotice, setVaultNotice] = useState<string | null>(null);
+  const [vaultError, setVaultError] = useState<string | null>(null);
+  const [showPassSetup, setShowPassSetup] = useState(false);
 
   const calibration: PersonaCalibration = {
     ...DEFAULT_PERSONA_CALIBRATION,
@@ -253,6 +406,12 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   };
 
   const handleToggleKidMaster = () => {
+    if (!effectiveIsPro && !kidMode.enabled) {
+      onOpenUpgrade?.(
+        'Kid Mode is a Pro feature. Start your 7-day free trial to unlock Kid Mode!'
+      );
+      return;
+    }
     if (kidMode.enabled && kidMode.requireParentExitGate) {
       setExitGateOpen(true);
       return;
@@ -272,6 +431,12 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
 
   const handleSaveKidProfile = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!effectiveIsPro) {
+      onOpenUpgrade?.(
+        'Kid Mode is a Pro feature. Start your 7-day free trial to unlock Kid Mode!'
+      );
+      return;
+    }
     const cleanMission = kidMissionDraft.trim();
     updateKidMode(
       {
@@ -375,16 +540,24 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     setCodeError(null);
     setCreatingCode(true);
     try {
+      const parsedDurationDays =
+        codeRole === 'admin'
+          ? null
+          : codeDurationDays.trim() === ''
+          ? 3
+          : Math.max(0, Math.min(365, Math.round(Number(codeDurationDays) || 0)));
       const created = await onCreateActivationCode({
         customCode: customCode.trim() || undefined,
         label: codeLabel.trim() || (codeRole === 'admin' ? 'Admin Invite' : 'Member Invite'),
         maxUses: codeMaxUses,
         grantsRole: codeRole,
+        durationDays: parsedDurationDays,
       });
       setCodeLabel('');
       setCustomCode('');
       setCodeMaxUses(1);
       setCodeRole('member');
+      setCodeDurationDays('3');
       if (navigator.clipboard?.writeText) {
         void navigator.clipboard.writeText(created.code).catch(() => undefined);
         setCopiedCode(created.code);
@@ -438,6 +611,54 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     }
   };
 
+  const handleConfirmDeleteUser = async (u: AdminUserRecord) => {
+    if (!onDeleteUser) return;
+    setUserActionError(null);
+    setDeletingUid(u.uid);
+    try {
+      await onDeleteUser(u.uid, u.email);
+      setConfirmDeleteUid((prev) => (prev === u.uid ? null : prev));
+    } catch (err) {
+      setUserActionError(err instanceof Error ? err.message : 'Could not delete user.');
+    } finally {
+      setDeletingUid(null);
+    }
+  };
+
+  const handleGrantUserThreeDayTrial = async (u: AdminUserRecord) => {
+    if (!onGrantThreeDayTrial) return;
+    setUserActionError(null);
+    setUpdatingUid(u.uid);
+    try {
+      await onGrantThreeDayTrial(u.uid, u.email);
+    } catch (err) {
+      setUserActionError(
+        err instanceof Error ? err.message : 'Could not grant 3-day trial access.'
+      );
+    } finally {
+      setUpdatingUid(null);
+    }
+  };
+
+  const handleRevokeOtherCodesClick = async () => {
+    if (!onRevokeOtherActivationCodes || revokingCodes) return;
+    setCodeError(null);
+    setCodeNotice(null);
+    setRevokingCodes(true);
+    try {
+      await onRevokeOtherActivationCodes();
+      setCodeNotice(
+        `All other activation codes have been revoked. Only ${TRIAL_3DAY_ACTIVATION_CODE} (3-day Pro trial) remains active.`
+      );
+    } catch (err) {
+      setCodeError(
+        err instanceof Error ? err.message : 'Could not revoke other activation codes.'
+      );
+    } finally {
+      setRevokingCodes(false);
+    }
+  };
+
   const handleToggleMaintenance = async (nextEnabled: boolean) => {
     if (!onUpdateMaintenanceMode) return;
     setMaintenanceError(null);
@@ -478,7 +699,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     if (!iso) return 'Recently';
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return 'Recently';
-    return d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', year: 'numeric' });
+    return formatIstDate(d, { month: 'numeric', day: 'numeric', year: 'numeric' });
   };
 
   const handleCopyCode = (code: string) => {
@@ -490,17 +711,71 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   };
 
   const handleExportClick = (kind: 'json' | 'markdown') => {
+    if (!vaultUnlocked) {
+      setExportNotice('Unlock your Privacy Vault with your passphrase first so your backup can be decrypted.');
+      return;
+    }
     try {
       if (kind === 'json') {
         onExportJson();
-        setExportNotice('JSON backup downloaded.');
+        setExportNotice('Decrypted JSON backup downloaded.');
       } else {
         onExportMarkdown();
-        setExportNotice('Markdown story downloaded.');
+        setExportNotice('Decrypted Markdown story downloaded.');
       }
       window.setTimeout(() => setExportNotice(null), 2600);
     } catch {
       setExportNotice('Could not start download. Please try again.');
+    }
+  };
+
+  const handleSavePrivacyPassphrase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onConfigurePrivacyPassphrase || vaultBusy) return;
+    setVaultError(null);
+    setVaultNotice(null);
+    if (vaultPassInput.length < 8) {
+      setVaultError('Please choose a passphrase of at least 8 characters.');
+      return;
+    }
+    if (vaultPassInput !== vaultConfirmInput) {
+      setVaultError('Passphrases do not match. Please double-check both fields.');
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      await onConfigurePrivacyPassphrase(vaultPassInput);
+      setVaultPassInput('');
+      setVaultConfirmInput('');
+      setShowPassSetup(false);
+      setVaultNotice('Privacy Passphrase active. Private notes, chapters, wins, and memories are now re-encrypted for your key only.');
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : 'Could not update your Privacy Passphrase.');
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleUnlockVaultSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUnlockPrivacyVault || vaultBusy) return;
+    setVaultError(null);
+    setVaultNotice(null);
+    if (vaultUnlockInput.length < 6) {
+      setVaultError('Enter your Privacy Passphrase to unlock your notes.');
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const res = await onUnlockPrivacyVault(vaultUnlockInput);
+      if (!res.ok) {
+        setVaultError(res.error || 'Incorrect passphrase. Please try again.');
+      } else {
+        setVaultUnlockInput('');
+        setVaultNotice('Privacy Vault unlocked for this active session.');
+      }
+    } finally {
+      setVaultBusy(false);
     }
   };
 
@@ -541,6 +816,232 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
           Tune Anbu’s voice, vibe, check-ins, and account access so it fits your everyday flow.
         </p>
       </header>
+
+      {/* ── 0. SUBSCRIPTION & PLAN (FREE VS PRO WITH 3-DAY TRIAL COUNTDOWN) ── */}
+      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className={`h-10 w-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                effectiveIsPro
+                  ? 'bg-amber-100 text-amber-800 border border-amber-300/60'
+                  : 'bg-sanctuary-paper text-sanctuary-pine border border-sanctuary-border'
+              }`}
+            >
+              <Crown className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-sanctuary-deep">
+                  {effectiveIsPro ? "ANBU'DEN Pro" : 'Free Plan'}
+                </h2>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                    effectiveIsPro
+                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                      : 'bg-sanctuary-paper text-sanctuary-muted border border-sanctuary-border'
+                  }`}
+                >
+                  {effectiveIsPro
+                    ? isPromo3DayTrial
+                      ? `${promoTrialDays}-Day Trial · ${effectiveSub.promoCode || TRIAL_3DAY_ACTIVATION_CODE}`
+                      : effectiveSub.status === 'trialing'
+                      ? '7-Day Free Trial'
+                      : isAdminProAccess
+                      ? 'Pro · Admin'
+                      : effectiveSub.status === 'past_due'
+                      ? 'Payment Grace'
+                      : 'PRO'
+                    : 'FREE'}
+                </span>
+              </div>
+              {effectiveIsPro ? (
+                <p className="text-xs text-sanctuary-muted mt-1 leading-relaxed">
+                  {isAdminProAccess
+                    ? 'Full Admin Pro access · Unlimited chats, Live Voice, Show Anbu, Kid Mode & Story Weaving unlocked.'
+                    : isPromo3DayTrial
+                    ? `Full Pro trial unlocked via ${effectiveSub.promoCode || TRIAL_3DAY_ACTIVATION_CODE} (${promoTrialDays} ${promoTrialDays === 1 ? 'day' : 'days'}) · Unlimited chats, Live Voice, Show Anbu & Kid Mode before moving to Free.`
+                    : `${
+                        effectiveSub.billingCycle === 'yearly'
+                          ? 'Yearly Plan (₹1,499/yr)'
+                          : 'Monthly Plan (₹199/mo)'
+                      }${
+                        effectiveSub.currentPeriodEnd
+                          ? ` · ${
+                              effectiveSub.cancelAtCycleEnd ? 'Access ends' : 'Renews'
+                            } on ${formatIstDate(effectiveSub.currentPeriodEnd, {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            })}`
+                          : ' · Unlimited chats, Live Voice, Show Anbu, Kid Mode & Story Weaving unlocked.'
+                      }`}
+                </p>
+              ) : (
+                <p className="text-xs text-sanctuary-muted mt-1 leading-relaxed">
+                  {remainingFreeMsgs} of {FREE_TIER_LIMITS.dailyMessages} daily AI messages remaining today · 3 Core Pillars · 5 Active Quests · Quick Notes (up to 10).
+                </p>
+              )}
+            </div>
+          </div>
+
+          {!effectiveIsPro ? (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenUpgrade?.(
+                  effectiveSub.hasUsedTrial
+                    ? 'Upgrade to Pro for unlimited chats, Live Voice, Show Anbu photos, Kid Mode, and Story Weaving.'
+                    : 'Start your 7-day free trial — cancel anytime in 1 click before trial ends.'
+                )
+              }
+              className="inline-flex items-center justify-center gap-1.5 min-h-[42px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-4 py-2 text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Crown className="w-4 h-4 text-amber-300" />
+              <span>
+                {effectiveSub.hasUsedTrial ? 'Upgrade to Pro' : 'Start 7-Day Free Trial'}
+              </span>
+            </button>
+          ) : !effectiveSub.subscriptionId ? (
+            isPromo3DayTrial ? (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenUpgrade?.(
+                    `Lock in uninterrupted ANBU'DEN Pro before your ${promoTrialDays}-day trial countdown ends.`
+                  )
+                }
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-4 py-2 text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Crown className="w-4 h-4 text-amber-300" />
+                <span>Upgrade to Keep Pro</span>
+              </button>
+            ) : null
+          ) : effectiveSub.cancelAtCycleEnd ? (
+            <span className="inline-flex items-center rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-xs font-semibold text-amber-900 shrink-0">
+              Cancellation scheduled
+            </span>
+          ) : !confirmCancelSub ? (
+            <button
+              type="button"
+              onClick={() => setConfirmCancelSub(true)}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-3.5 py-2 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <span>Manage / Cancel Subscription</span>
+            </button>
+          ) : (
+            <div className="inline-flex flex-wrap items-center gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3 py-2 shrink-0">
+              <span className="text-xs font-semibold text-rose-900">
+                Cancel at period end?
+              </span>
+              <button
+                type="button"
+                disabled={cancelingSub}
+                onClick={() => void handleConfirmCancelSubscription()}
+                className="rounded-lg bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+              >
+                {cancelingSub ? 'Canceling...' : 'Yes, cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={cancelingSub}
+                onClick={() => setConfirmCancelSub(false)}
+                className="rounded-lg bg-white border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-900 cursor-pointer"
+              >
+                Keep Pro
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Live N-Day (or Active Trial) Countdown Banner */}
+        {effectiveIsPro && effectiveSub.status === 'trialing' && trialEndIso && remainingTrialMs > 0 && (
+          <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/90 via-sanctuary-paper to-white p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                <span className="text-xs font-bold text-sanctuary-deep">
+                  {isPromo3DayTrial
+                    ? `${promoTrialDays}-Day Pro Trial Countdown (${effectiveSub.promoCode || TRIAL_3DAY_ACTIVATION_CODE})`
+                    : 'Free Trial Countdown'}
+                </span>
+              </div>
+              <span className="text-[11px] font-medium text-sanctuary-muted">
+                Ends {formatIstDateTime(trialEndIso, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })} IST · reverts automatically to Free
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2">
+              {[
+                { label: 'Days', value: String(countdownDays).padStart(2, '0') },
+                { label: 'Hrs', value: String(countdownHours).padStart(2, '0') },
+                { label: 'Min', value: String(countdownMinutes).padStart(2, '0') },
+                { label: 'Sec', value: String(countdownSeconds).padStart(2, '0') },
+              ].map((cell) => (
+                <div
+                  key={cell.label}
+                  className="rounded-xl border border-amber-200/80 bg-white px-2.5 py-2 text-center shadow-2xs"
+                >
+                  <p className="text-lg sm:text-xl font-extrabold tabular-nums text-sanctuary-deep leading-none">
+                    {cell.value}
+                  </p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800 mt-1">
+                    {cell.label}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="h-2 w-full rounded-full bg-amber-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-sanctuary-pine transition-all duration-700"
+                style={{ width: `${trialProgressPct}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Redeem Trial or Admin Pro Code */}
+        {onRedeemBillingCode && isSignedIn && (!effectiveIsPro || isPromo3DayTrial) && (
+          <form
+            onSubmit={handleRedeemPromoCodeSubmit}
+            className="rounded-2xl border border-sanctuary-border bg-sanctuary-paper/70 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center gap-2.5"
+          >
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <Ticket className="w-4 h-4 text-sanctuary-pine shrink-0" />
+              <input
+                type="text"
+                value={promoCodeInput}
+                onChange={(e) => {
+                  setPromoCodeInput(e.target.value.toUpperCase());
+                  setBillingError(null);
+                }}
+                placeholder="Enter trial or access code"
+                maxLength={32}
+                className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-1.5 text-xs font-mono uppercase tracking-wider text-sanctuary-deep placeholder:font-sans placeholder:normal-case placeholder:tracking-normal"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={redeemingCode || !promoCodeInput.trim()}
+              className="inline-flex items-center justify-center rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+            >
+              {redeemingCode ? 'Applying...' : 'Apply Code'}
+            </button>
+          </form>
+        )}
+
+        {billingNotice && (
+          <p className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-semibold text-emerald-900">
+            {billingNotice}
+          </p>
+        )}
+        {billingError && (
+          <p className="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs font-semibold text-rose-800">
+            {billingError}
+          </p>
+        )}
+      </section>
 
       {/* ── 1. LANGUAGE, VOICE & COMPANION ── */}
       <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-5">
@@ -937,8 +1438,14 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-bold text-sanctuary-deep">Kid Mode</h2>
+                {!effectiveIsPro && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-900">
+                    <Crown className="w-2.5 h-2.5 text-amber-600" />
+                    Pro
+                  </span>
+                )}
                 <span className="text-xs font-semibold text-sanctuary-muted">
-                  · {kidMode.enabled ? 'Active' : 'Off'}
+                  · {effectiveIsPro && kidMode.enabled ? 'Active' : 'Off'}
                 </span>
               </div>
               <p className="text-xs text-sanctuary-muted mt-0.5 leading-relaxed">
@@ -951,27 +1458,36 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
           <button
             type="button"
             role="switch"
-            aria-checked={kidMode.enabled}
-            aria-label={kidMode.enabled ? 'Turn off Kid Mode' : 'Turn on Kid Mode'}
+            aria-checked={effectiveIsPro && kidMode.enabled}
+            aria-label={effectiveIsPro && kidMode.enabled ? 'Turn off Kid Mode' : 'Turn on Kid Mode'}
             onClick={handleToggleKidMaster}
             className={`inline-flex items-center gap-2.5 self-start sm:self-auto min-h-[44px] rounded-2xl px-4 py-2 text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap ${
-              kidMode.enabled
+              effectiveIsPro && kidMode.enabled
                 ? 'bg-sanctuary-deep text-sanctuary-light border-sanctuary-deep shadow-xs'
                 : 'bg-sanctuary-paper text-sanctuary-deep border-sanctuary-mist hover:bg-sanctuary-tint'
             }`}
           >
-            <span
-              className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                kidMode.enabled ? 'bg-amber-300' : 'bg-sanctuary-mist/70'
-              }`}
-            >
-              <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-sanctuary-deep transition-transform ${
-                  kidMode.enabled ? 'translate-x-4.5' : 'translate-x-1'
-                }`}
-              />
-            </span>
-            <span>{kidMode.enabled ? 'Kid Mode On' : 'Turn On Kid Mode'}</span>
+            {!effectiveIsPro ? (
+              <>
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+                <span>Unlock with Pro Trial</span>
+              </>
+            ) : (
+              <>
+                <span
+                  className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                    kidMode.enabled ? 'bg-amber-300' : 'bg-sanctuary-mist/70'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-sanctuary-deep transition-transform ${
+                      kidMode.enabled ? 'translate-x-4.5' : 'translate-x-1'
+                    }`}
+                  />
+                </span>
+                <span>{kidMode.enabled ? 'Kid Mode On' : 'Turn On Kid Mode'}</span>
+              </>
+            )}
           </button>
         </div>
 
@@ -1299,7 +1815,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                   Admin Access Control
                 </h2>
                 <p className="text-xs text-sanctuary-muted mt-0.5">
-                  View all Anbe users, enable or disable access instantly, manage roles, and control activation keys.
+                  View all {"ANBU'DEN"} users, enable or disable access instantly, manage roles, and control activation keys.
                 </p>
               </div>
             </div>
@@ -1328,7 +1844,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                   }`}
                 >
                   <KeyRound className="w-3.5 h-3.5" />
-                  <span>Activation Keys ({3 + activationCodes.length})</span>
+                  <span>Activation Keys ({activationCodes.length})</span>
                 </button>
                 <button
                   type="button"
@@ -1511,6 +2027,29 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                       ? { label: 'Access Requested', cls: 'bg-amber-100 text-amber-900' }
                       : { label: 'Pending', cls: 'bg-amber-100 text-amber-800' };
 
+                    const billingSummary = adminBillingSummaries[u.uid];
+                    const trialSummaryEndMs = billingSummary?.trialEndsAt
+                      ? Date.parse(billingSummary.trialEndsAt)
+                      : Number.NaN;
+                    const trialHoursLeft =
+                      billingSummary?.status === 'trialing' &&
+                      Number.isFinite(trialSummaryEndMs) &&
+                      trialSummaryEndMs > countdownNowMs
+                        ? Math.max(1, Math.ceil((trialSummaryEndMs - countdownNowMs) / 3_600_000))
+                        : 0;
+                    const proChipLabel =
+                      billingSummary?.promoCode === 'ADMIN'
+                        ? 'Admin Pro'
+                        : trialHoursLeft > 0
+                        ? `${billingSummary?.promoCode ? `${billingSummary.promoCode} Trial` : 'Trial'} · ${
+                            trialHoursLeft >= 24
+                              ? `${Math.floor(trialHoursLeft / 24)}d ${trialHoursLeft % 24}h left`
+                              : `${trialHoursLeft}h left`
+                          }`
+                        : billingSummary?.effectiveIsPro
+                        ? 'Pro Active'
+                        : null;
+
                     return (
                       <li
                         key={u.uid}
@@ -1544,6 +2083,11 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                             >
                               {statusBadge.label}
                             </span>
+                            {proChipLabel && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300/70">
+                                {proChipLabel}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-sanctuary-muted mt-1 flex items-center gap-1.5 flex-wrap">
                             <span className="truncate">{u.email}</span>
@@ -1565,9 +2109,22 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                         <div className="flex items-center gap-2 flex-wrap sm:shrink-0">
                           {canModify ? (
                             <>
+                              {onGrantThreeDayTrial && (
+                                <button
+                                  type="button"
+                                  disabled={busyRow || deletingUid === u.uid}
+                                  onClick={() => void handleGrantUserThreeDayTrial(u)}
+                                  title="Grant 3-day Pro trial (ANBU03)"
+                                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 px-3 py-1.5 text-xs font-semibold text-amber-900 transition cursor-pointer disabled:opacity-50"
+                                >
+                                  <Clock className="w-3.5 h-3.5 text-amber-700" />
+                                  <span>{busyRow ? '...' : '3-Day Trial'}</span>
+                                </button>
+                              )}
+
                               <button
                                 type="button"
-                                disabled={busyRow}
+                                disabled={busyRow || deletingUid === u.uid}
                                 onClick={() => void handleToggleUserRole(u)}
                                 className="inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer disabled:opacity-50"
                               >
@@ -1580,7 +2137,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                               {!u.activated && !u.disabled && (
                                 <button
                                   type="button"
-                                  disabled={busyRow}
+                                  disabled={busyRow || deletingUid === u.uid}
                                   onClick={() => void handleApprovePendingUser(u)}
                                   className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition cursor-pointer disabled:opacity-50"
                                 >
@@ -1591,7 +2148,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
 
                               <button
                                 type="button"
-                                disabled={busyRow}
+                                disabled={busyRow || deletingUid === u.uid}
                                 onClick={() => void handleToggleUserDisabled(u)}
                                 className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold border transition cursor-pointer disabled:opacity-50 ${
                                   u.disabled
@@ -1611,6 +2168,45 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                                   </>
                                 )}
                               </button>
+
+                              {onDeleteUser && (
+                                confirmDeleteUid === u.uid ? (
+                                  <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-2 py-1">
+                                    <button
+                                      type="button"
+                                      disabled={deletingUid === u.uid}
+                                      onClick={() => void handleConfirmDeleteUser(u)}
+                                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1 text-xs font-bold text-white transition cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                      <span>{deletingUid === u.uid ? 'Deleting...' : 'Confirm Delete'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={deletingUid === u.uid}
+                                      onClick={() => setConfirmDeleteUid(null)}
+                                      className="rounded-lg px-2 py-1 text-xs font-semibold text-sanctuary-muted hover:text-sanctuary-deep hover:bg-white transition cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busyRow || deletingUid === u.uid}
+                                    onClick={() => {
+                                      setUserActionError(null);
+                                      setConfirmDeleteUid(u.uid);
+                                    }}
+                                    title={`Delete user ${u.name || u.email}`}
+                                    aria-label={`Delete user ${u.name || u.email}`}
+                                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Delete</span>
+                                  </button>
+                                )
+                              )}
                             </>
                           ) : (
                             <span className="text-xs font-semibold text-sanctuary-subtle px-2">
@@ -1626,96 +2222,38 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             </div>
           ) : adminTab === 'keys' ? (
             <div className="space-y-4">
-              {/* Standard Built-in 6-Digit Keys */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="rounded-2xl bg-sanctuary-tint border border-sanctuary-mist px-4 py-3.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-pine">
-                      Admin 6-Digit Key
-                    </p>
-                    <p className="font-mono text-base font-extrabold tracking-widest text-sanctuary-deep mt-0.5">
-                      {ADMIN_ACTIVATION_CODE}
-                    </p>
-                    <p className="text-[11px] text-sanctuary-muted mt-0.5">Instant admin access</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyCode(ADMIN_ACTIVATION_CODE)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-sanctuary-mist bg-white hover:bg-sanctuary-paper px-2.5 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer shrink-0"
-                  >
-                    {copiedCode === ADMIN_ACTIVATION_CODE ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-sanctuary-pine" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
+              {/* Dynamic Single-Use & Limited Invite Key Policy Notice */}
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-sanctuary-deep">
+                    Managed Trial &amp; Activation Keys
+                  </p>
+                  <p className="text-[11px] text-sanctuary-muted mt-0.5 leading-relaxed">
+                    <span className="font-mono font-semibold text-sanctuary-deep">{TRIAL_3DAY_ACTIVATION_CODE}</span>{' '}
+                    grants 3-day Pro trial access, or set custom{' '}
+                    <span className="font-semibold text-sanctuary-deep">N-Days</span> per key before auto-moving to the Free plan (10 inputs/day).{' '}
+                    <span className="font-mono font-semibold text-sanctuary-deep">{REQUEST_ACCESS_ACTIVATION_CODE}</span>{' '}
+                    queues pending admin approval.
+                  </p>
                 </div>
 
-                <div className="rounded-2xl bg-emerald-50/70 border border-emerald-200 px-4 py-3.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-                      User Access Key
-                    </p>
-                    <p className="font-mono text-base font-extrabold tracking-widest text-sanctuary-deep mt-0.5">
-                      {USER_ACTIVATION_CODE}
-                    </p>
-                    <p className="text-[11px] text-emerald-800/80 mt-0.5">Instant full Anbu access</p>
-                  </div>
+                {onRevokeOtherActivationCodes && (
                   <button
                     type="button"
-                    onClick={() => handleCopyCode(USER_ACTIVATION_CODE)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-white hover:bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer shrink-0"
+                    disabled={revokingCodes}
+                    onClick={() => void handleRevokeOtherCodesClick()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3 py-2 text-xs font-semibold text-rose-700 transition cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
                   >
-                    {copiedCode === USER_ACTIVATION_CODE ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>Copy</span>
-                      </>
-                    )}
+                    <span>{revokingCodes ? 'Revoking...' : 'Revoke Other Codes'}</span>
                   </button>
-                </div>
-
-                <div className="rounded-2xl bg-amber-50/70 border border-amber-200 px-4 py-3.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
-                      Request Access Key
-                    </p>
-                    <p className="font-mono text-base font-extrabold tracking-widest text-sanctuary-deep mt-0.5">
-                      {REQUEST_ACCESS_ACTIVATION_CODE}
-                    </p>
-                    <p className="text-[11px] text-amber-900/80 mt-0.5">Portal preview · needs approval</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyCode(REQUEST_ACCESS_ACTIVATION_CODE)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-white hover:bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer shrink-0"
-                  >
-                    {copiedCode === REQUEST_ACCESS_ACTIVATION_CODE ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5 text-amber-700" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                )}
               </div>
 
+              {codeNotice && (
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-semibold text-emerald-900">
+                  {codeNotice}
+                </div>
+              )}
               {codeError && (
                 <div className="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-800">
                   {codeError}
@@ -1725,93 +2263,128 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               {/* Create Custom Activation Key Form */}
               <form
                 onSubmit={handleGenerateCode}
-                className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-3.5"
+                className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-3.5 space-y-2"
               >
-                <div className="sm:col-span-3">
-                  <label
-                    htmlFor="admin-code-label"
-                    className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
-                  >
-                    Label / Note
-                  </label>
-                  <input
-                    id="admin-code-label"
-                    type="text"
-                    value={codeLabel}
-                    onChange={(e) => setCodeLabel(e.target.value)}
-                    placeholder="e.g. For Priya"
-                    maxLength={80}
-                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-2 text-xs text-sanctuary-deep"
-                  />
-                </div>
+                <div className="grid grid-cols-2 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1.15fr)_minmax(0,0.8fr)_minmax(0,0.95fr)_minmax(0,0.85fr)_auto] gap-2.5 items-end">
+                  <div className="col-span-2 md:col-span-1">
+                    <label
+                      htmlFor="admin-code-label"
+                      className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                    >
+                      Label / Note
+                    </label>
+                    <input
+                      id="admin-code-label"
+                      type="text"
+                      value={codeLabel}
+                      onChange={(e) => setCodeLabel(e.target.value)}
+                      placeholder="e.g. For Priya"
+                      maxLength={80}
+                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-2 text-xs text-sanctuary-deep"
+                    />
+                  </div>
 
-                <div className="sm:col-span-3">
-                  <label
-                    htmlFor="admin-custom-code"
-                    className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
-                  >
-                    Custom Key
-                  </label>
-                  <input
-                    id="admin-custom-code"
-                    type="text"
-                    value={customCode}
-                    onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
-                    placeholder="Auto-generate"
-                    maxLength={32}
-                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-2 text-xs font-mono uppercase text-sanctuary-deep placeholder:font-sans placeholder:normal-case"
-                  />
-                </div>
+                  <div className="col-span-2 md:col-span-1">
+                    <label
+                      htmlFor="admin-custom-code"
+                      className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                    >
+                      Custom Key
+                    </label>
+                    <input
+                      id="admin-custom-code"
+                      type="text"
+                      value={customCode}
+                      onChange={(e) => setCustomCode(e.target.value.toUpperCase())}
+                      placeholder="Auto-generate"
+                      maxLength={32}
+                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-2 text-xs font-mono uppercase text-sanctuary-deep placeholder:font-sans placeholder:normal-case"
+                    />
+                  </div>
 
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="admin-code-role"
-                    className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
-                  >
-                    Role
-                  </label>
-                  <select
-                    id="admin-code-role"
-                    value={codeRole}
-                    onChange={(e) => setCodeRole(e.target.value === 'admin' ? 'admin' : 'member')}
-                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
-                  >
-                    <option value="member">User</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                </div>
+                  <div className="col-span-1">
+                    <label
+                      htmlFor="admin-code-role"
+                      className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                    >
+                      Role
+                    </label>
+                    <select
+                      id="admin-code-role"
+                      value={codeRole}
+                      onChange={(e) => setCodeRole(e.target.value === 'admin' ? 'admin' : 'member')}
+                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                    >
+                      <option value="member">User</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  </div>
 
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="admin-code-uses"
-                    className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
-                  >
-                    Max Uses
-                  </label>
-                  <select
-                    id="admin-code-uses"
-                    value={codeMaxUses}
-                    onChange={(e) => setCodeMaxUses(Number(e.target.value) || 1)}
-                    className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
-                  >
-                    <option value={1}>1 use</option>
-                    <option value={5}>5 uses</option>
-                    <option value={10}>10 uses</option>
-                    <option value={25}>25 uses</option>
-                    <option value={50}>50 uses</option>
-                  </select>
-                </div>
+                  <div className="col-span-1">
+                    <label
+                      htmlFor="admin-code-uses"
+                      className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                    >
+                      Max Uses
+                    </label>
+                    <select
+                      id="admin-code-uses"
+                      value={codeMaxUses}
+                      onChange={(e) => setCodeMaxUses(Number(e.target.value) || 1)}
+                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                    >
+                      <option value={1}>1 use</option>
+                      <option value={5}>5 uses</option>
+                      <option value={10}>10 uses</option>
+                      <option value={25}>25 uses</option>
+                      <option value={50}>50 uses</option>
+                    </select>
+                  </div>
 
-                <div className="sm:col-span-2">
-                  <button
-                    type="submit"
-                    disabled={creatingCode}
-                    className="w-full min-h-[34px] inline-flex items-center justify-center gap-1 rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{creatingCode ? '...' : 'Create'}</span>
-                  </button>
+                  <div className="col-span-1">
+                    <label
+                      htmlFor="admin-code-days"
+                      className="block text-[11px] font-semibold text-sanctuary-muted mb-1"
+                      title="Number of days account works on Pro before moving to Free Plan (10 inputs/day)"
+                    >
+                      N-Days
+                    </label>
+                    <input
+                      id="admin-code-days"
+                      type="number"
+                      min={0}
+                      max={365}
+                      inputMode="numeric"
+                      disabled={codeRole === 'admin'}
+                      value={codeRole === 'admin' ? '' : codeDurationDays}
+                      placeholder={codeRole === 'admin' ? 'Admin' : '3'}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9]/g, '');
+                        if (raw === '') {
+                          setCodeDurationDays('');
+                          return;
+                        }
+                        setCodeDurationDays(String(Math.min(365, Number(raw))));
+                      }}
+                      title="Days before moving to Free Plan (0 = Free Plan directly)"
+                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold tabular-nums text-sanctuary-deep disabled:bg-sanctuary-paper disabled:text-sanctuary-subtle"
+                    />
+                  </div>
+
+                  <div className="col-span-1">
+                    <button
+                      type="submit"
+                      disabled={creatingCode}
+                      className="w-full min-h-[34px] inline-flex items-center justify-center gap-1 rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{creatingCode ? '...' : 'Create'}</span>
+                    </button>
+                  </div>
                 </div>
+                <p className="text-[11px] text-sanctuary-subtle">
+                  N-Days determines how many days Pro access works before moving to the Free plan (10 inputs/day). Enter 0 for immediate Free plan.
+                </p>
               </form>
 
               {/* Custom Keys List */}
@@ -1825,8 +2398,14 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 <ul className="space-y-2.5">
                   {activationCodes.map((item) => {
                     const exhausted = item.usedCount >= item.maxUses;
+                    const keyDays =
+                      typeof item.durationDays === 'number'
+                        ? item.durationDays
+                        : item.code === TRIAL_3DAY_ACTIVATION_CODE
+                        ? 3
+                        : null;
                     const statusLabel = !item.active
-                      ? 'Paused'
+                      ? 'Revoked'
                       : exhausted
                       ? 'Used Up'
                       : 'Active';
@@ -1840,6 +2419,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                             <span className="font-mono text-xs sm:text-sm font-bold text-sanctuary-deep tracking-wider">
                               {item.code}
                             </span>
+                            {item.grantsRole !== 'admin' && typeof keyDays === 'number' && keyDays > 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300/70">
+                                {keyDays}-Day Trial
+                              </span>
+                            )}
+                            {item.grantsRole !== 'admin' && keyDays === 0 && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sanctuary-tint text-sanctuary-pine border border-sanctuary-border">
+                                Free Plan
+                              </span>
+                            )}
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
                                 item.grantsRole === 'admin'
@@ -1852,9 +2441,9 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
                                 !item.active
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : exhausted
                                   ? 'bg-rose-100 text-rose-700'
+                                  : exhausted
+                                  ? 'bg-amber-100 text-amber-800'
                                   : 'bg-emerald-100 text-emerald-700'
                               }`}
                             >
@@ -1863,6 +2452,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                           </div>
                           <p className="text-xs text-sanctuary-muted mt-1">
                             {item.label || 'Member Invite'} ·{' '}
+                            {item.grantsRole !== 'admin' && typeof keyDays === 'number' && (
+                              <>
+                                <span className="font-medium text-sanctuary-deep">
+                                  {keyDays > 0
+                                    ? `${keyDays} ${keyDays === 1 ? 'day' : 'days'} → Free`
+                                    : 'Free plan (10/day)'}
+                                </span>{' '}
+                                ·{' '}
+                              </>
+                            )}
                             <span className="font-semibold tabular-nums text-sanctuary-deep">
                               {item.usedCount} / {item.maxUses}
                             </span>{' '}
@@ -2054,7 +2653,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-4 py-3 flex items-start gap-2.5">
           <ShieldAlert className="w-4 h-4 text-sanctuary-amber shrink-0 mt-0.5" />
           <p className="text-xs text-sanctuary-muted leading-relaxed">
-            <strong className="font-semibold text-sanctuary-deep">Companion Notice:</strong> Anbe — SIVAM is an AI companion for everyday motivation, reflection, and daily rhythm — not a licensed therapist, doctor, or emergency service.
+            <strong className="font-semibold text-sanctuary-deep">Companion Notice:</strong> {"ANBU'DEN"} is an AI companion for everyday motivation, reflection, and daily rhythm — not a licensed therapist, doctor, or emergency service.
           </p>
         </div>
 
@@ -2202,16 +2801,151 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
           </button>
         </div>
 
+        {/* Zero-Knowledge Privacy Vault & Recovery */}
+        <div className="pt-4 border-t border-sanctuary-divider space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div>
+              <p className="text-sm font-semibold text-sanctuary-deep flex items-center gap-1.5 flex-wrap">
+                <Lock className="w-4 h-4 text-sanctuary-pine" />
+                <span>Private Vault Encryption</span>
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                    !vaultUnlocked
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                      : vaultMode === 'passphrase'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-sanctuary-tint text-sanctuary-deep border-sanctuary-border'
+                  }`}
+                >
+                  {!vaultUnlocked
+                    ? 'Locked · Passphrase Needed'
+                    : vaultMode === 'passphrase'
+                    ? 'Passphrase Protected'
+                    : 'Auto Encrypted'}
+                </span>
+              </p>
+              <p className="text-xs text-sanctuary-subtle mt-0.5 leading-relaxed">
+                Private Quick Notes, Story chapters, Win Wall entries, and What Anbu Remembers are encrypted on your device before saving to browser storage or cloud sync.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {vaultUnlocked && vaultMode === 'passphrase' && onLockPrivacyVault && (
+                <button
+                  type="button"
+                  onClick={onLockPrivacyVault}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  <span>Lock Now</span>
+                </button>
+              )}
+              {vaultUnlocked && onConfigurePrivacyPassphrase && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVaultError(null);
+                    setShowPassSetup((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover px-3.5 py-2 text-xs font-semibold text-sanctuary-light cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>
+                    {showPassSetup
+                      ? 'Cancel'
+                      : vaultMode === 'passphrase'
+                      ? 'Change Passphrase'
+                      : 'Set Privacy Passphrase'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {!vaultUnlocked && onUnlockPrivacyVault && (
+            <form
+              onSubmit={(e) => void handleUnlockVaultSubmit(e)}
+              className="rounded-2xl bg-amber-50/70 border border-amber-200 p-3.5 space-y-2.5"
+            >
+              <p className="text-xs font-medium text-amber-950">
+                Enter your Privacy Passphrase to unlock encrypted notes, chapters, wins, and memories for this session. Your passphrase never leaves your browser.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="password"
+                  value={vaultUnlockInput}
+                  onChange={(e) => setVaultUnlockInput(e.target.value)}
+                  placeholder="Enter your Privacy Passphrase"
+                  autoComplete="current-password"
+                  className="flex-1 rounded-xl border border-amber-300 bg-white px-3 py-2 text-xs text-sanctuary-deep"
+                />
+                <button
+                  type="submit"
+                  disabled={vaultBusy}
+                  className="rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-4 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {vaultBusy ? 'Unlocking…' : 'Unlock Vault'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {showPassSetup && vaultUnlocked && onConfigurePrivacyPassphrase && (
+            <form
+              onSubmit={(e) => void handleSavePrivacyPassphrase(e)}
+              className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-4 space-y-3"
+            >
+              <p className="text-xs text-sanctuary-deep font-medium leading-relaxed">
+                Setting a Privacy Passphrase means only you can decrypt your cloud reflections across devices. Keep a backup export safe — forgotten passphrases cannot be recovered by admins.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="password"
+                  value={vaultPassInput}
+                  onChange={(e) => setVaultPassInput(e.target.value)}
+                  placeholder="New passphrase (min 8 chars)"
+                  autoComplete="new-password"
+                  className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-2 text-xs text-sanctuary-deep"
+                />
+                <input
+                  type="password"
+                  value={vaultConfirmInput}
+                  onChange={(e) => setVaultConfirmInput(e.target.value)}
+                  placeholder="Confirm passphrase"
+                  autoComplete="new-password"
+                  className="w-full rounded-xl border border-sanctuary-mist bg-white px-3 py-2 text-xs text-sanctuary-deep"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="submit"
+                  disabled={vaultBusy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-4 py-2 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>{vaultBusy ? 'Encrypting…' : 'Lock & Re-Encrypt Vault'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {vaultNotice && (
+            <p className="text-xs font-semibold text-sanctuary-pine">{vaultNotice}</p>
+          )}
+          {vaultError && (
+            <p className="text-xs font-semibold text-crisis-red">{vaultError}</p>
+          )}
+        </div>
+
         {/* 1-Click Export Data */}
         <div className="pt-4 border-t border-sanctuary-divider space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="text-sm font-semibold text-sanctuary-deep flex items-center gap-1.5">
                 <Download className="w-4 h-4 text-sanctuary-pine" />
-                <span>Export Your Data</span>
+                <span>Recovery &amp; Decrypted Backup</span>
               </p>
               <p className="text-xs text-sanctuary-subtle">
-                Download your pillars, stories, notes, Win Wall, and memories in one click.
+                Download a decrypted copy of your pillars, stories, notes, Win Wall, and memories for safe keeping.
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">

@@ -41,18 +41,32 @@ import {
 import { normalizeUserPersona } from './localWorkspace';
 import { ANBU_FAVORITE_SONGS, type SongVibe } from './anbuSongs';
 import { buildKidModeSystemPrompt } from './kidMode';
+import { authFetch } from './apiClient';
+import { buildIstPromptClockLine, formatIstDate, getIstHour } from '../utils/istTime';
 
 export class SivamApiError extends Error {
   public readonly statusCode: number;
   public readonly retryable: boolean;
   public readonly authError: boolean;
+  public readonly code?: string;
+  public readonly feature?: string;
+  public readonly remainingMessages?: number;
 
-  constructor(message: string, statusCode = 500, retryable = false, authError = false) {
+  constructor(
+    message: string,
+    statusCode = 500,
+    retryable = false,
+    authError = false,
+    extra?: { code?: string; feature?: string; remainingMessages?: number }
+  ) {
     super(message);
     this.name = 'SivamApiError';
     this.statusCode = statusCode;
     this.retryable = retryable;
     this.authError = authError;
+    this.code = extra?.code;
+    this.feature = extra?.feature;
+    this.remainingMessages = extra?.remainingMessages;
   }
 }
 
@@ -377,9 +391,10 @@ export function buildSivamSystemPrompt(params: {
         ].join('\n');
 
   return [
-    'You are Anbu (Anbe — SIVAM), the user\'s candid, straightforward best friend, honest critic, and all-round wingman.',
+    'You are Anbu (inside ANBU\'DEN), the user\'s candid, straightforward best friend, honest critic, and all-round wingman.',
     'Talk like a real close friend — warm, witty, unfiltered yet caring, fun to hang out with, ready to help with anything (life, goals, drafting messages, honest feedback, games, or just shooting the breeze), and never artificial or pushy.',
     `User Name: ${userName}`,
+    `Current Time in India (IST): ${buildIstPromptClockLine()}`,
     `Recent Mood Context: ${recentMoodSummary}`,
     '',
     '[ACTIVE LIFE PILLARS (MY LIFE — REFERENCE ONLY WHEN RELEVANT)]',
@@ -413,7 +428,7 @@ export function buildSivamSystemPrompt(params: {
     '- update_user_persona(section, insight, summary?, action?): SILENTLY capture real facts the user shares about their situation, lifestyle, career, goals, insecurities, strengths, growthEdges, or values into their living user_persona file (when memory is enabled). NEVER announce updating user_persona.',
     '- create_quest(title, pillar, time_window, scheduled_day?): Save a single task/reminder ONLY when the user genuinely wants it tracked.',
     '- manage_todo_list(action, items?, task_query?, pillar?, time_window?, scheduled_day?): AUTONOMOUSLY manage My Life To-Do list from voice or chat — add multiple to-dos at once ("add_many"), check off/complete an existing task ("complete"), shift a task to tomorrow ("shift_tomorrow"), or delete a task ("delete"). Execute right away when the user asks by voice or conversation!',
-    '- star_day_or_log_story(kind, title, content, memory_takeaway?, mood?, pillar?): AUTONOMOUSLY star a day with a Happy Moment ("happy_moment") OR journal a Hard Learning reflection ("hard_lesson") that ALSO saves the lesson permanently into What SIVAM Remembers & Growth Edges! Call whenever the user says "star today", shares a happy moment to remember, or shares a hard lesson learned.',
+    '- star_day_or_log_story(kind, title, content, memory_takeaway?, mood?, pillar?): AUTONOMOUSLY star a day with a Happy Moment ("happy_moment") OR journal a Hard Learning reflection ("hard_lesson") that ALSO saves the lesson permanently into What Anbu Remembers & Growth Edges! Call whenever the user says "star today", shares a happy moment to remember, or shares a hard lesson learned.',
     '- create_or_update_goal(title, pillar, action): Create ("create") or complete ("complete") a real goal they share under Career, Health, Mind, or custom pillars.',
     '- log_win_or_memory(category, content, pillar, memory_type?): Save proud wins to Win Wall ("win") or remember personal details/inside jokes ("memory").',
     '- get_life_snapshot(): Pull real-time quests, goals, pillar pulses, streak, and Win Wall when checking progress or helping plan their life.',
@@ -472,7 +487,7 @@ export function buildSivamSystemPrompt(params: {
 }
 
 export function buildWelcomeGreeting(db: SivamDatabase): string {
-  const hr = new Date().getHours();
+  const hr = getIstHour();
   const name = db.profile.name && db.profile.name !== 'Friend' ? ` ${db.profile.name}` : '';
   const convMode = db.settings.conversationMode || 'auto';
   if (convMode === 'ta') {
@@ -513,7 +528,7 @@ export interface SivamToolContext {
     pillar: RhythmTask['pillar'],
     source: 'agentic' | 'manual',
     extras?: Partial<Pick<RhythmTask, 'queueStatus' | 'reminderTone' | 'scheduledDay' | 'scheduledTime'>>
-  ) => RhythmTask;
+  ) => RhythmTask | null;
   onCompleteRhythmTaskByQuery?: (query: string) => RhythmTask | null;
   onUpdateRhythmTaskByQuery?: (
     query: string,
@@ -617,6 +632,13 @@ export async function executeSivamTool(
           queueStatus: 'approved',
           scheduledDay,
         });
+        if (!created) {
+          return {
+            ok: false,
+            error:
+              'Free plan is limited to 5 active quests at a time. Complete one or upgrade to Pro for unlimited quests.',
+          };
+        }
         return {
           ok: true,
           id: created.id,
@@ -695,7 +717,7 @@ export async function executeSivamTool(
           content,
           memoryType: memCategory,
           message: saved.ok
-            ? `Saved "${content}" to Story -> What SIVAM Remembers.`
+            ? `Saved "${content}" to Story -> What Anbu Remembers.`
             : saved.reason || 'Could not save memory.',
         };
       }
@@ -783,7 +805,7 @@ export async function executeSivamTool(
       }
       const title =
         String(args.title || '').trim().slice(0, 120) ||
-        `Reflection · ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+        `Reflection · ${formatIstDate(new Date(), { month: 'short', day: 'numeric' }, 'en-US')}`;
       const rawEmo = String(args.mood_emotion || '').toLowerCase().trim() as MoodEmotion;
       const moodEmotion = VALID_EMOTIONS.has(rawEmo) ? rawEmo : null;
       const rawInt = Number(args.mood_intensity);
@@ -946,6 +968,12 @@ export async function executeSivamTool(
         const created = ctx.onAddRhythmTask(title, flow, pillar, 'agentic', {
           queueStatus: 'pending_review',
         });
+        if (!created) {
+          return {
+            ok: false,
+            error: 'Free plan is limited to 5 active quests at a time. Upgrade to Pro for unlimited quests.',
+          };
+        }
         return {
           ok: true,
           id: created.id,
@@ -1133,12 +1161,20 @@ export async function executeSivamTool(
         if (!ctx.onAddRhythmTask) {
           return { ok: false, error: 'To-do handler unavailable.' };
         }
-        const createdList = cleanItems.map((title) =>
-          ctx.onAddRhythmTask!(title, flow, pillar, 'agentic', {
-            queueStatus: 'approved',
-            scheduledDay,
-          })
-        );
+        const createdList = cleanItems
+          .map((title) =>
+            ctx.onAddRhythmTask!(title, flow, pillar, 'agentic', {
+              queueStatus: 'approved',
+              scheduledDay,
+            })
+          )
+          .filter((t): t is RhythmTask => Boolean(t));
+        if (createdList.length === 0) {
+          return {
+            ok: false,
+            error: 'Free plan is limited to 5 active quests at a time. Upgrade to Pro for unlimited quests.',
+          };
+        }
         return {
           ok: true,
           action: 'add_many',
@@ -1215,18 +1251,29 @@ export async function executeSivamTool(
         ? 'Proud'
         : null;
 
-      const saved = await ctx.onSaveJournal({
-        title,
-        content,
-        moodEmotion: isHappyMoment ? 'grateful' : isHardLesson ? 'hopeful' : 'calm',
-        moodStamp,
-        moodIntensity: null,
-        starred: isHappyMoment,
-        pinned: isHappyMoment || isHardLesson,
-        followUpQuestions: [],
-        entryType: isHardLesson ? 'hard_lesson' : isHappyMoment ? 'happy_moment' : 'freeform',
-        linkedPillars: [pillar],
-      });
+      let saved: JournalEntry;
+      try {
+        saved = await ctx.onSaveJournal({
+          title,
+          content,
+          moodEmotion: isHappyMoment ? 'grateful' : isHardLesson ? 'hopeful' : 'calm',
+          moodStamp,
+          moodIntensity: null,
+          starred: isHappyMoment,
+          pinned: isHappyMoment || isHardLesson,
+          followUpQuestions: [],
+          entryType: isHardLesson ? 'hard_lesson' : isHappyMoment ? 'happy_moment' : 'freeform',
+          linkedPillars: [pillar],
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Free plan is limited to 10 saved Quick Notes. Upgrade to Pro for unlimited Story entries.',
+        };
+      }
 
       let memorySaved = false;
       const lessonNote = String(args.memory_takeaway || (isHardLesson ? `${title}: ${content.slice(0, 150)}` : '')).trim();
@@ -1325,6 +1372,7 @@ export interface AskSivamResult {
   replyText: string;
   toolsUsed: string[];
   crisisTriggered: boolean;
+  remainingMessages?: number;
   updatedHistory: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
 }
 
@@ -1379,9 +1427,10 @@ export async function askSivamBrain(params: {
 
   const toolsUsed: string[] = [];
   let finalText = '';
+  let latestRemainingMessages: number | undefined;
 
   for (let round = 0; round < 5; round++) {
-    const res = await fetch('/api/sivam/chat', {
+    const res = await authFetch('/api/sivam/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1401,14 +1450,27 @@ export async function askSivamBrain(params: {
       error?: string;
       retryable?: boolean;
       authError?: boolean;
+      code?: string;
+      feature?: string;
+      remainingMessages?: number;
     };
+
+    if (typeof data.remainingMessages === 'number') {
+      latestRemainingMessages = data.remainingMessages;
+    }
 
     if (!res.ok) {
       throw new SivamApiError(
         data.error || `Request failed (${res.status})`,
         res.status,
         Boolean(data.retryable),
-        Boolean(data.authError)
+        Boolean(data.authError),
+        {
+          code: data.code,
+          feature: data.feature,
+          remainingMessages:
+            typeof data.remainingMessages === 'number' ? data.remainingMessages : undefined,
+        }
       );
     }
 
@@ -1417,6 +1479,7 @@ export async function askSivamBrain(params: {
         replyText: '',
         toolsUsed,
         crisisTriggered: true,
+        remainingMessages: latestRemainingMessages,
         updatedHistory: history,
       };
     }
@@ -1461,6 +1524,7 @@ export async function askSivamBrain(params: {
     replyText: finalText,
     toolsUsed,
     crisisTriggered: false,
+    remainingMessages: latestRemainingMessages,
     updatedHistory: nextHistory,
   };
 }
@@ -1470,7 +1534,7 @@ export async function requestJournalFollowUps(params: {
   moodEmotion?: MoodEmotion | null;
   language?: string;
 }): Promise<{ crisisTriggered: boolean; reflection: string; questions: string[] }> {
-  const res = await fetch('/api/sivam/journal-followup', {
+  const res = await authFetch('/api/sivam/journal-followup', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -1511,7 +1575,7 @@ export async function requestHolisticBalanceInsight(payload: {
   language: string;
 }): Promise<HolisticBalanceResult> {
   try {
-    const res = await fetch('/api/sivam/pillar-balance', {
+    const res = await authFetch('/api/sivam/pillar-balance', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -1544,7 +1608,7 @@ export async function requestShapeGoalSteps(payload: {
   intention: string;
 }): Promise<ShapedGoalResult> {
   try {
-    const res = await fetch('/api/sivam/shape-goal', {
+    const res = await authFetch('/api/sivam/shape-goal', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -1592,7 +1656,7 @@ export async function requestOptimizeDay(payload: {
   pillars: Array<{ id: string; name: string; focusAreas?: string[] }>;
 }): Promise<OptimizeDayResult> {
   try {
-    const res = await fetch('/api/sivam/rhythm-assist', {
+    const res = await authFetch('/api/sivam/rhythm-assist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'optimize', ...payload }),
@@ -1630,7 +1694,7 @@ export async function requestParseBulkTasks(payload: {
   pillars: Array<{ id: string; name: string; focusAreas?: string[] }>;
 }): Promise<ParsedBulkTask[]> {
   try {
-    const res = await fetch('/api/sivam/rhythm-assist', {
+    const res = await authFetch('/api/sivam/rhythm-assist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'parse_bulk', ...payload }),
@@ -1708,24 +1772,38 @@ export async function requestWeaveDailyStory(payload: {
   language: string;
 }): Promise<WeaveDailyStoryResult> {
   try {
-    const res = await fetch('/api/sivam/weave-story', {
+    const res = await authFetch('/api/sivam/weave-story', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error('weave fallback');
-    const data = (await res.json()) as {
+    const data = (await res.json().catch(() => ({}))) as {
       title?: string;
       story?: string;
       dominantMood?: string;
       linkedPillars?: string[];
+      code?: string;
+      feature?: string;
+      error?: string;
     };
+    if (!res.ok) {
+      if (data.code === 'UPGRADE_REQUIRED') {
+        throw new SivamApiError(
+          data.error || 'Story Weaving is a Pro feature. Start your 7-day free trial!',
+          res.status,
+          false,
+          false,
+          { code: data.code, feature: data.feature }
+        );
+      }
+      throw new Error('weave fallback');
+    }
     if (data.story) {
       const rawEmo = String(data.dominantMood || 'calm').toLowerCase() as MoodEmotion;
       return {
         title:
           data.title ||
-          `Story of ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
+          `Story of ${formatIstDate(new Date(), { month: 'short', day: 'numeric' }, 'en-US')}`,
         story: data.story,
         dominantMood: VALID_EMOTIONS.has(rawEmo) ? rawEmo : 'calm',
         linkedPillars:
@@ -1734,11 +1812,14 @@ export async function requestWeaveDailyStory(payload: {
             : ['mind'],
       };
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof SivamApiError && err.code === 'UPGRADE_REQUIRED') {
+      throw err;
+    }
     // Graceful local story weaving fallback
   }
 
-  const todayLabel = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const todayLabel = formatIstDate(new Date(), { month: 'short', day: 'numeric' }, 'en-US');
   const winLine =
     payload.completedTasks.length > 0
       ? `Even amid the noise, you followed through on ${payload.completedTasks[0]}—quiet proof that steady steps still count.`
@@ -1784,14 +1865,13 @@ export async function requestWeeklyHighlight(payload: {
 
   const dateRangeLabel = (() => {
     const end = new Date();
-    const start = new Date();
-    start.setDate(end.getDate() - 6);
-    const fmt = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const start = new Date(Date.now() - 6 * 86_400_000);
+    const fmt = (d: Date) => formatIstDate(d, { month: 'short', day: 'numeric' }, 'en-US');
     return `${fmt(start)} – ${fmt(end)}`;
   })();
 
   try {
-    const res = await fetch('/api/sivam/weave-story', {
+    const res = await authFetch('/api/sivam/weave-story', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1813,12 +1893,24 @@ export async function requestWeeklyHighlight(payload: {
         language: payload.language,
       }),
     });
+    const data = (await res.json().catch(() => ({}))) as {
+      title?: string;
+      story?: string;
+      linkedPillars?: string[];
+      code?: string;
+      feature?: string;
+      error?: string;
+    };
+    if (!res.ok && data.code === 'UPGRADE_REQUIRED') {
+      throw new SivamApiError(
+        data.error || 'Weekly Highlights are a Pro feature. Start your 7-day free trial!',
+        res.status,
+        false,
+        false,
+        { code: data.code, feature: data.feature }
+      );
+    }
     if (res.ok) {
-      const data = (await res.json()) as {
-        title?: string;
-        story?: string;
-        linkedPillars?: string[];
-      };
       if (data.story) {
         return {
           title: data.title || `Weekly Highlight · ${dateRangeLabel}`,
@@ -1839,7 +1931,10 @@ export async function requestWeeklyHighlight(payload: {
         };
       }
     }
-  } catch {
+  } catch (err) {
+    if (err instanceof SivamApiError && err.code === 'UPGRADE_REQUIRED') {
+      throw err;
+    }
     // Graceful local best-friend weekly recap fallback
   }
 
@@ -1878,7 +1973,7 @@ export async function generateAnbuLecture(payload: {
   const cleanTopic = payload.topic.trim();
   const safeCount = Math.max(3, Math.min(5, payload.chaptersCount || 4));
   try {
-    const res = await fetch('/api/sivam/lecture', {
+    const res = await authFetch('/api/sivam/lecture', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: payload.signal,

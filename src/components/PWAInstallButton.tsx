@@ -95,7 +95,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'dark' | 'light' }> = ({ var
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
             <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-sanctuary-ink shadow-xl border border-sanctuary-border">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-base font-bold">Install Anbe - SIVAM on iOS</h3>
+                <h3 className="text-base font-bold">Install ANBU&apos;DEN on iOS</h3>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
@@ -109,7 +109,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'dark' | 'light' }> = ({ var
                 <br />
                 2. Scroll down and tap <strong>Add to Home Screen</strong>.
                 <br />
-                3. Launch Anbe - SIVAM as a private home-screen companion.
+                3. Launch ANBU&apos;DEN as a cozy home-screen companion.
               </p>
               <button
                 type="button"

@@ -24,24 +24,39 @@ import type {
   CountryCode,
   ExerciseCategory,
   JournalEntry,
+  LifePillar,
   MemoryCategory,
   MemoryItem,
   MoodCheckIn,
   MoodEmotion,
   PracticeSessionRecord,
+  ResilienceReceipt,
+  RhythmFlow,
+  RhythmTask,
   SivamDatabase,
   TranscriptEntry,
+  UserBillingSubscription,
   UserPersonaFile,
   UserProfile,
+  VaultMetadata,
 } from '../types';
 import { detectDefaultCountryCode } from './crisisController';
 import { resolveEffectiveVoiceName } from './anbuAgent';
+import {
+  adminRevokeOtherCodesApi,
+  getDefaultFreeBillingSubscription,
+  getTodayUtcDateString,
+  redeemBillingCodeApi,
+} from './billingClient';
+import {
+  isEncryptedEnvelope,
+  sivamVault,
+} from './cryptoVault';
 
 export const MAX_CLOUD_MESSAGES = 80;
 export const ADMIN_EMAIL = 'its.me.ugesh@gmail.com';
-export const ADMIN_ACTIVATION_CODE = 'UG3010';
-export const USER_ACTIVATION_CODE = 'ANBU55';
 export const REQUEST_ACCESS_ACTIVATION_CODE = 'ANBU00';
+export const TRIAL_3DAY_ACTIVATION_CODE = 'ANBU03';
 
 const VALID_ID_RE = /[^a-zA-Z0-9_-]/g;
 
@@ -111,17 +126,59 @@ function clampPersonaList(raw: unknown): string[] {
   return out;
 }
 
+async function sealText(plain: string, maxPlainLen = 6000, maxCipherLen = 16000): Promise<string> {
+  const clamped = clampStr(plain, maxPlainLen);
+  if (!clamped) return '';
+  if (sivamVault.isUnlocked()) {
+    const encrypted = await sivamVault.encryptField(clamped);
+    return encrypted.slice(0, maxCipherLen);
+  }
+  return clamped;
+}
+
+async function unsealText(value: unknown, maxLen = 6000, fallback = ''): Promise<string> {
+  const raw = typeof value === 'string' ? value : '';
+  if (!raw) return fallback;
+  if (!isEncryptedEnvelope(raw)) {
+    return clampStr(raw, maxLen) || fallback;
+  }
+  const res = await sivamVault.safeDecryptField(raw, '[Locked — Unlock Privacy Vault in Settings]');
+  return clampStr(res.text, maxLen) || fallback;
+}
+
+async function sealStringList(items: string[], maxItems = 12, maxPlainLen = 180): Promise<string[]> {
+  const clean = clampPersonaList(items).slice(0, maxItems);
+  if (!sivamVault.isUnlocked()) return clean;
+  return Promise.all(
+    clean.map(async (item) => {
+      const enc = await sivamVault.encryptField(item.slice(0, maxPlainLen));
+      return enc.slice(0, 600);
+    })
+  );
+}
+
+async function unsealStringList(raw: unknown): Promise<string[]> {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const item of raw) {
+    const plain = await unsealText(item, 180);
+    if (plain) out.push(plain);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 export async function loadUserPersonaCloud(uid: string): Promise<UserPersonaFile | null> {
   try {
     const snap = await getDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'));
     if (!snap.exists()) return null;
     const data = snap.data() as Record<string, unknown>;
-    const rawLifestyle = clampPersonaList(data.lifestyle);
-    const rawGoals = clampPersonaList(data.goals);
-    const likes: string[] = clampPersonaList(data.likes);
-    const dislikes: string[] = clampPersonaList(data.dislikes);
-    const favoriteSongs: string[] = clampPersonaList(data.favoriteSongs);
-    const dreams: string[] = clampPersonaList(data.dreams);
+    const rawLifestyle = await unsealStringList(data.lifestyle);
+    const rawGoals = await unsealStringList(data.goals);
+    const likes: string[] = await unsealStringList(data.likes);
+    const dislikes: string[] = await unsealStringList(data.dislikes);
+    const favoriteSongs: string[] = await unsealStringList(data.favoriteSongs);
+    const dreams: string[] = await unsealStringList(data.dreams);
     const lifestyle: string[] = [];
     const goals: string[] = [];
 
@@ -145,25 +202,24 @@ export async function loadUserPersonaCloud(uid: string): Promise<UserPersonaFile
     }
 
     return {
-      summary: clampStr(data.summary, 320),
+      summary: await unsealText(data.summary, 320),
       likes: clampPersonaList(likes),
       dislikes: clampPersonaList(dislikes),
       dreams: clampPersonaList(dreams),
       favoriteSongs: clampPersonaList(favoriteSongs),
-      situation: clampPersonaList(data.situation),
+      situation: await unsealStringList(data.situation),
       lifestyle: clampPersonaList(lifestyle),
-      career: clampPersonaList(data.career),
+      career: await unsealStringList(data.career),
       goals: clampPersonaList(goals),
-      insecurities: clampPersonaList(data.insecurities),
-      strengths: clampPersonaList(data.strengths),
-      growthEdges: clampPersonaList(data.growthEdges),
-      values: clampPersonaList(data.values),
+      insecurities: await unsealStringList(data.insecurities),
+      strengths: await unsealStringList(data.strengths),
+      growthEdges: await unsealStringList(data.growthEdges),
+      values: await unsealStringList(data.values),
       updatedAt: tsToIso(data.updatedAt, ''),
     };
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
     if (code === 'permission-denied') {
-      // Soft fallback until updated firestore.rules are published to manual Firebase project
       return null;
     }
     console.warn('[SIVAM] loadUserPersonaCloud warning:', err);
@@ -173,8 +229,6 @@ export async function loadUserPersonaCloud(uid: string): Promise<UserPersonaFile
 
 export async function saveUserPersonaCloud(uid: string, persona: UserPersonaFile): Promise<boolean> {
   try {
-    // Pack likes/dislikes/favoriteSongs into lifestyle and dreams into goals with clean prefixes
-    // so writes remain 100% compliant with existing production firestore.rules strict key allowlist.
     const packedLifestyle = clampPersonaList([
       ...(persona.favoriteSongs || []).slice(0, 4).map((s) => `[FavSong] ${s}`),
       ...(persona.likes || []).slice(0, 4).map((s) => `[Like] ${s}`),
@@ -188,22 +242,21 @@ export async function saveUserPersonaCloud(uid: string, persona: UserPersonaFile
 
     await setDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'), {
       ownerId: uid,
-      summary: clampStr(persona.summary, 320),
-      situation: clampPersonaList(persona.situation),
-      lifestyle: packedLifestyle,
-      career: clampPersonaList(persona.career),
-      goals: packedGoals,
-      insecurities: clampPersonaList(persona.insecurities),
-      strengths: clampPersonaList(persona.strengths),
-      growthEdges: clampPersonaList(persona.growthEdges),
-      values: clampPersonaList(persona.values),
+      summary: await sealText(persona.summary, 320, 1200),
+      situation: await sealStringList(persona.situation),
+      lifestyle: await sealStringList(packedLifestyle),
+      career: await sealStringList(persona.career),
+      goals: await sealStringList(packedGoals),
+      insecurities: await sealStringList(persona.insecurities),
+      strengths: await sealStringList(persona.strengths),
+      growthEdges: await sealStringList(persona.growthEdges),
+      values: await sealStringList(persona.values),
       updatedAt: serverTimestamp(),
     });
     return true;
   } catch (err) {
     const code = (err as { code?: string })?.code || '';
     if (code === 'permission-denied') {
-      // Gracefully keep local user_persona working until updated firestore.rules are published
       return false;
     }
     console.warn('[SIVAM] saveUserPersonaCloud warning:', err);
@@ -395,6 +448,31 @@ export async function loadSivamWorkspaceCloud(params: {
   }
 
   const u = userSnap.data() as Record<string, unknown>;
+
+  // Parse remote vault metadata (if user has set a Privacy Passphrase or auto vault)
+  const rawVault = u.vaultMeta as Partial<VaultMetadata> | null | undefined;
+  const remoteVaultMeta: VaultMetadata | null =
+    rawVault &&
+    typeof rawVault === 'object' &&
+    rawVault.version === 1 &&
+    (rawVault.mode === 'passphrase' || rawVault.mode === 'auto') &&
+    typeof rawVault.saltB64 === 'string' &&
+    typeof rawVault.verifier === 'string'
+      ? {
+          version: 1,
+          mode: rawVault.mode,
+          saltB64: rawVault.saltB64,
+          iterations:
+            typeof rawVault.iterations === 'number' && rawVault.iterations >= 100_000
+              ? rawVault.iterations
+              : 210_000,
+          verifier: rawVault.verifier,
+          updatedAt: typeof rawVault.updatedAt === 'string' ? rawVault.updatedAt : '',
+        }
+      : null;
+
+  await sivamVault.initForUser(uid, remoteVaultMeta);
+
   let activated = Boolean(u.activated) || userIsAdmin;
   let role: 'member' | 'admin' =
     userIsAdmin || u.role === 'admin' ? 'admin' : 'member';
@@ -445,8 +523,6 @@ export async function loadSivamWorkspaceCloud(params: {
     } catch {
       // ignore storage access issues
     }
-    // Firestore stores custom illustrated avatars under the legacy 'minimal_boy'
-    // allowlist value while the exact style is remembered in localStorage.
     if (u.avatarStyle === 'minimal_boy' || !u.avatarStyle) {
       if (
         localPref === 'sivam_curly' ||
@@ -467,7 +543,8 @@ export async function loadSivamWorkspaceCloud(params: {
       u.avatarStyle === 'sivam_curly' ||
       u.avatarStyle === 'sivam_anu' ||
       u.avatarStyle === 'sivam_lux' ||
-      u.avatarStyle === 'sivam_bob'
+      u.avatarStyle === 'sivam_bob' ||
+      u.avatarStyle === 'sivam_3d'
       ? (u.avatarStyle as AvatarStyle)
       : 'sivam_rive';
   })();
@@ -491,7 +568,6 @@ export async function loadSivamWorkspaceCloud(params: {
     customGlbUrl: typeof u.customGlbUrl === 'string' ? clampStr(u.customGlbUrl, 500) : '',
   };
 
-  // Respect Master Gate: if user is disabled, skip subcollection queries cleanly
   if (disabled) {
     return {
       profile,
@@ -501,68 +577,93 @@ export async function loadSivamWorkspaceCloud(params: {
       journalEntries: [],
       practiceSessions: [],
       nextSteps: [],
+      vaultMeta: remoteVaultMeta ?? sivamVault.getMeta(),
       messages: [],
     };
   }
 
-  const loadSubcollection = async (sub: string, cap: number) => {
+  const loadSubcollection = async (sub: string, cap: number, optional = false) => {
     const colPath = `users/${uid}/${sub}`;
     try {
       const q = query(collection(firestoreDb, 'users', uid, sub), where('ownerId', '==', uid), limit(cap));
       const snap = await getDocs(q);
       return snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
     } catch (err) {
+      if (optional && (err as { code?: string })?.code === 'permission-denied') {
+        return [];
+      }
       handleFirestoreError(err, OperationType.LIST, colPath);
     }
   };
 
-  const [memDocs, moodDocs, journalDocs, practiceDocs, msgDocs, cloudPersona] = await Promise.all([
-    loadSubcollection('memories', 100),
-    loadSubcollection('moodCheckIns', 150),
-    loadSubcollection('journalEntries', 150),
-    loadSubcollection('practiceSessions', 150),
-    loadSubcollection('messages', MAX_CLOUD_MESSAGES),
-    loadUserPersonaCloud(uid),
-  ]);
+  const [memDocs, moodDocs, journalDocs, practiceDocs, msgDocs, pillarDocs, questDocs, winDocs, cloudPersona] =
+    await Promise.all([
+      loadSubcollection('memories', 100),
+      loadSubcollection('moodCheckIns', 150),
+      loadSubcollection('journalEntries', 150),
+      loadSubcollection('practiceSessions', 150),
+      loadSubcollection('messages', MAX_CLOUD_MESSAGES),
+      loadSubcollection('pillars', 40, true),
+      loadSubcollection('quests', 150, true),
+      loadSubcollection('wins', 150, true),
+      loadUserPersonaCloud(uid),
+    ]);
 
-  const memories: MemoryItem[] = memDocs
-    .map(({ id, data }) => ({
-      id,
-      text: clampStr(data.text, 280),
-      category:
-        data.category === 'boundary' || data.category === 'coping' || data.category === 'context'
-          ? (data.category as MemoryCategory)
-          : 'preference',
-      createdAt: tsToIso(data.createdAt),
-      updatedAt: tsToIso(data.updatedAt),
-    }))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const memories: MemoryItem[] = (
+    await Promise.all(
+      memDocs.map(async ({ id, data }) => ({
+        id,
+        text: await unsealText(data.text, 280),
+        category:
+          data.category === 'boundary' || data.category === 'coping' || data.category === 'context'
+            ? (data.category as MemoryCategory)
+            : ('preference' as MemoryCategory),
+        createdAt: tsToIso(data.createdAt),
+        updatedAt: tsToIso(data.updatedAt),
+      }))
+    )
+  ).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 
-  const moodCheckIns: MoodCheckIn[] = moodDocs
-    .map(({ id, data }) => ({
-      id,
-      emotion: String(data.emotion || 'calm') as MoodEmotion,
-      intensity: Math.max(1, Math.min(10, Number(data.intensity) || 5)),
-      note: clampStr(data.note, 600),
-      tags: Array.isArray(data.tags) ? data.tags.map((t) => clampStr(t, 32)).filter(Boolean).slice(0, 4) : [],
-      createdAt: tsToIso(data.createdAt),
-    }))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const moodCheckIns: MoodCheckIn[] = (
+    await Promise.all(
+      moodDocs.map(async ({ id, data }) => ({
+        id,
+        emotion: String(data.emotion || 'calm') as MoodEmotion,
+        intensity: Math.max(1, Math.min(10, Number(data.intensity) || 5)),
+        note: await unsealText(data.note, 600),
+        tags: Array.isArray(data.tags) ? data.tags.map((t) => clampStr(t, 32)).filter(Boolean).slice(0, 4) : [],
+        createdAt: tsToIso(data.createdAt),
+      }))
+    )
+  ).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
-  const journalEntries: JournalEntry[] = journalDocs
-    .map(({ id, data }) => ({
-      id,
-      title: clampStr(data.title || 'Private Reflection', 140),
-      content: clampStr(data.content, 6000),
-      moodEmotion: typeof data.moodEmotion === 'string' ? (data.moodEmotion as MoodEmotion) : null,
-      moodIntensity: typeof data.moodIntensity === 'number' ? data.moodIntensity : null,
-      followUpQuestions: Array.isArray(data.followUpQuestions)
-        ? data.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5)
-        : [],
-      createdAt: tsToIso(data.createdAt),
-      updatedAt: tsToIso(data.updatedAt),
-    }))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const journalEntries: JournalEntry[] = (
+    await Promise.all(
+      journalDocs.map(async ({ id, data }) => ({
+        id,
+        title: await unsealText(data.title, 140, 'Private Reflection'),
+        content: await unsealText(data.content, 6000),
+        moodEmotion: typeof data.moodEmotion === 'string' ? (data.moodEmotion as MoodEmotion) : null,
+        moodIntensity: typeof data.moodIntensity === 'number' ? data.moodIntensity : null,
+        entryType:
+          data.entryType === 'auto_story' ||
+          data.entryType === 'receipt' ||
+          data.entryType === 'weekly_highlight' ||
+          data.entryType === 'happy_moment' ||
+          data.entryType === 'hard_lesson'
+            ? (data.entryType as JournalEntry['entryType'])
+            : 'freeform',
+        aiReflection: data.aiReflection ? await unsealText(data.aiReflection, 1200) : undefined,
+        followUpQuestions: Array.isArray(data.followUpQuestions)
+          ? (
+              await Promise.all(data.followUpQuestions.slice(0, 5).map((q) => unsealText(q, 260)))
+            ).filter(Boolean)
+          : [],
+        createdAt: tsToIso(data.createdAt),
+        updatedAt: tsToIso(data.updatedAt),
+      }))
+    )
+  ).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   const practiceSessions: PracticeSessionRecord[] = practiceDocs
     .map(({ id, data }) => ({
@@ -578,22 +679,100 @@ export async function loadSivamWorkspaceCloud(params: {
     }))
     .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
 
-  const messages: TranscriptEntry[] = msgDocs
-    .map(({ id, data }) => ({
-      id,
-      role:
-        data.role === 'user' || data.role === 'system'
-          ? (data.role as 'user' | 'system')
-          : ('assistant' as const),
-      text: clampStr(data.text, 6000),
-      timestamp: tsToIso(data.createdAt),
-      mode: data.mode === 'practice' ? ('practice' as const) : ('reflect' as const),
-      toolsUsed: Array.isArray(data.toolsUsed)
-        ? data.toolsUsed.map((t) => clampStr(t, 80)).filter(Boolean).slice(0, 10)
-        : undefined,
-      crisisFlag: Boolean(data.crisisFlag),
-    }))
-    .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  const messages: TranscriptEntry[] = (
+    await Promise.all(
+      msgDocs.map(async ({ id, data }) => ({
+        id,
+        role:
+          data.role === 'user' || data.role === 'system'
+            ? (data.role as 'user' | 'system')
+            : ('assistant' as const),
+        text: await unsealText(data.text, 6000),
+        timestamp: tsToIso(data.createdAt),
+        mode: data.mode === 'practice' ? ('practice' as const) : ('reflect' as const),
+        toolsUsed: Array.isArray(data.toolsUsed)
+          ? data.toolsUsed.map((t) => clampStr(t, 80)).filter(Boolean).slice(0, 10)
+          : undefined,
+        crisisFlag: Boolean(data.crisisFlag),
+      }))
+    )
+  ).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+
+  const pillars: LifePillar[] | undefined =
+    pillarDocs.length > 0
+      ? await Promise.all(
+          pillarDocs.map(async ({ id, data }) => {
+            const goalsRaw = Array.isArray(data.goals) ? data.goals : [];
+            const goals = await Promise.all(
+              goalsRaw.slice(0, 25).map(async (g) => {
+                const obj = (g && typeof g === 'object' ? g : {}) as Record<string, unknown>;
+                return {
+                  id: clampStr(obj.id || id, 80),
+                  title: await unsealText(obj.title, 200, 'Step'),
+                  completed: Boolean(obj.completed),
+                  source: obj.source === 'agentic' ? ('agentic' as const) : ('manual' as const),
+                  createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
+                };
+              })
+            );
+            return {
+              id,
+              name: clampStr(data.name || id, 80),
+              intention: await unsealText(data.intention, 320),
+              focusAreas: Array.isArray(data.focusAreas)
+                ? data.focusAreas.map((f) => clampStr(f, 80)).filter(Boolean).slice(0, 10)
+                : [],
+              isCore: Boolean(data.isCore),
+              archived: Boolean(data.archived),
+              goals,
+              createdAt: tsToIso(data.createdAt),
+            };
+          })
+        )
+      : undefined;
+
+  const rhythmTasks: RhythmTask[] | undefined =
+    questDocs.length > 0
+      ? (
+          await Promise.all(
+            questDocs.map(async ({ id, data }) => ({
+              id,
+              title: await unsealText(data.title, 220, 'Step'),
+              flow:
+                data.flow === 'morning' || data.flow === 'afternoon' || data.flow === 'evening'
+                  ? (data.flow as RhythmFlow)
+                  : ('anytime' as RhythmFlow),
+              pillar: clampStr(data.pillar || 'mind', 80),
+              completed: Boolean(data.completed),
+              source: data.source === 'agentic' ? ('agentic' as const) : ('manual' as const),
+              queueStatus: data.queueStatus === 'pending_review' ? ('pending_review' as const) : ('approved' as const),
+              scheduledDay: data.scheduledDay === 'tomorrow' ? ('tomorrow' as const) : ('today' as const),
+              scheduledTime: typeof data.scheduledTime === 'string' ? data.scheduledTime : undefined,
+              snoozeCount: typeof data.snoozeCount === 'number' ? data.snoozeCount : 0,
+              createdAt: tsToIso(data.createdAt),
+            }))
+          )
+        ).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      : undefined;
+
+  const resilienceReceipts: ResilienceReceipt[] | undefined =
+    winDocs.length > 0
+      ? (
+          await Promise.all(
+            winDocs.map(async ({ id, data }) => ({
+              id,
+              title: await unsealText(data.title, 200, 'Win'),
+              context: await unsealText(data.context, 600),
+              pillar: clampStr(data.pillar || 'mind', 80),
+              date: typeof data.date === 'string' ? data.date : tsToIso(data.createdAt),
+              source:
+                data.source === 'chat' || data.source === 'task'
+                  ? (data.source as 'chat' | 'task')
+                  : ('manual' as const),
+            }))
+          )
+        ).sort((a, b) => b.date.localeCompare(a.date))
+      : undefined;
 
   return {
     profile,
@@ -604,6 +783,10 @@ export async function loadSivamWorkspaceCloud(params: {
     practiceSessions,
     nextSteps: [],
     userPersona: cloudPersona ?? undefined,
+    pillars,
+    rhythmTasks,
+    resilienceReceipts,
+    vaultMeta: remoteVaultMeta ?? sivamVault.getMeta(),
     messages,
   };
 }
@@ -669,18 +852,60 @@ export async function updateSettingsCloud(
   }
 }
 
-export async function createMemoryCloud(uid: string, item: MemoryItem): Promise<void> {
-  const docId = safeId(item.id, 'mem');
-  const path = `users/${uid}/memories/${docId}`;
+export async function saveVaultMetadataCloud(
+  uid: string,
+  meta: VaultMetadata
+): Promise<void> {
+  const path = `users/${uid}`;
   try {
-    await setDoc(doc(firestoreDb, 'users', uid, 'memories', docId), {
-      ownerId: uid,
-      text: clampStr(item.text, 280),
-      category: item.category,
-      createdAt: serverTimestamp(),
+    await updateDoc(doc(firestoreDb, 'users', uid), {
+      vaultMeta: {
+        version: 1,
+        mode: meta.mode,
+        saltB64: clampStr(meta.saltB64, 120),
+        iterations: Math.max(100_000, Math.round(meta.iterations)),
+        verifier: clampStr(meta.verifier, 400),
+        updatedAt: clampStr(meta.updatedAt || new Date().toISOString(), 60),
+      },
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'permission-denied') {
+      // Soft fallback if rules haven't been republished yet; local vaultMeta stays intact
+      return;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function createMemoryCloud(uid: string, item: MemoryItem): Promise<void> {
+  const docId = safeId(item.id, 'mem');
+  const path = `users/${uid}/memories/${docId}`;
+  const docRef = doc(firestoreDb, 'users', uid, 'memories', docId);
+  const sealedText = await sealText(item.text, 280, 1200);
+  try {
+    await updateDoc(docRef, {
+      text: sealedText,
+      category: item.category,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'not-found') {
+      try {
+        await setDoc(docRef, {
+          ownerId: uid,
+          text: sealedText,
+          category: item.category,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (createErr) {
+        handleFirestoreError(createErr, OperationType.CREATE, path);
+      }
+    }
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
@@ -694,7 +919,7 @@ export async function updateMemoryCloud(
   const path = `users/${uid}/memories/${docId}`;
   try {
     await updateDoc(doc(firestoreDb, 'users', uid, 'memories', docId), {
-      text: clampStr(patch.text, 280),
+      text: await sealText(patch.text, 280, 1200),
       category: patch.category,
       updatedAt: serverTimestamp(),
     });
@@ -721,7 +946,7 @@ export async function createMoodCheckInCloud(uid: string, entry: MoodCheckIn): P
       ownerId: uid,
       emotion: entry.emotion,
       intensity: Math.max(1, Math.min(10, Math.round(entry.intensity))),
-      note: clampStr(entry.note, 600),
+      note: await sealText(entry.note, 600, 1600),
       tags: entry.tags.map((t) => clampStr(t, 32)).filter(Boolean).slice(0, 4),
       createdAt: serverTimestamp(),
     });
@@ -743,17 +968,45 @@ export async function deleteMoodCheckInCloud(uid: string, moodId: string): Promi
 export async function createJournalEntryCloud(uid: string, entry: JournalEntry): Promise<void> {
   const docId = safeId(entry.id, 'journal');
   const path = `users/${uid}/journalEntries/${docId}`;
+  const docRef = doc(firestoreDb, 'users', uid, 'journalEntries', docId);
   try {
-    await setDoc(doc(firestoreDb, 'users', uid, 'journalEntries', docId), {
+    const sealedQuestions = sivamVault.isUnlocked()
+      ? await Promise.all(
+          entry.followUpQuestions
+            .map((q) => clampStr(q, 260))
+            .filter(Boolean)
+            .slice(0, 5)
+            .map((q) => sivamVault.encryptField(q))
+        )
+      : entry.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5);
+    const sealedTitle = await sealText(entry.title || 'Private Reflection', 140, 600);
+    const sealedContent = await sealText(entry.content, 6000, 16000);
+    const moodIntensity =
+      typeof entry.moodIntensity === 'number'
+        ? Math.max(1, Math.min(10, Math.round(entry.moodIntensity)))
+        : null;
+    try {
+      await updateDoc(docRef, {
+        title: sealedTitle,
+        content: sealedContent,
+        moodEmotion: entry.moodEmotion ?? null,
+        moodIntensity,
+        followUpQuestions: sealedQuestions,
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    } catch (updateErr) {
+      if ((updateErr as { code?: string })?.code !== 'not-found') {
+        throw updateErr;
+      }
+    }
+    await setDoc(docRef, {
       ownerId: uid,
-      title: clampStr(entry.title, 140) || 'Private Reflection',
-      content: clampStr(entry.content, 6000),
+      title: sealedTitle,
+      content: sealedContent,
       moodEmotion: entry.moodEmotion ?? null,
-      moodIntensity:
-        typeof entry.moodIntensity === 'number'
-          ? Math.max(1, Math.min(10, Math.round(entry.moodIntensity)))
-          : null,
-      followUpQuestions: entry.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5),
+      moodIntensity,
+      followUpQuestions: sealedQuestions,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -769,15 +1022,24 @@ export async function updateJournalEntryCloud(
   const docId = safeId(entry.id, 'journal');
   const path = `users/${uid}/journalEntries/${docId}`;
   try {
+    const sealedQuestions = sivamVault.isUnlocked()
+      ? await Promise.all(
+          entry.followUpQuestions
+            .map((q) => clampStr(q, 260))
+            .filter(Boolean)
+            .slice(0, 5)
+            .map((q) => sivamVault.encryptField(q))
+        )
+      : entry.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5);
     await updateDoc(doc(firestoreDb, 'users', uid, 'journalEntries', docId), {
-      title: clampStr(entry.title, 140) || 'Private Reflection',
-      content: clampStr(entry.content, 6000),
+      title: await sealText(entry.title || 'Private Reflection', 140, 600),
+      content: await sealText(entry.content, 6000, 16000),
       moodEmotion: entry.moodEmotion ?? null,
       moodIntensity:
         typeof entry.moodIntensity === 'number'
           ? Math.max(1, Math.min(10, Math.round(entry.moodIntensity)))
           : null,
-      followUpQuestions: entry.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5),
+      followUpQuestions: sealedQuestions,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -795,6 +1057,134 @@ export async function deleteJournalEntryCloud(uid: string, entryId: string): Pro
   }
 }
 
+export async function upsertPillarCloud(uid: string, pillar: LifePillar): Promise<void> {
+  const docId = safeId(pillar.id, 'pillar');
+  const docRef = doc(firestoreDb, 'users', uid, 'pillars', docId);
+  try {
+    const sealedGoals = await Promise.all(
+      (pillar.goals || []).slice(0, 25).map(async (g) => ({
+        id: safeId(g.id, 'goal'),
+        title: await sealText(g.title, 200, 600),
+        completed: Boolean(g.completed),
+        source: g.source === 'agentic' ? 'agentic' : 'manual',
+        createdAt: clampStr(g.createdAt || new Date().toISOString(), 40),
+      }))
+    );
+    const mutableFields = {
+      name: clampStr(pillar.name, 80),
+      intention: await sealText(pillar.intention || '', 320, 1200),
+      focusAreas: (pillar.focusAreas || []).map((f) => clampStr(f, 80)).filter(Boolean).slice(0, 10),
+      isCore: Boolean(pillar.isCore),
+      archived: Boolean(pillar.archived),
+      goals: sealedGoals,
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await updateDoc(docRef, mutableFields);
+      return;
+    } catch (updateErr) {
+      if ((updateErr as { code?: string })?.code !== 'not-found') {
+        throw updateErr;
+      }
+    }
+    await setDoc(docRef, {
+      ownerId: uid,
+      ...mutableFields,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'permission-denied') return;
+    console.warn('[SIVAM] upsertPillarCloud warning:', err);
+  }
+}
+
+export async function upsertQuestCloud(uid: string, task: RhythmTask): Promise<void> {
+  const docId = safeId(task.id, 'quest');
+  const docRef = doc(firestoreDb, 'users', uid, 'quests', docId);
+  try {
+    const mutableFields = {
+      title: await sealText(task.title, 220, 700),
+      flow: task.flow,
+      pillar: clampStr(task.pillar || 'mind', 80),
+      completed: Boolean(task.completed),
+      source: task.source === 'agentic' ? 'agentic' : 'manual',
+      queueStatus: task.queueStatus === 'pending_review' ? 'pending_review' : 'approved',
+      scheduledDay: task.scheduledDay === 'tomorrow' ? 'tomorrow' : 'today',
+      scheduledTime: task.scheduledTime ? clampStr(task.scheduledTime, 16) : null,
+      snoozeCount: typeof task.snoozeCount === 'number' ? task.snoozeCount : 0,
+      updatedAt: serverTimestamp(),
+    };
+    try {
+      await updateDoc(docRef, mutableFields);
+      return;
+    } catch (updateErr) {
+      if ((updateErr as { code?: string })?.code !== 'not-found') {
+        throw updateErr;
+      }
+    }
+    await setDoc(docRef, {
+      ownerId: uid,
+      ...mutableFields,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'permission-denied') return;
+    console.warn('[SIVAM] upsertQuestCloud warning:', err);
+  }
+}
+
+export async function deleteQuestCloud(uid: string, taskId: string): Promise<void> {
+  const docId = safeId(taskId, 'quest');
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'quests', docId));
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'permission-denied') return;
+    console.warn('[SIVAM] deleteQuestCloud warning:', err);
+  }
+}
+
+export async function createWinCloud(uid: string, win: ResilienceReceipt): Promise<void> {
+  const docId = safeId(win.id, 'win');
+  const docRef = doc(firestoreDb, 'users', uid, 'wins', docId);
+  try {
+    const sealedTitle = await sealText(win.title, 200, 600);
+    const sealedContext = await sealText(win.context, 600, 1600);
+    try {
+      await updateDoc(docRef, {
+        title: sealedTitle,
+        context: sealedContext,
+      });
+      return;
+    } catch (updateErr) {
+      if ((updateErr as { code?: string })?.code !== 'not-found') {
+        throw updateErr;
+      }
+    }
+    await setDoc(docRef, {
+      ownerId: uid,
+      title: sealedTitle,
+      context: sealedContext,
+      pillar: clampStr(win.pillar || 'mind', 80),
+      date: clampStr(win.date || new Date().toISOString(), 40),
+      source: win.source === 'chat' || win.source === 'task' ? win.source : 'manual',
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'permission-denied') return;
+    console.warn('[SIVAM] createWinCloud warning:', err);
+  }
+}
+
+export async function deleteWinCloud(uid: string, winId: string): Promise<void> {
+  const docId = safeId(winId, 'win');
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'wins', docId));
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'permission-denied') return;
+    console.warn('[SIVAM] deleteWinCloud warning:', err);
+  }
+}
+
 export async function createPracticeSessionCloud(
   uid: string,
   record: PracticeSessionRecord
@@ -808,7 +1198,7 @@ export async function createPracticeSessionCloud(
       exerciseTitle: clampStr(record.exerciseTitle, 140),
       category: record.category,
       durationMinutes: Math.max(1, Math.min(60, Math.round(record.durationMinutes))),
-      reflectionNote: clampStr(record.reflectionNote, 1200),
+      reflectionNote: await sealText(record.reflectionNote, 1200, 3200),
       beforeMood: record.beforeMood ?? null,
       afterFeeling: record.afterFeeling ? clampStr(record.afterFeeling, 200) : null,
       completedAt: clampStr(record.completedAt, 40),
@@ -822,10 +1212,11 @@ export async function createPracticeSessionCloud(
 export async function appendMessageCloud(uid: string, entry: TranscriptEntry): Promise<void> {
   const docId = safeId(entry.id, 'msg');
   const path = `users/${uid}/messages/${docId}`;
+  const sealedText = (await sealText(entry.text || '...', 6000, 16000)) || '...';
   const payload: Record<string, unknown> = {
     ownerId: uid,
     role: entry.role,
-    text: clampStr(entry.text, 6000) || '...',
+    text: sealedText,
     mode: entry.mode === 'practice' ? 'practice' : 'reflect',
     crisisFlag: Boolean(entry.crisisFlag),
     createdAt: serverTimestamp(),
@@ -892,7 +1283,16 @@ export async function clearAllMemoriesCloud(
 export async function deleteAllUserDataCloud(
   uid: string
 ): Promise<{ deletedCount: number; errors: string[] }> {
-  const subcollections = ['memories', 'moodCheckIns', 'journalEntries', 'practiceSessions', 'messages'];
+  const subcollections = [
+    'memories',
+    'moodCheckIns',
+    'journalEntries',
+    'practiceSessions',
+    'messages',
+    'pillars',
+    'quests',
+    'wins',
+  ];
   let deletedCount = 0;
   const errors: string[] = [];
 
@@ -900,6 +1300,7 @@ export async function deleteAllUserDataCloud(
     try {
       deletedCount += await deleteSubcollectionDocsCloud(uid, sub);
     } catch (err) {
+      if ((err as { code?: string })?.code === 'permission-denied') continue;
       console.warn(`[SIVAM] deleteAllUserDataCloud failed for ${sub}`, err);
       errors.push(`${sub}: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -914,11 +1315,44 @@ export async function deleteAllUserDataCloud(
 }
 
 /**
- * Redeems either a built-in 6-character code:
- * - UG3010 -> instant Admin access
- * - ANBU55 -> instant Normal User access
- * - ANBU00 -> Request Access to Admin (portal preview only; Anbu replies "Activation pending" until Admin approves)
- * or an Admin-issued custom Activation Code from /activationCodes/{codeId}.
+ * Re-encrypts cloud & local sensitive documents under the current active key
+ * (used when the user sets/rotates their Privacy Passphrase in Settings).
+ */
+export async function syncEncryptedWorkspaceSnapshotCloud(
+  uid: string,
+  db: SivamDatabase
+): Promise<void> {
+  if (!uid || !sivamVault.isUnlocked()) return;
+  const tasks: Array<Promise<unknown>> = [];
+  if (db.vaultMeta) {
+    tasks.push(saveVaultMetadataCloud(uid, db.vaultMeta));
+  }
+  for (const m of db.memories.slice(0, 60)) {
+    tasks.push(createMemoryCloud(uid, m));
+  }
+  for (const j of db.journalEntries.slice(0, 60)) {
+    tasks.push(createJournalEntryCloud(uid, j));
+  }
+  for (const w of (db.resilienceReceipts || []).slice(0, 60)) {
+    tasks.push(createWinCloud(uid, w));
+  }
+  for (const p of (db.pillars || []).slice(0, 20)) {
+    tasks.push(upsertPillarCloud(uid, p));
+  }
+  for (const q of (db.rhythmTasks || []).slice(0, 80)) {
+    tasks.push(upsertQuestCloud(uid, q));
+  }
+  if (db.userPersona) {
+    tasks.push(saveUserPersonaCloud(uid, db.userPersona));
+  }
+  await Promise.allSettled(tasks);
+}
+
+/**
+ * Redeems an Admin-issued Activation Code from /activationCodes/{codeId} (atomic single/limited-use check),
+ * or ANBU00 to submit a pending access request (activated: false, role: 'member' until Admin approves).
+ * Hardcoded privilege bypass codes are removed — admin elevation requires verified bootstrap admin or an
+ * explicit single-use atomic Admin Invite document in /activationCodes.
  */
 export async function redeemActivationCodeCloud(params: {
   uid: string;
@@ -930,13 +1364,14 @@ export async function redeemActivationCodeCloud(params: {
   code?: string;
   role?: 'member' | 'admin';
   pendingApproval?: boolean;
+  billingSubscription?: UserBillingSubscription;
   error?: string;
 }> {
   const code = normalizeActivationCode(params.rawCode);
   if (!code || code.length < 4 || code.length > 32 || !/^[A-Z0-9-]+$/.test(code)) {
     return {
       ok: false,
-      error: 'Please enter a valid 6-character activation code (e.g. ANBU55 or ANBU00).',
+      error: 'Please enter a valid activation or trial code (or ANBU00 to request access).',
     };
   }
 
@@ -957,6 +1392,21 @@ export async function redeemActivationCodeCloud(params: {
       };
     }
     if (existingData.activated === true) {
+      // Allow already-activated users to apply Pro/3-day trial codes via server endpoint
+      const billingAttempt = await redeemBillingCodeApi(code, { alreadyRedeemedCodeDoc: true }).catch(
+        () => null
+      );
+      if (billingAttempt?.ok && billingAttempt.subscription) {
+        return {
+          ok: true,
+          code: billingAttempt.code || code,
+          role:
+            billingAttempt.grantedRole ||
+            (existingData.role === 'admin' ? 'admin' : 'member'),
+          pendingApproval: false,
+          billingSubscription: billingAttempt.subscription,
+        };
+      }
       return {
         ok: true,
         code: typeof existingData.activationCodeUsed === 'string' ? existingData.activationCodeUsed : code,
@@ -966,26 +1416,24 @@ export async function redeemActivationCodeCloud(params: {
     }
   }
 
-  const isBuiltInAdmin = code === ADMIN_ACTIVATION_CODE;
-  const isBuiltInUser = code === USER_ACTIVATION_CODE;
-  const isBuiltInRequest = code === REQUEST_ACCESS_ACTIVATION_CODE;
-  const isBuiltIn = isBuiltInAdmin || isBuiltInUser || isBuiltInRequest;
-  const grantsImmediateActivation = !isBuiltInRequest;
+  const isPendingRequest = code === REQUEST_ACCESS_ACTIVATION_CODE;
+  const grantsImmediateActivation = !isPendingRequest;
 
   const codeRef = doc(firestoreDb, 'activationCodes', code);
   let codeSnap = null;
-  try {
-    codeSnap = await getDoc(codeRef);
-  } catch (err) {
-    if (!isBuiltIn) {
+  if (!isPendingRequest) {
+    try {
+      codeSnap = await getDoc(codeRef);
+    } catch (err) {
       console.error('[SIVAM] activation code lookup failed', err);
       return { ok: false, error: 'Could not verify that activation code right now. Please try again.' };
     }
   }
 
-  let grantedRole: 'member' | 'admin' = isBuiltInAdmin ? 'admin' : 'member';
+  let grantedRole: 'member' | 'admin' = 'member';
   let hasFirestoreCodeDoc = false;
   let usedCount = 0;
+  let codeDurationDays = 0;
 
   if (codeSnap && codeSnap.exists()) {
     hasFirestoreCodeDoc = true;
@@ -993,17 +1441,43 @@ export async function redeemActivationCodeCloud(params: {
     const isActive = codeData.active === true;
     const maxUses = Number(codeData.maxUses) || 1;
     usedCount = Number(codeData.usedCount) || 0;
+    codeDurationDays =
+      typeof codeData.durationDays === 'number' && Number.isFinite(codeData.durationDays)
+        ? Math.max(0, Math.min(3650, Math.round(codeData.durationDays)))
+        : code === TRIAL_3DAY_ACTIVATION_CODE
+        ? 3
+        : 0;
     if (!isActive) {
-      return { ok: false, error: 'This activation code has been paused by the admin.' };
+      return { ok: false, error: 'This activation code has been revoked or paused by the admin.' };
     }
     if (usedCount >= maxUses) {
       return { ok: false, error: 'This activation code has already reached its usage limit.' };
     }
-    if (!isBuiltIn) {
-      grantedRole = codeData.grantsRole === 'admin' ? 'admin' : 'member';
+    // Security: admin role grants strictly require single-use atomic code (maxUses === 1 && usedCount === 0)
+    if (codeData.grantsRole === 'admin' && maxUses === 1 && usedCount === 0) {
+      grantedRole = 'admin';
     }
-  } else if (!isBuiltIn) {
-    return { ok: false, error: 'Invalid activation code. Please check your 6-digit code and try again.' };
+  } else if (!isPendingRequest) {
+    // Delegate Admin Pro code or unseeded ANBU03 trial code to server-side verification
+    const serverRedeem = await redeemBillingCodeApi(code).catch((err) => ({
+      ok: false as const,
+      error: err instanceof Error ? err.message : 'Unable to verify activation code.',
+    }));
+    if (serverRedeem.ok && serverRedeem.subscription) {
+      return {
+        ok: true,
+        code: serverRedeem.code || code,
+        role: serverRedeem.grantedRole || 'member',
+        pendingApproval: false,
+        billingSubscription: serverRedeem.subscription,
+      };
+    }
+    return {
+      ok: false,
+      error:
+        serverRedeem.error ||
+        'Invalid or revoked activation code. Enter ANBU03 for a 3-day trial or ANBU00 to request access.',
+    };
   }
 
   const batch = writeBatch(firestoreDb);
@@ -1055,19 +1529,56 @@ export async function redeemActivationCodeCloud(params: {
 
   try {
     await batch.commit();
+    let billingSubscription: UserBillingSubscription | undefined;
+    if (
+      grantsImmediateActivation &&
+      (code === TRIAL_3DAY_ACTIVATION_CODE || grantedRole === 'admin' || codeDurationDays > 0)
+    ) {
+      const syncBilling = await redeemBillingCodeApi(code, { alreadyRedeemedCodeDoc: true }).catch(
+        () => null
+      );
+      if (syncBilling?.ok && syncBilling.subscription) {
+        billingSubscription = syncBilling.subscription;
+      }
+    }
     return {
       ok: true,
       code,
       role: grantedRole,
-      pendingApproval: isBuiltInRequest,
+      pendingApproval: isPendingRequest,
+      billingSubscription,
     };
   } catch (err) {
     console.error('[SIVAM] activation commit failed', err);
     return {
       ok: false,
-      error: 'Could not process that activation code. It may have been paused or already used.',
+      error: 'Could not process that activation code. It may have been revoked or already used.',
     };
   }
+}
+
+function mapActivationCodeDoc(d: { id: string; data: () => Record<string, unknown> }): ActivationCodeRecord {
+  const data = d.data();
+  const codeStr = clampStr(data.code || d.id, 32);
+  const durationDays =
+    typeof data.durationDays === 'number' && Number.isFinite(data.durationDays)
+      ? Math.max(0, Math.min(3650, Math.round(data.durationDays)))
+      : codeStr === TRIAL_3DAY_ACTIVATION_CODE
+      ? 3
+      : null;
+  return {
+    code: codeStr,
+    label: clampStr(data.label || '', 80),
+    createdBy: clampStr(data.createdBy || '', 128),
+    active: data.active === true,
+    maxUses: Math.max(1, Number(data.maxUses) || 1),
+    usedCount: Math.max(0, Number(data.usedCount) || 0),
+    grantsRole: data.grantsRole === 'admin' ? ('admin' as const) : ('member' as const),
+    durationDays,
+    lastUsedBy: typeof data.lastUsedBy === 'string' ? data.lastUsedBy : null,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
 }
 
 export async function listActivationCodesCloud(): Promise<ActivationCodeRecord[]> {
@@ -1076,24 +1587,114 @@ export async function listActivationCodesCloud(): Promise<ActivationCodeRecord[]
     const q = query(collection(firestoreDb, 'activationCodes'), limit(100));
     const snap = await getDocs(q);
     return snap.docs
-      .map((d) => {
-        const data = d.data() as Record<string, unknown>;
-        return {
-          code: clampStr(data.code || d.id, 32),
-          label: clampStr(data.label || '', 80),
-          createdBy: clampStr(data.createdBy || '', 128),
-          active: data.active === true,
-          maxUses: Math.max(1, Number(data.maxUses) || 1),
-          usedCount: Math.max(0, Number(data.usedCount) || 0),
-          grantsRole: data.grantsRole === 'admin' ? ('admin' as const) : ('member' as const),
-          lastUsedBy: typeof data.lastUsedBy === 'string' ? data.lastUsedBy : null,
-          createdAt: tsToIso(data.createdAt),
-          updatedAt: tsToIso(data.updatedAt),
-        };
-      })
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      .map((d) => mapActivationCodeDoc({ id: d.id, data: () => d.data() as Record<string, unknown> }))
+      .sort((a, b) => {
+        if (a.code === TRIAL_3DAY_ACTIVATION_CODE) return -1;
+        if (b.code === TRIAL_3DAY_ACTIVATION_CODE) return 1;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+/**
+ * Ensures ANBU03 (3-day Pro trial) exists in /activationCodes and automatically
+ * revokes all pre-existing codes the first time Admin initializes the new key policy.
+ */
+export async function ensureAnbu03AndRevokeLegacyOnceCloud(
+  adminUid: string
+): Promise<ActivationCodeRecord[]> {
+  const path = 'activationCodes';
+  try {
+    const snap = await getDocs(query(collection(firestoreDb, 'activationCodes'), limit(100)));
+    const hasAnbu03 = snap.docs.some((d) => d.id.toUpperCase() === TRIAL_3DAY_ACTIVATION_CODE);
+    if (!hasAnbu03) {
+      const batch = writeBatch(firestoreDb);
+      for (const docSnap of snap.docs) {
+        if (docSnap.data()?.active === true) {
+          batch.update(docSnap.ref, {
+            active: false,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      batch.set(doc(firestoreDb, 'activationCodes', TRIAL_3DAY_ACTIVATION_CODE), {
+        code: TRIAL_3DAY_ACTIVATION_CODE,
+        label: '3-Day Pro Trial Access (ANBU03)',
+        createdBy: adminUid,
+        active: true,
+        maxUses: 500,
+        usedCount: 0,
+        grantsRole: 'member',
+        durationDays: 3,
+        lastUsedBy: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+      void adminRevokeOtherCodesApi([TRIAL_3DAY_ACTIVATION_CODE]).catch(() => undefined);
+    }
+    return await listActivationCodesCloud();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Admin-only: revokes (pauses) all activation codes except keepCodes (defaults to ['ANBU03'])
+ * and ensures ANBU03 is active for 3-day trial redemption.
+ */
+export async function revokeOtherActivationCodesCloud(
+  adminUid: string,
+  keepCodes: string[] = [TRIAL_3DAY_ACTIVATION_CODE]
+): Promise<ActivationCodeRecord[]> {
+  const path = 'activationCodes';
+  const keepSet = new Set(keepCodes.map((c) => normalizeActivationCode(c)).filter(Boolean));
+  keepSet.add(TRIAL_3DAY_ACTIVATION_CODE);
+
+  try {
+    const snap = await getDocs(query(collection(firestoreDb, 'activationCodes'), limit(100)));
+    const batch = writeBatch(firestoreDb);
+    let hasAnbu03 = false;
+    for (const docSnap of snap.docs) {
+      const codeId = docSnap.id.toUpperCase();
+      if (codeId === TRIAL_3DAY_ACTIVATION_CODE) {
+        hasAnbu03 = true;
+        if (docSnap.data()?.active !== true) {
+          batch.update(docSnap.ref, {
+            active: true,
+            label: '3-Day Pro Trial Access (ANBU03)',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } else if (!keepSet.has(codeId) && docSnap.data()?.active !== false) {
+        batch.update(docSnap.ref, {
+          active: false,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    if (!hasAnbu03) {
+      batch.set(doc(firestoreDb, 'activationCodes', TRIAL_3DAY_ACTIVATION_CODE), {
+        code: TRIAL_3DAY_ACTIVATION_CODE,
+        label: '3-Day Pro Trial Access (ANBU03)',
+        createdBy: adminUid,
+        active: true,
+        maxUses: 500,
+        usedCount: 0,
+        grantsRole: 'member',
+        durationDays: 3,
+        lastUsedBy: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    void adminRevokeOtherCodesApi(Array.from(keepSet)).catch(() => undefined);
+    return await listActivationCodesCloud();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
@@ -1103,6 +1704,7 @@ export async function createActivationCodeCloud(params: {
   label?: string;
   maxUses?: number;
   grantsRole?: 'member' | 'admin';
+  durationDays?: number | null;
 }): Promise<ActivationCodeRecord> {
   const code = params.customCode
     ? normalizeActivationCode(params.customCode)
@@ -1111,8 +1713,17 @@ export async function createActivationCodeCloud(params: {
     throw new Error('Activation code must be 4–32 uppercase letters, numbers, or dashes.');
   }
   const maxUses = Math.max(1, Math.min(1000, Math.round(params.maxUses || 1)));
-  const label = clampStr(params.label || 'Member Invite', 80);
+  const label = clampStr(
+    params.label || (code === TRIAL_3DAY_ACTIVATION_CODE ? '3-Day Pro Trial Access (ANBU03)' : 'Member Invite'),
+    80
+  );
   const grantsRole: 'member' | 'admin' = params.grantsRole === 'admin' ? 'admin' : 'member';
+  const durationDays =
+    typeof params.durationDays === 'number' && Number.isFinite(params.durationDays)
+      ? Math.max(0, Math.min(3650, Math.round(params.durationDays)))
+      : code === TRIAL_3DAY_ACTIVATION_CODE
+      ? 3
+      : null;
   const path = `activationCodes/${code}`;
   try {
     await setDoc(doc(firestoreDb, 'activationCodes', code), {
@@ -1123,6 +1734,7 @@ export async function createActivationCodeCloud(params: {
       maxUses,
       usedCount: 0,
       grantsRole,
+      ...(durationDays !== null ? { durationDays } : {}),
       lastUsedBy: null,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1136,6 +1748,7 @@ export async function createActivationCodeCloud(params: {
       maxUses,
       usedCount: 0,
       grantsRole,
+      durationDays,
       lastUsedBy: null,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -1205,7 +1818,12 @@ export async function listAllUsersCloud(): Promise<AdminUserRecord[]> {
  */
 export async function updateUserAccessCloud(
   targetUid: string,
-  patch: { disabled?: boolean; activated?: boolean; role?: 'member' | 'admin' }
+  patch: {
+    disabled?: boolean;
+    activated?: boolean;
+    role?: 'member' | 'admin';
+    activationCodeUsed?: string | null;
+  }
 ): Promise<void> {
   const cleanUid = safeId(targetUid, 'user');
   const path = `users/${cleanUid}`;
@@ -1213,10 +1831,50 @@ export async function updateUserAccessCloud(
   if (patch.disabled !== undefined) payload.disabled = Boolean(patch.disabled);
   if (patch.activated !== undefined) payload.activated = Boolean(patch.activated);
   if (patch.role !== undefined) payload.role = patch.role === 'admin' ? 'admin' : 'member';
+  if (patch.activationCodeUsed !== undefined) {
+    payload.activationCodeUsed = patch.activationCodeUsed
+      ? normalizeActivationCode(patch.activationCodeUsed)
+      : null;
+  }
   try {
     await updateDoc(doc(firestoreDb, 'users', cleanUid), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Admin-only: completely deletes another user's subcollections, email reservation,
+ * and /users/{uid} workspace document (cannot delete the primary bootstrap admin).
+ */
+export async function deleteUserByAdminCloud(
+  targetUid: string,
+  targetEmail?: string
+): Promise<void> {
+  const cleanUid = safeId(targetUid, 'user');
+  const normEmail = normalizeEmail(targetEmail);
+  if (normEmail && isAdminEmail(normEmail)) {
+    throw new Error('The primary admin account cannot be deleted.');
+  }
+
+  // Delete subcollections BEFORE deleting the parent /users/{uid} doc so rules can verify target exists
+  await deleteAllUserDataCloud(cleanUid);
+
+  if (normEmail) {
+    try {
+      await deleteDoc(doc(firestoreDb, 'registeredEmails', normEmail));
+    } catch (err) {
+      if ((err as { code?: string })?.code !== 'permission-denied') {
+        console.warn('[SIVAM] deleteUserByAdminCloud email registry cleanup warning', err);
+      }
+    }
+  }
+
+  const userPath = `users/${cleanUid}`;
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', cleanUid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, userPath);
   }
 }
 
@@ -1331,4 +1989,85 @@ export async function updateMaintenanceModeCloud(params: {
     }
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+/**
+ * Real-time listener for /users/{uid}/billing/subscription so Pro upgrades,
+ * trial starts, webhook updates, and cancellations reflect instantaneously.
+ */
+export function subscribeBillingSubscriptionCloud(
+  uid: string,
+  onChange: (sub: UserBillingSubscription) => void
+): () => void {
+  const ref = doc(firestoreDb, 'users', uid, 'billing', 'subscription');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        // Avoid clobbering server-hydrated billing state when Firestore billing doc does not exist yet
+        return;
+      }
+      const raw = snap.data() as Record<string, unknown>;
+      const plan = raw.plan === 'pro' ? 'pro' : 'free';
+      const status =
+        raw.status === 'trialing' ||
+        raw.status === 'active' ||
+        raw.status === 'past_due' ||
+        raw.status === 'canceled' ||
+        raw.status === 'free'
+          ? raw.status
+          : plan === 'pro'
+          ? 'active'
+          : 'free';
+      const billingCycle =
+        raw.billingCycle === 'monthly' || raw.billingCycle === 'yearly'
+          ? raw.billingCycle
+          : null;
+      const todayUtc = getTodayUtcDateString();
+      const rawLastDate =
+        typeof raw.lastMessageDate === 'string' && raw.lastMessageDate.length === 10
+          ? raw.lastMessageDate
+          : todayUtc;
+      const dailyMessageCount =
+        rawLastDate === todayUtc &&
+        typeof raw.dailyMessageCount === 'number' &&
+        Number.isFinite(raw.dailyMessageCount)
+          ? Math.max(0, Math.floor(raw.dailyMessageCount))
+          : 0;
+
+      onChange({
+        plan,
+        status,
+        billingCycle,
+        subscriptionId:
+          typeof raw.subscriptionId === 'string' && raw.subscriptionId
+            ? raw.subscriptionId
+            : null,
+        customerId:
+          typeof raw.customerId === 'string' && raw.customerId ? raw.customerId : null,
+        promoCode:
+          typeof raw.promoCode === 'string' && raw.promoCode ? raw.promoCode : null,
+        hasUsedTrial: Boolean(raw.hasUsedTrial),
+        cancelAtCycleEnd: Boolean(raw.cancelAtCycleEnd),
+        trialEndsAt:
+          typeof raw.trialEndsAt === 'string' && raw.trialEndsAt
+            ? raw.trialEndsAt
+            : tsToIso(raw.trialEndsAt, '') || null,
+        currentPeriodEnd:
+          typeof raw.currentPeriodEnd === 'string' && raw.currentPeriodEnd
+            ? raw.currentPeriodEnd
+            : tsToIso(raw.currentPeriodEnd, '') || null,
+        graceUntil:
+          typeof raw.graceUntil === 'string' && raw.graceUntil
+            ? raw.graceUntil
+            : tsToIso(raw.graceUntil, '') || null,
+        dailyMessageCount,
+        lastMessageDate: todayUtc,
+        updatedAt: tsToIso(raw.updatedAt, new Date().toISOString()),
+      });
+    },
+    (err) => {
+      console.warn('[SIVAM] billing subscription listener warning:', err);
+    }
+  );
 }

@@ -39,7 +39,7 @@ export const CrisisSafetyOverlay: React.FC<CrisisSafetyOverlayProps> = ({
                 You do not have to carry this alone right now
               </h2>
               <p className="mt-1.5 text-sm text-[#F5D6D3] leading-relaxed">
-                Normal AI conversation has been paused because it sounds like you may be in severe distress or immediate danger. Anbe - SIVAM is an AI companion and cannot provide crisis support or emergency rescue—please connect with a trained human right away.
+                Normal AI conversation has been paused because it sounds like you may be in severe distress or immediate danger. ANBU'DEN is an AI companion and cannot provide crisis support or emergency rescue—please connect with a trained human right away.
               </p>
               {assessment?.matchedReason && (
                 <p className="mt-2 text-xs text-[#E8B7B2]">
@@ -194,7 +194,7 @@ export const CrisisSafetyOverlay: React.FC<CrisisSafetyOverlayProps> = ({
             onClick={onDismiss}
             className="rounded-xl border border-sanctuary-border bg-sanctuary-paper px-4 py-2 text-xs font-semibold text-sanctuary-ink hover:bg-sanctuary-dew/60 transition cursor-pointer shrink-0"
           >
-            I am safe right now — return to Anbe - SIVAM
+            I am safe right now — return to ANBU'DEN
           </button>
         </div>
       </div>

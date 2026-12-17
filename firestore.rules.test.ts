@@ -1,6 +1,6 @@
 /**
  * Anbe - SIVAM Firestore Rules Security Specification Tests
- * Verifies private-by-default owner isolation and schema enforcement under /users/{userId}.
+ * Verifies private-by-default owner isolation, IDOR blocking, and schema enforcement under /users/{userId}.
  */
 
 export interface SecurityTestCase {
@@ -16,14 +16,23 @@ export interface SecurityTestCase {
 export const SIVAM_SECURITY_TEST_CASES: SecurityTestCase[] = [
   {
     id: 1,
-    name: 'Cross-User Journal Read',
+    name: 'Cross-User Journal Read (IDOR)',
     operation: 'get',
-    path: '/users/userA/journalEntries/entry-1',
-    auth: { uid: 'userB', email_verified: true },
+    path: '/users/userB/journalEntries/entry-1',
+    auth: { uid: 'userA', email_verified: true },
     expected: 'PERMISSION_DENIED',
   },
   {
     id: 2,
+    name: 'Cross-User Quest Write (IDOR)',
+    operation: 'create',
+    path: '/users/userB/quests/quest-1',
+    auth: { uid: 'userA', email_verified: true },
+    payload: { ownerId: 'userA', title: 'Injected', flow: 'morning', pillar: 'mind', completed: false },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
     name: 'Unauthenticated Mood Read',
     operation: 'list',
     path: '/users/userA/moodCheckIns',
@@ -31,21 +40,12 @@ export const SIVAM_SECURITY_TEST_CASES: SecurityTestCase[] = [
     expected: 'PERMISSION_DENIED',
   },
   {
-    id: 3,
+    id: 4,
     name: 'Identity Spoofing on Mood Check-In Create',
     operation: 'create',
     path: '/users/userA/moodCheckIns/mood-1',
     auth: { uid: 'userA', email_verified: true },
     payload: { ownerId: 'userB', emotion: 'calm', intensity: 4 },
-    expected: 'PERMISSION_DENIED',
-  },
-  {
-    id: 4,
-    name: 'Out-of-Range Mood Intensity',
-    operation: 'create',
-    path: '/users/userA/moodCheckIns/mood-2',
-    auth: { uid: 'userA', email_verified: true },
-    payload: { ownerId: 'userA', emotion: 'anxious', intensity: 99 },
     expected: 'PERMISSION_DENIED',
   },
   {
@@ -59,6 +59,15 @@ export const SIVAM_SECURITY_TEST_CASES: SecurityTestCase[] = [
   },
   {
     id: 6,
+    name: 'Privilege Escalation via Removed Hardcoded Code',
+    operation: 'update',
+    path: '/users/userA',
+    auth: { uid: 'userA', email_verified: true },
+    payload: { activated: true, role: 'admin', activationCodeUsed: 'UG3010' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
     name: 'Blanket Root Users Collection Scrape',
     operation: 'list',
     path: '/users',

@@ -123,19 +123,19 @@ export const SivamLoginGate: React.FC<SivamLoginGateProps> = ({
             <SivamBrandMark size={40} />
             <div>
               <h1 className="text-lg font-extrabold tracking-[0.14em] text-sanctuary-light">
-                ANBE SIVAM
+                {"ANBU'DEN"}
               </h1>
               <p className="text-xs text-[#C8DCD9]">
-                Anb · Your Best Friend
+                Anbu · Your Cozy Best Friend
               </p>
             </div>
           </div>
           <p className="mt-4 text-sm text-[#EAF2F1]/90 leading-relaxed">
             {mode === 'signup'
-              ? 'Enter your invite Activation Code to unlock your private Anbe — SIVAM companion.'
+              ? "Enter your invite Activation Code (or ANBU03 for a 3-day trial) to step into your private ANBU'DEN."
               : mode === 'reset'
               ? 'We’ll email you a secure link to reset your password.'
-              : 'Welcome back! Sign in to continue with Anbu, My Life, and your Story.'}
+              : 'Welcome back! Sign in to hang out with Anbu, My Life, and your Story.'}
           </p>
         </div>
 
@@ -220,7 +220,7 @@ export const SivamLoginGate: React.FC<SivamLoginGateProps> = ({
                     required
                     value={activationCode}
                     onChange={(e) => setActivationCode(e.target.value.toUpperCase())}
-                    placeholder="6-digit Activation Code"
+                    placeholder="Activation or 3-day Trial Code"
                     maxLength={32}
                     autoComplete="off"
                     className="w-full rounded-2xl border border-sanctuary-mist bg-white pl-10 pr-3.5 py-2.5 text-sm font-mono uppercase tracking-widest text-sanctuary-deep placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-sanctuary-subtle focus:outline-none focus:ring-2 focus:ring-sanctuary-pine/35"
@@ -321,7 +321,7 @@ export const SivamLoginGate: React.FC<SivamLoginGateProps> = ({
           <div className="pt-3 border-t border-[#E2E9E7] flex items-center gap-2 text-[11px] text-sanctuary-subtle">
             <ShieldCheck className="w-3.5 h-3.5 text-sanctuary-pine shrink-0" />
             <span>
-              Anbe — SIVAM is an AI motivation &amp; reflection companion, not medical or therapy care.
+              {"ANBU'DEN"} is an AI motivation &amp; reflection companion, not medical or therapy care.
             </span>
           </div>
         </div>
@@ -386,13 +386,13 @@ export const ActivationCodeGate: React.FC<ActivationCodeGateProps> = ({
             <SivamBrandMark size={38} />
             <div>
               <h1 className="text-lg font-extrabold tracking-[0.18em] text-sanctuary-light">
-                ACTIVATE SIVAM
+                {"ENTER ANBU'DEN"}
               </h1>
-              <p className="text-xs text-[#C8DCD9]">6-digit Activation Code required</p>
+              <p className="text-xs text-[#C8DCD9]">Activation or 3-Day Trial Code required</p>
             </div>
           </div>
           <p className="mt-4 text-sm text-[#EAF2F1]/90 leading-relaxed">
-            Hey {userName || 'Friend'}! Enter your 6-digit Activation Code to unlock your private Anbe — SIVAM workspace.
+            Hey {userName || 'Friend'}! Enter your Activation Code (or ANBU03 for a 3-day Pro trial) to unlock your private {"ANBU'DEN"} workspace.
           </p>
         </div>
 
@@ -429,7 +429,7 @@ export const ActivationCodeGate: React.FC<ActivationCodeGateProps> = ({
                 htmlFor="sivam-activation-code-input"
                 className="block text-xs font-semibold text-sanctuary-muted mb-1.5"
               >
-                6-Digit Activation Code
+                Activation / 3-Day Trial Code
               </label>
               <div className="relative">
                 <Ticket className="w-4 h-4 text-sanctuary-pine absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -439,7 +439,7 @@ export const ActivationCodeGate: React.FC<ActivationCodeGateProps> = ({
                   required
                   value={code}
                   onChange={(e) => setCode(e.target.value.toUpperCase())}
-                  placeholder="Enter 6-digit code"
+                  placeholder="Enter activation or 3-day trial code"
                   maxLength={32}
                   autoComplete="off"
                   className="w-full rounded-2xl border border-sanctuary-mist bg-white pl-10 pr-3.5 py-3 text-sm font-mono uppercase tracking-widest text-sanctuary-deep placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-sanctuary-subtle focus:outline-none focus:ring-2 focus:ring-sanctuary-pine/35"
@@ -458,8 +458,8 @@ export const ActivationCodeGate: React.FC<ActivationCodeGateProps> = ({
           </form>
 
           <p className="text-[11px] text-sanctuary-subtle leading-relaxed">
-            Enter your 6-digit Activation Code from your admin, or use{' '}
-            <span className="font-mono font-semibold text-sanctuary-deep">ANBU00</span> to request admin access and preview the portal while waiting for approval.
+            Enter <span className="font-mono font-semibold text-sanctuary-deep">ANBU03</span> for a 3-day Pro trial or your admin code, or use{' '}
+            <span className="font-mono font-semibold text-sanctuary-deep">ANBU00</span> to request admin approval while previewing the portal.
           </p>
         </div>
       </div>
@@ -490,11 +490,11 @@ export const AccountDisabledGate: React.FC<AccountDisabledGateProps> = ({
             <h1 className="text-lg font-extrabold tracking-[0.18em] text-sanctuary-light">
               ACCESS PAUSED
             </h1>
-            <p className="text-xs text-[#C8DCD9]">Anbe — SIVAM</p>
+            <p className="text-xs text-[#C8DCD9]">{"ANBU'DEN"}</p>
           </div>
         </div>
         <p className="mt-4 text-sm text-[#EAF2F1]/90 leading-relaxed">
-          Hi {userName || 'Friend'}, your access to Anbe — SIVAM is currently disabled by an administrator.
+          Hi {userName || 'Friend'}, your access to {"ANBU'DEN"} is currently disabled by an administrator.
         </p>
       </div>
 

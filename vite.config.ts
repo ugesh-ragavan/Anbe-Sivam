@@ -15,9 +15,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'favicon-32x32.png', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'ANBE SIVAM — Anb · Your Best Friend',
-          short_name: 'ANBE SIVAM',
-          description: 'Supportive Intelligence for Vulnerability, Awareness & Mindfulness. A calm, private AI emotional-support companion.',
+          name: 'ANBU\'DEN — Anbu · Your Cozy Best Friend',
+          short_name: 'ANBU\'DEN',
+          description: 'ANBU\'DEN — A cozy, private AI companion where Anbu listens, banters, and supports your daily rhythm.',
           theme_color: '#1C4451',
           background_color: '#1C4451',
           display: 'standalone',

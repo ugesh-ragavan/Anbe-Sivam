@@ -17,6 +17,7 @@ import {
   Settings,
   ShieldAlert,
   Cloud,
+  Crown,
   Bell,
   LogOut,
   X,
@@ -69,10 +70,12 @@ import type {
   SivamMoodMode,
   TranscriptEntry,
   UserFeelingPreset,
+  UserBillingSubscription,
   UserPersonaFile,
   UserPersonaSection,
   UserProfile,
 } from './types';
+import { FREE_TIER_LIMITS } from './types';
 import {
   appendMessageCloud,
   clearAllMemoriesCloud,
@@ -82,13 +85,18 @@ import {
   createMemoryCloud,
   createMoodCheckInCloud,
   createPracticeSessionCloud,
+  createWinCloud,
   DEFAULT_MAINTENANCE_MESSAGE,
   deleteActivationCodeCloud,
   deleteAllUserDataCloud,
   deleteJournalEntryCloud,
   deleteMemoryCloud,
   deleteMoodCheckInCloud,
+  deleteQuestCloud,
+  deleteUserByAdminCloud,
+  deleteWinCloud,
   DuplicateEmailError,
+  ensureAnbu03AndRevokeLegacyOnceCloud,
   hasExistingUserAccountCloud,
   isAdminEmail,
   listActivationCodesCloud,
@@ -97,17 +105,24 @@ import {
   normalizeEmail,
   redeemActivationCodeCloud,
   REQUEST_ACCESS_ACTIVATION_CODE,
+  revokeOtherActivationCodesCloud,
   safeId,
   saveUserPersonaCloud,
+  saveVaultMetadataCloud,
+  subscribeBillingSubscriptionCloud,
   subscribeMaintenanceModeCloud,
   subscribeUserAccessCloud,
+  syncEncryptedWorkspaceSnapshotCloud,
   toggleActivationCodeCloud,
+  TRIAL_3DAY_ACTIVATION_CODE,
   updateJournalEntryCloud,
   updateMaintenanceModeCloud,
   updateMemoryCloud,
   updateProfileCloud,
   updateSettingsCloud,
   updateUserAccessCloud,
+  upsertPillarCloud,
+  upsertQuestCloud,
 } from './services/sivamFirestore';
 import {
   clearLocalSivamEntries,
@@ -115,14 +130,38 @@ import {
   createEmptyUserPersona,
   hasUserPersonaContent,
   loadLocalSivamWorkspace,
+  loadLocalSivamWorkspaceAsync,
   normalizeUserPersona,
   saveLocalSivamWorkspace,
+  saveLocalSivamWorkspaceAsync,
 } from './services/localWorkspace';
+import { sivamVault, type VaultStateSnapshot } from './services/cryptoVault';
+import { authFetch } from './services/apiClient';
+import {
+  adminGrantTrialApi,
+  fetchAdminBillingSummaryApi,
+  fetchBillingStatusApi,
+  getDefaultFreeBillingSubscription,
+  getRemainingFreeMessages,
+  getTodayUtcDateString,
+  isEffectivePro,
+  redeemBillingCodeApi,
+  type AdminUserBillingSummary,
+  type BillingReadinessFlags,
+} from './services/billingClient';
+import {
+  formatIstDateTime,
+  getIstHHMM,
+  getIstHour,
+  getIstIsoDate,
+  toIstIsoDate,
+} from './utils/istTime';
 import {
   askSivamBrain,
   buildSivamSystemPrompt,
   executeSivamTool,
   generateAnbuLecture,
+  SivamApiError,
   type SivamToolContext,
 } from './services/sivamBrain';
 import {
@@ -176,6 +215,8 @@ import {
 import { CrisisSafetyOverlay } from './components/CrisisSafetyOverlay';
 import { PracticeRunnerModal } from './components/PracticeRunnerModal';
 import { ParentExitGateModal } from './components/ParentExitGateModal';
+import { ProUpgradeModal } from './components/ProUpgradeModal';
+import { SivamSplashLoader } from './components/SivamSplashLoader';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { CompanionHomePage } from './pages/CompanionHomePage';
 import { MyLifePage } from './pages/MyLifePage';
@@ -322,13 +363,13 @@ function detectGameTimeIntent(rawText: string): {
 
 function ensureWelcomeGreeting(workspace: SivamDatabase): SivamDatabase {
   if (workspace.messages.length > 0) return workspace;
-  const hr = new Date().getHours();
+  const hr = getIstHour();
   const text =
     hr < 12
-      ? "Morning! What’s the plan today? Talk to me in English, தமிழ், or Tanglish — need an honest opinion, help drafting a message, a Tamil song, a quick game, or just wanna hang out, I’m here."
+      ? "Morning! Welcome to ANBU'DEN — what’s the plan today? Talk to me in English, தமிழ், or Tanglish — need an honest opinion, help drafting a message, a Tamil song, a quick game, or just wanna hang out, I’m right here."
       : hr < 17
-      ? "Hey! What’s on your mind? Pitch me an idea for real feedback, ask me to write or talk for you, kick off a game, or tell me what song you want me to sing."
-      : "Hey, how did today treat you? Tell me the good, the annoying, or whatever’s on your mind — we can talk life, jam to a Tamil song, or play a quick game.";
+      ? "Hey, welcome into ANBU'DEN! What’s on your mind? Pitch me an idea for real feedback, ask me to write or talk for you, kick off a game, or tell me what song you want me to sing."
+      : "Hey, welcome back to ANBU'DEN! How did today treat you? Tell me the good, the annoying, or whatever’s on your mind — we can talk life, jam to a Tamil song, or play a quick game.";
   return {
     ...workspace,
     messages: [
@@ -359,6 +400,9 @@ export function App() {
   const [activationCodes, setActivationCodes] = useState<ActivationCodeRecord[]>([]);
   const [codesLoading, setCodesLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserRecord[]>([]);
+  const [adminBillingSummaries, setAdminBillingSummaries] = useState<
+    Record<string, AdminUserBillingSummary>
+  >({});
   const [usersLoading, setUsersLoading] = useState(false);
   const [maintenanceMode, setMaintenanceMode] = useState<MaintenanceModeState>({
     enabled: false,
@@ -377,6 +421,49 @@ export function App() {
   const [db, setDb] = useState<SivamDatabase>(() =>
     ensureWelcomeGreeting(loadLocalSivamWorkspace())
   );
+  const [vaultState, setVaultState] = useState<VaultStateSnapshot>(() =>
+    sivamVault.getSnapshot()
+  );
+  const [billingSubscription, setBillingSubscription] = useState<UserBillingSubscription>(() =>
+    getDefaultFreeBillingSubscription()
+  );
+  const [billingNowTickMs, setBillingNowTickMs] = useState(() => Date.now());
+  const [billingReady, setBillingReady] = useState<BillingReadinessFlags | null>(null);
+  const [introDone, setIntroDone] = useState(false);
+  const [syncSplashActive, setSyncSplashActive] = useState(false);
+  const [reinitSkipped, setReinitSkipped] = useState(false);
+  const [upgradeModal, setUpgradeModal] = useState<{ open: boolean; reason: string | null }>({
+    open: false,
+    reason: null,
+  });
+  const effectiveIsPro = useMemo(
+    () => isEffectivePro(billingSubscription, billingNowTickMs),
+    [billingSubscription, billingNowTickMs]
+  );
+  const remainingFreeMessages = useMemo(
+    () => getRemainingFreeMessages(billingSubscription),
+    [billingSubscription]
+  );
+  const isProRef = useRef(effectiveIsPro);
+  isProRef.current = effectiveIsPro;
+  const openUpgradeModal = useCallback((reason?: string) => {
+    setUpgradeModal({ open: true, reason: reason || null });
+  }, []);
+  const openUpgradeModalRef = useRef(openUpgradeModal);
+  openUpgradeModalRef.current = openUpgradeModal;
+  const effectiveDb = useMemo<SivamDatabase>(() => {
+    if (effectiveIsPro || !db.settings.kidMode?.enabled) return db;
+    return {
+      ...db,
+      settings: {
+        ...db.settings,
+        kidMode: {
+          ...db.settings.kidMode,
+          enabled: false,
+        },
+      },
+    };
+  }, [db, effectiveIsPro]);
 
   const [activePage, setActivePage] = useState<NavPage>('home');
   const [mode, setMode] = useState<CompanionMode>('reflect');
@@ -732,7 +819,25 @@ export function App() {
     }
   }, []);
 
-  // Always persist private local workspace automatically
+  // Hydrate AES-256-GCM encrypted localStorage on mount & subscribe to vault session state
+  useEffect(() => {
+    const unsub = sivamVault.subscribe(setVaultState);
+    let cancelled = false;
+    void loadLocalSivamWorkspaceAsync().then(({ db: hydrated, locked }) => {
+      if (cancelled) return;
+      if (!locked && !cloudSyncedRef.current) {
+        setDb((prev) =>
+          cloudSyncedRef.current ? prev : ensureWelcomeGreeting(hydrated)
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, []);
+
+  // Always persist private local workspace automatically (encrypted via AES-256-GCM)
   useEffect(() => {
     saveLocalSivamWorkspace(db);
   }, [db]);
@@ -757,8 +862,7 @@ export function App() {
       const schedule = { ...DEFAULT_CHECKIN_SCHEDULE, ...(current.settings.checkInSchedule || {}) };
       if (schedule.pausedAll) return;
 
-      const now = new Date();
-      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const hhmm = getIstHHMM();
       if (schedule.quietHoursEnabled && isWithinQuietHours(hhmm, schedule.quietStart, schedule.quietEnd)) {
         return;
       }
@@ -984,6 +1088,12 @@ export function App() {
     const uid = authUserRef.current?.uid;
     const prevSettings = dbRef.current.settings;
     const effectivePatch: Partial<CompanionSettings> = { ...patch };
+    if (effectivePatch.kidMode?.enabled && !isProRef.current) {
+      openUpgradeModalRef.current(
+        'Kid Mode with Tamil/English rhymes and parent missions is a Pro feature. Start your 7-day free trial!'
+      );
+      return;
+    }
     if (effectivePatch.avatarStyle !== undefined && effectivePatch.voiceName === undefined) {
       const autoVoice = resolveVoiceForAvatarChange(
         effectivePatch.avatarStyle,
@@ -1110,6 +1220,20 @@ export function App() {
 
   const handleCreateJournal = useCallback(
     async (entry: Omit<JournalEntry, 'id' | 'createdAt' | 'updatedAt'>): Promise<JournalEntry> => {
+      if (!isProRef.current) {
+        if (entry.entryType === 'auto_story' || entry.entryType === 'weekly_highlight') {
+          openUpgradeModalRef.current(
+            'Daily Story weaving and Weekly Highlights are Pro features. Start your 7-day free trial!'
+          );
+          throw new Error('Pro subscription required for story weaving.');
+        }
+        if ((dbRef.current.journalEntries || []).length >= FREE_TIER_LIMITS.maxManualJournalEntries) {
+          openUpgradeModalRef.current(
+            `Free plan includes up to ${FREE_TIER_LIMITS.maxManualJournalEntries} saved Quick Notes. Upgrade to Pro for unlimited Story chapters!`
+          );
+          throw new Error('Free plan Quick Note limit reached.');
+        }
+      }
       const now = new Date().toISOString();
       const saved: JournalEntry = {
         ...entry,
@@ -1501,7 +1625,7 @@ export function App() {
     const current = dbRef.current;
     const payload = {
       exportedAt: new Date().toISOString(),
-      app: 'SIVAM (Anbe - SIVAM)',
+      app: "ANBU'DEN",
       disclaimer:
         'Personal self-logged reflections, life pillars, rhythm tasks, receipts of resilience, and editable memories. Not a clinical record or diagnosis.',
       data: current,
@@ -1510,7 +1634,7 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `anbe-sivam-export-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `anbu-den-export-${getIstIsoDate(0)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1520,8 +1644,8 @@ export function App() {
   const handleExportMarkdown = useCallback(() => {
     const current = dbRef.current;
     const lines: string[] = [
-      `# Anbe — SIVAM Personal Story & Export`,
-      `Exported: ${new Date().toLocaleString()}`,
+      `# ANBU'DEN Personal Story & Export`,
+      `Exported: ${formatIstDateTime(new Date(), { dateStyle: 'medium', timeStyle: 'short' })} IST`,
       `Name: ${current.profile.name || 'Friend'}`,
       '',
       '## Life Pillars',
@@ -1535,7 +1659,7 @@ export function App() {
       '## Living Story & Journal Entries',
       ...current.journalEntries.map(
         (j) =>
-          `### ${j.title} (${j.createdAt.slice(0, 10)})\n${j.moodEmotion ? `_Mood: ${j.moodEmotion}_\n` : ''}${j.content}`
+          `### ${j.title} (${toIstIsoDate(j.createdAt)})\n${j.moodEmotion ? `_Mood: ${j.moodEmotion}_\n` : ''}${j.content}`
       ),
       '',
       '## Receipts of Resilience Vault',
@@ -1556,7 +1680,7 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `anbe-sivam-story-${new Date().toISOString().slice(0, 10)}.md`;
+    a.download = `anbu-den-story-${getIstIsoDate(0)}.md`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1632,6 +1756,13 @@ export function App() {
   // --- Life Pillars CRUD (Core + Custom Pillars + Goals + Steps) ---
   const handleAddPillar = useCallback(
     (input: { name: string; intention: string; focusAreas: string[] }) => {
+      const activePillarsCount = (dbRef.current.pillars || []).filter((p) => !p.archived).length;
+      if (!isProRef.current && activePillarsCount >= FREE_TIER_LIMITS.maxCorePillars) {
+        openUpgradeModalRef.current(
+          "Custom Life Pillars are unlocked with ANBU'DEN Pro. Start your 7-day free trial!"
+        );
+        return;
+      }
       const baseSlug = normalizePillarId(input.name);
       const existingIds = new Set((dbRef.current.pillars || []).map((p) => p.id));
       const id = existingIds.has(baseSlug) ? `${baseSlug}_${Date.now().toString(36).slice(-4)}` : baseSlug;
@@ -1649,6 +1780,10 @@ export function App() {
         ...prev,
         pillars: [...(prev.pillars || DEFAULT_CORE_PILLARS), created],
       }));
+      const uid = authUserRef.current?.uid;
+      if (uid) {
+        void upsertPillarCloud(uid, created);
+      }
     },
     []
   );
@@ -1658,61 +1793,78 @@ export function App() {
       pillarId: string,
       patch: { name?: string; intention?: string; focusAreas?: string[] }
     ) => {
+      let updatedPillar: LifePillar | null = null;
       setDb((prev) => ({
         ...prev,
-        pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) =>
-          p.id === pillarId
-            ? {
-                ...p,
-                name: p.isCore ? p.name : patch.name ? patch.name.slice(0, 48) : p.name,
-                intention: patch.intention !== undefined ? patch.intention.slice(0, 220) : p.intention,
-                focusAreas: patch.focusAreas ?? p.focusAreas,
-              }
-            : p
-        ),
+        pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => {
+          if (p.id !== pillarId) return p;
+          updatedPillar = {
+            ...p,
+            name: p.isCore ? p.name : patch.name ? patch.name.slice(0, 48) : p.name,
+            intention: patch.intention !== undefined ? patch.intention.slice(0, 220) : p.intention,
+            focusAreas: patch.focusAreas ?? p.focusAreas,
+          };
+          return updatedPillar;
+        }),
       }));
+      const uid = authUserRef.current?.uid;
+      if (uid && updatedPillar) {
+        void upsertPillarCloud(uid, updatedPillar);
+      }
     },
     []
   );
 
   const handleToggleArchivePillar = useCallback((pillarId: string) => {
+    let updatedPillar: LifePillar | null = null;
     setDb((prev) => ({
       ...prev,
-      pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) =>
-        p.id === pillarId && !p.isCore ? { ...p, archived: !p.archived } : p
-      ),
+      pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => {
+        if (p.id !== pillarId || p.isCore) return p;
+        updatedPillar = { ...p, archived: !p.archived };
+        return updatedPillar;
+      }),
     }));
+    const uid = authUserRef.current?.uid;
+    if (uid && updatedPillar) {
+      void upsertPillarCloud(uid, updatedPillar);
+    }
   }, []);
 
   const handleAddPillarGoal = useCallback(
     (pillarId: string, title: string, steps?: Array<{ text: string }>, source: 'agentic' | 'manual' = 'manual') => {
       const targetId = normalizePillarId(pillarId);
       const goalId = safeId(`goal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, 'goal');
+      let updatedPillar: LifePillar | null = null;
       setDb((prev) => ({
         ...prev,
-        pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) =>
-          p.id === targetId
-            ? {
-                ...p,
-                goals: [
-                  {
-                    id: goalId,
-                    title: title.trim().slice(0, 140),
-                    completed: false,
-                    steps: steps?.map((s, idx) => ({
-                      id: `${goalId}-s${idx}`,
-                      text: s.text.trim(),
-                      done: false,
-                    })),
-                    source,
-                    createdAt: new Date().toISOString(),
-                  },
-                  ...p.goals,
-                ].slice(0, 5),
-              }
-            : p
-        ),
+        pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => {
+          if (p.id !== targetId) return p;
+          updatedPillar = {
+            ...p,
+            goals: [
+              {
+                id: goalId,
+                title: title.trim().slice(0, 140),
+                completed: false,
+                steps: steps?.map((s, idx) => ({
+                  id: `${goalId}-s${idx}`,
+                  text: s.text.trim(),
+                  done: false,
+                })),
+                source,
+                createdAt: new Date().toISOString(),
+              },
+              ...p.goals,
+            ].slice(0, 5),
+          };
+          return updatedPillar;
+        }),
       }));
+      const uid = authUserRef.current?.uid;
+      if (uid && updatedPillar) {
+        void upsertPillarCloud(uid, updatedPillar);
+      }
       return goalId;
     },
     []
@@ -1724,17 +1876,22 @@ export function App() {
     );
     const targetGoal = targetPillar?.goals.find((g) => g.id === goalId);
     const becomingComplete = Boolean(targetGoal && !targetGoal.completed);
+    let updatedPillar: LifePillar | null = null;
     setDb((prev) => ({
       ...prev,
-      pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) =>
-        p.id === pillarId
-          ? {
-              ...p,
-              goals: p.goals.map((g) => (g.id === goalId ? { ...g, completed: !g.completed } : g)),
-            }
-          : p
-      ),
+      pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => {
+        if (p.id !== pillarId) return p;
+        updatedPillar = {
+          ...p,
+          goals: p.goals.map((g) => (g.id === goalId ? { ...g, completed: !g.completed } : g)),
+        };
+        return updatedPillar;
+      }),
     }));
+    const uid = authUserRef.current?.uid;
+    if (uid && updatedPillar) {
+      void upsertPillarCloud(uid, updatedPillar);
+    }
     if (becomingComplete) {
       triggerCelebration('Goal crushed!');
     }
@@ -1742,26 +1899,31 @@ export function App() {
 
   const handleTogglePillarGoalStep = useCallback(
     (pillarId: string, goalId: string, stepId: string) => {
+      let updatedPillar: LifePillar | null = null;
       setDb((prev) => ({
         ...prev,
-        pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) =>
-          p.id === pillarId
-            ? {
-                ...p,
-                goals: p.goals.map((g) =>
-                  g.id === goalId
-                    ? {
-                        ...g,
-                        steps: (g.steps || []).map((st) =>
-                          st.id === stepId ? { ...st, done: !st.done } : st
-                        ),
-                      }
-                    : g
-                ),
-              }
-            : p
-        ),
+        pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => {
+          if (p.id !== pillarId) return p;
+          updatedPillar = {
+            ...p,
+            goals: p.goals.map((g) =>
+              g.id === goalId
+                ? {
+                    ...g,
+                    steps: (g.steps || []).map((st) =>
+                      st.id === stepId ? { ...st, done: !st.done } : st
+                    ),
+                  }
+                : g
+            ),
+          };
+          return updatedPillar;
+        }),
       }));
+      const uid = authUserRef.current?.uid;
+      if (uid && updatedPillar) {
+        void upsertPillarCloud(uid, updatedPillar);
+      }
     },
     []
   );
@@ -1795,6 +1957,10 @@ export function App() {
         ...prev,
         resilienceReceipts: [receipt, ...(prev.resilienceReceipts || [])].slice(0, 100),
       }));
+      const uid = authUserRef.current?.uid;
+      if (uid) {
+        void createWinCloud(uid, receipt);
+      }
       return receipt;
     },
     []
@@ -1805,6 +1971,10 @@ export function App() {
       ...prev,
       resilienceReceipts: (prev.resilienceReceipts || []).filter((r) => r.id !== id),
     }));
+    const uid = authUserRef.current?.uid;
+    if (uid) {
+      void deleteWinCloud(uid, id);
+    }
   }, []);
 
   const handleCompletePillarGoalByTitle = useCallback(
@@ -1957,7 +2127,19 @@ export function App() {
       pillar: RhythmTask['pillar'] = 'career',
       source: RhythmTask['source'] = 'manual',
       extras?: Partial<Pick<RhythmTask, 'queueStatus' | 'reminderTone' | 'scheduledDay' | 'scheduledTime'>>
-    ): RhythmTask => {
+    ): RhythmTask | null => {
+      const targetQueueStatus = extras?.queueStatus || (source === 'agentic' ? 'pending_review' : 'approved');
+      if (!isProRef.current && targetQueueStatus !== 'pending_review') {
+        const activeCount = (dbRef.current.rhythmTasks || []).filter(
+          (t) => !t.completed && t.queueStatus !== 'pending_review'
+        ).length;
+        if (activeCount >= FREE_TIER_LIMITS.maxActiveQuests) {
+          openUpgradeModalRef.current(
+            `Free plan allows up to ${FREE_TIER_LIMITS.maxActiveQuests} active quests at a time. Start your 7-day free trial for unlimited quests!`
+          );
+          return null;
+        }
+      }
       const task: RhythmTask = {
         id: safeId(`rhythm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, 'rhythm'),
         title: title.trim().slice(0, 120),
@@ -1965,7 +2147,7 @@ export function App() {
         pillar: normalizePillarId(pillar),
         completed: false,
         source,
-        queueStatus: extras?.queueStatus || (source === 'agentic' ? 'pending_review' : 'approved'),
+        queueStatus: targetQueueStatus,
         reminderTone: extras?.reminderTone || 'mom_care',
         scheduledDay: extras?.scheduledDay || 'today',
         scheduledTime: extras?.scheduledTime,
@@ -1976,27 +2158,47 @@ export function App() {
         ...prev,
         rhythmTasks: [task, ...(prev.rhythmTasks || [])],
       }));
+      const uid = authUserRef.current?.uid;
+      if (uid) {
+        void upsertQuestCloud(uid, task);
+      }
       return task;
     },
     []
   );
 
   const handleUpdateRhythmTask = useCallback((id: string, patch: Partial<RhythmTask>) => {
+    let updatedTask: RhythmTask | null = null;
     setDb((prev) => ({
       ...prev,
-      rhythmTasks: (prev.rhythmTasks || []).map((t) =>
-        t.id === id
-          ? {
-              ...t,
-              ...patch,
-              pillar: patch.pillar ? normalizePillarId(patch.pillar) : t.pillar,
-            }
-          : t
-      ),
+      rhythmTasks: (prev.rhythmTasks || []).map((t) => {
+        if (t.id !== id) return t;
+        updatedTask = {
+          ...t,
+          ...patch,
+          pillar: patch.pillar ? normalizePillarId(patch.pillar) : t.pillar,
+        };
+        return updatedTask;
+      }),
     }));
+    const uid = authUserRef.current?.uid;
+    if (uid && updatedTask) {
+      void upsertQuestCloud(uid, updatedTask);
+    }
   }, []);
 
   const handleApproveQueuedTask = useCallback((id: string, patch?: Partial<RhythmTask>) => {
+    if (!isProRef.current) {
+      const activeCount = (dbRef.current.rhythmTasks || []).filter(
+        (t) => !t.completed && t.queueStatus !== 'pending_review'
+      ).length;
+      if (activeCount >= FREE_TIER_LIMITS.maxActiveQuests) {
+        openUpgradeModalRef.current(
+          `Free plan allows up to ${FREE_TIER_LIMITS.maxActiveQuests} active quests at a time. Upgrade to Pro for unlimited quests!`
+        );
+        return;
+      }
+    }
     setDb((prev) => ({
       ...prev,
       rhythmTasks: (prev.rhythmTasks || []).map((t) =>
@@ -2355,7 +2557,7 @@ export function App() {
       setStatusDetail(`Warming up ${query}...`);
 
       try {
-        const res = await fetch('/api/sivam/prepare-song', {
+        const res = await authFetch('/api/sivam/prepare-song', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -2455,6 +2657,10 @@ export function App() {
       ...prev,
       rhythmTasks: (prev.rhythmTasks || []).filter((t) => t.id !== id),
     }));
+    const uid = authUserRef.current?.uid;
+    if (uid) {
+      void deleteQuestCloud(uid, id);
+    }
   }, []);
 
   // Build Tool Context for both live voice & text chat
@@ -2496,6 +2702,7 @@ export function App() {
         onOfferNextStep: handleOfferNextStep,
         onAddRhythmTask: (title, flow, pillar, source, extras) => {
           const created = handleAddRhythmTask(title, flow, pillar, source, extras);
+          if (!created) return null;
           onCapturedAction?.({
             kind: 'quest',
             taskId: created.id,
@@ -2576,19 +2783,21 @@ export function App() {
           }
           return updated;
         },
-        onLogWinReceipt: (input) => {
-          const created = handleAddReceipt({ ...input, source: 'chat' });
-          triggerCelebration('Win saved!');
-          onCapturedAction?.({
-            kind: 'win',
-            taskId: created.id,
-            taskTitle: created.title,
-            pillar: created.pillar,
-            targetPage: 'journal',
-            undone: false,
-          });
-          return created;
-        },
+        onLogWinReceipt: isProRef.current
+          ? (input) => {
+              const created = handleAddReceipt({ ...input, source: 'chat' });
+              triggerCelebration('Win saved!');
+              onCapturedAction?.({
+                kind: 'win',
+                taskId: created.id,
+                taskTitle: created.title,
+                pillar: created.pillar,
+                targetPage: 'journal',
+                undone: false,
+              });
+              return created;
+            }
+          : undefined,
         onStartFocusSprint: (input) => {
           const session = handleCreateFocusSprint(input);
           onCapturedSprint?.(session);
@@ -2813,7 +3022,15 @@ export function App() {
       const effectiveText =
         cleaned || 'Take a look at this photo I shared with you and help me out!';
 
-      const isKidModeNow = Boolean(dbRef.current.settings.kidMode?.enabled);
+      const isKidModeNow = Boolean(isProRef.current && dbRef.current.settings.kidMode?.enabled);
+
+      // Gate "Show Anbu" Image Upload behind Pro before logging or sending to API
+      if (imageAttachment && !isProRef.current) {
+        openUpgradeModalRef.current(
+          '"Show Anbu" camera & image sharing is a Pro feature. Start your 7-day free trial!'
+        );
+        return;
+      }
 
       // Forward image into an active Live Voice session if connected
       if (imageAttachment) {
@@ -3197,10 +3414,33 @@ export function App() {
           blankSlateTurnsLeftRef.current = Math.max(0, blankSlateTurnsLeftRef.current - 1);
         }
 
+        if (typeof result.remainingMessages === 'number' && !isProRef.current) {
+          const rem = result.remainingMessages;
+          setBillingSubscription((prev) => ({
+            ...prev,
+            dailyMessageCount: Math.max(0, FREE_TIER_LIMITS.dailyMessages - rem),
+            lastMessageDate: getTodayUtcDateString(),
+          }));
+        }
+
         chatHistoryRef.current = result.updatedHistory;
         await deliverReply(result.replyText, result.toolsUsed);
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
+        if (err instanceof SivamApiError && err.code === 'UPGRADE_REQUIRED') {
+          if (typeof err.remainingMessages === 'number' && !isProRef.current) {
+            const rem = err.remainingMessages;
+            setBillingSubscription((prev) => ({
+              ...prev,
+              dailyMessageCount: Math.max(0, FREE_TIER_LIMITS.dailyMessages - rem),
+              lastMessageDate: getTodayUtcDateString(),
+            }));
+          }
+          openUpgradeModalRef.current(err.message);
+          setAssistantState('idle');
+          setStatusDetail('');
+          return;
+        }
         // Offline / API fallback: use local pattern extractor so tasks/goals/wins still save seamlessly
         const extracted = detectAutonomousActions(effectiveText, currentDb.pillars);
         if (extracted.task && capturedActions.length === 0) {
@@ -3215,15 +3455,17 @@ export function App() {
               scheduledTime: extracted.task.scheduledTime,
             }
           );
-          capturedActions.push({
-            kind: 'quest',
-            taskId: addedTask.id,
-            taskTitle: addedTask.title,
-            flow: addedTask.flow,
-            pillar: addedTask.pillar,
-            targetPage: 'life',
-            undone: false,
-          });
+          if (addedTask) {
+            capturedActions.push({
+              kind: 'quest',
+              taskId: addedTask.id,
+              taskTitle: addedTask.title,
+              flow: addedTask.flow,
+              pillar: addedTask.pillar,
+              targetPage: 'life',
+              undone: false,
+            });
+          }
         } else if (extracted.pillarFocus && capturedActions.length === 0) {
           const addedPillar = handleAddPillarFocus(
             extracted.pillarFocus.pillar,
@@ -3238,7 +3480,7 @@ export function App() {
             targetPage: 'life',
             undone: false,
           });
-        } else if (extracted.resilienceWin && capturedActions.length === 0) {
+        } else if (isProRef.current && extracted.resilienceWin && capturedActions.length === 0) {
           const savedReceipt = handleAddReceipt({
             title: extracted.resilienceWin.title,
             context: extracted.resilienceWin.content,
@@ -3470,11 +3712,15 @@ export function App() {
       onError: (message) => {
         pushTranscriptMessage({ role: 'system', text: message }, false);
       },
+      onUpgradeRequired: (message) => {
+        setVoiceConnected(false);
+        openUpgradeModalRef.current(message);
+      },
       onSessionNotice: (message) => {
         pushTranscriptMessage({ role: 'system', text: message }, false);
       },
       onCrisisDetected: (transcriptText) => {
-        if (dbRef.current.settings.kidMode?.enabled) return;
+        if (isProRef.current && dbRef.current.settings.kidMode?.enabled) return;
         triggerCrisisRef.current(transcriptText, 'Possible severe distress detected during live voice');
       },
     }, fallbackAudioLevelRef);
@@ -3497,10 +3743,11 @@ export function App() {
 
   // Firebase Authentication & Activation Gate Subscription
   const handleRefreshActivationCodes = useCallback(async () => {
-    if (!isCurrentUserAdmin()) return;
+    const user = authUserRef.current;
+    if (!user || !isCurrentUserAdmin()) return;
     setCodesLoading(true);
     try {
-      const list = await listActivationCodesCloud();
+      const list = await ensureAnbu03AndRevokeLegacyOnceCloud(user.uid);
       setActivationCodes(list);
     } catch (err) {
       console.error('[SIVAM] failed to list activation codes', err);
@@ -3513,8 +3760,12 @@ export function App() {
     if (!isCurrentUserAdmin()) return;
     setUsersLoading(true);
     try {
-      const list = await listAllUsersCloud();
+      const [list, summaries] = await Promise.all([
+        listAllUsersCloud(),
+        fetchAdminBillingSummaryApi().catch(() => ({})),
+      ]);
       setAdminUsers(list);
+      setAdminBillingSummaries(summaries);
     } catch (err) {
       console.error('[SIVAM] failed to list users', err);
     } finally {
@@ -3543,6 +3794,30 @@ export function App() {
             : u
         )
       );
+    },
+    [isCurrentUserAdmin]
+  );
+
+  const handleDeleteUserByAdmin = useCallback(
+    async (targetUid: string, targetEmail: string) => {
+      const user = authUserRef.current;
+      if (!user || !isCurrentUserAdmin()) {
+        throw new Error('Only administrators can delete users.');
+      }
+      if (targetUid === user.uid) {
+        throw new Error('You cannot delete your own account from Admin Access Control.');
+      }
+      if (isAdminEmail(targetEmail)) {
+        throw new Error('The primary admin account cannot be deleted.');
+      }
+      await deleteUserByAdminCloud(targetUid, targetEmail);
+      // Best-effort server cleanup (deletes Firebase Auth user + billing/trial records when Admin IAM creds are configured)
+      void authFetch('/api/admin/delete-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetUid, targetEmail }),
+      }).catch(() => undefined);
+      setAdminUsers((prev) => prev.filter((u) => u.uid !== targetUid));
     },
     [isCurrentUserAdmin]
   );
@@ -3623,13 +3898,16 @@ export function App() {
           mergedProfile.disabled = false;
           mergedProfile.role = redeemRes.role || mergedProfile.role || 'member';
           mergedProfile.activationCodeUsed = redeemRes.code || pending.code;
+          if (redeemRes.billingSubscription) {
+            setBillingSubscription(redeemRes.billingSubscription);
+          }
           if (pending.name) {
             mergedProfile.name = pending.name;
             void updateProfileCloud(user.uid, { name: pending.name }).catch(() => undefined);
           }
           setAuthError(null);
         } else {
-          setAuthError(redeemRes.error || 'Invalid activation code. Please enter a valid 6-digit code below.');
+          setAuthError(redeemRes.error || 'Invalid or revoked activation code.');
         }
       }
 
@@ -3656,14 +3934,33 @@ export function App() {
         profile: mergedProfile,
         settings: mergedSettings,
         userPersona: resolvedPersona,
-        pillars: sameEmailLocal ? local.pillars : createBlankCorePillars(),
-        rhythmTasks: sameEmailLocal ? local.rhythmTasks || [] : [],
+        pillars:
+          cloud.pillars && cloud.pillars.length > 0
+            ? cloud.pillars
+            : sameEmailLocal
+            ? local.pillars
+            : createBlankCorePillars(),
+        rhythmTasks:
+          cloud.rhythmTasks && cloud.rhythmTasks.length > 0
+            ? cloud.rhythmTasks
+            : sameEmailLocal
+            ? local.rhythmTasks || []
+            : [],
         dailyAnchors: sameEmailLocal ? local.dailyAnchors : undefined,
-        resilienceReceipts: sameEmailLocal ? local.resilienceReceipts || [] : [],
+        resilienceReceipts:
+          cloud.resilienceReceipts && cloud.resilienceReceipts.length > 0
+            ? cloud.resilienceReceipts
+            : sameEmailLocal
+            ? local.resilienceReceipts || []
+            : [],
         pillarFocuses: sameEmailLocal ? local.pillarFocuses || [] : [],
         nextSteps: sameEmailLocal ? local.nextSteps || [] : [],
+        vaultMeta: cloud.vaultMeta ?? sivamVault.getMeta() ?? null,
       });
       setDb(merged);
+      if (merged.vaultMeta && !cloud.vaultMeta) {
+        void saveVaultMetadataCloud(user.uid, merged.vaultMeta);
+      }
       setCloudRulesRequired(false);
       setCloudSynced(true);
       cloudSyncedRef.current = true;
@@ -3676,8 +3973,11 @@ export function App() {
         primaryAdmin || (mergedProfile.role === 'admin' && Boolean(mergedProfile.activated) && !mergedProfile.disabled);
       if (effectiveAdmin) {
         void Promise.all([
-          listActivationCodesCloud().then((codes) => setActivationCodes(codes)),
+          ensureAnbu03AndRevokeLegacyOnceCloud(user.uid).then((codes) => setActivationCodes(codes)),
           listAllUsersCloud().then((users) => setAdminUsers(users)),
+          fetchAdminBillingSummaryApi()
+            .then((summaries) => setAdminBillingSummaries(summaries))
+            .catch(() => undefined),
         ]).catch((err) => console.error('[SIVAM] initial admin data load failed', err));
       }
     } catch (err) {
@@ -3725,6 +4025,7 @@ export function App() {
         setCloudRulesRequired(false);
         setActivationCodes([]);
         setAdminUsers([]);
+        setBillingSubscription(getDefaultFreeBillingSubscription());
         setAuthReady(true);
         return;
       }
@@ -3775,6 +4076,70 @@ export function App() {
     });
     return () => unsub();
   }, [authUid, cloudSynced]);
+
+  // Real-time subscription listener + immediate backend billing status hydration
+  useEffect(() => {
+    if (!authUid || !cloudSynced) return;
+    const unsub = subscribeBillingSubscriptionCloud(authUid, (sub) => {
+      setBillingSubscription(sub);
+    });
+    void fetchBillingStatusApi()
+      .then((res) => {
+        setBillingSubscription(res.subscription);
+        setBillingNowTickMs(Date.now());
+        if (res.billingReady) {
+          setBillingReady(res.billingReady);
+        }
+      })
+      .catch(() => undefined);
+    return () => unsub();
+  }, [authUid, cloudSynced]);
+
+  // Auto-revert trial state cleanly as soon as a 3-day trial timestamp expires
+  useEffect(() => {
+    if (!authUid || !cloudSynced || billingSubscription.plan !== 'pro') return;
+    const endIso =
+      billingSubscription.status === 'trialing'
+        ? billingSubscription.trialEndsAt || billingSubscription.currentPeriodEnd
+        : billingSubscription.currentPeriodEnd;
+    if (!endIso) return;
+    const endMs = Date.parse(endIso);
+    if (!Number.isFinite(endMs)) return;
+    const delayMs = endMs - Date.now();
+    if (delayMs <= 0) {
+      setBillingNowTickMs(Date.now());
+      return;
+    }
+    const clampedDelay = Math.min(delayMs + 400, 2_147_483_000);
+    const timer = window.setTimeout(() => {
+      setBillingNowTickMs(Date.now());
+      void fetchBillingStatusApi()
+        .then((res) => setBillingSubscription(res.subscription))
+        .catch(() => undefined);
+    }, clampedDelay);
+    return () => window.clearTimeout(timer);
+  }, [
+    authUid,
+    cloudSynced,
+    billingSubscription.plan,
+    billingSubscription.status,
+    billingSubscription.trialEndsAt,
+    billingSubscription.currentPeriodEnd,
+  ]);
+
+  const isAppReady = authReady && (!authUser || cloudLoaded);
+
+  useEffect(() => {
+    if (!authUser || cloudLoaded) {
+      setReinitSkipped(false);
+    }
+  }, [authUser, cloudLoaded]);
+
+  useEffect(() => {
+    if (introDone && authUser && !cloudLoaded && !reinitSkipped) {
+      setSyncSplashActive(true);
+    }
+  }, [introDone, authUser, cloudLoaded, reinitSkipped]);
 
   // Real-time 404 Maintenance Mode listener so Admins can instantly toggle maintenance for all non-admin users
   useEffect(() => {
@@ -3910,6 +4275,14 @@ export function App() {
       setAuthError(null);
       const grantedRole = res.role || 'member';
       const isNowActivated = !res.pendingApproval;
+      if (res.billingSubscription) {
+        setBillingSubscription(res.billingSubscription);
+        setBillingNowTickMs(Date.now());
+      } else {
+        void fetchBillingStatusApi()
+          .then((statusRes) => setBillingSubscription(statusRes.subscription))
+          .catch(() => undefined);
+      }
       setDb((prev) => ({
         ...prev,
         profile: {
@@ -3922,13 +4295,42 @@ export function App() {
       }));
       if (isNowActivated && grantedRole === 'admin') {
         void Promise.all([
-          listActivationCodesCloud().then((codes) => setActivationCodes(codes)),
+          ensureAnbu03AndRevokeLegacyOnceCloud(user.uid).then((codes) => setActivationCodes(codes)),
           listAllUsersCloud().then((users) => setAdminUsers(users)),
+          fetchAdminBillingSummaryApi()
+            .then((summaries) => setAdminBillingSummaries(summaries))
+            .catch(() => undefined),
         ]).catch(() => undefined);
       }
     }
     return res;
   };
+
+  const handleRedeemBillingCodeInSettings = useCallback(async (rawCode: string) => {
+    const user = authUserRef.current;
+    if (!user) {
+      return { ok: false, error: 'Please sign in first.' };
+    }
+    const clean = rawCode.trim().toUpperCase();
+    const res = await redeemBillingCodeApi(clean);
+    if (res.ok && res.subscription) {
+      setBillingSubscription(res.subscription);
+      setBillingNowTickMs(Date.now());
+      if (res.grantedRole === 'admin') {
+        setDb((prev) => ({
+          ...prev,
+          profile: {
+            ...prev.profile,
+            role: 'admin',
+            activated: true,
+            disabled: false,
+            activationCodeUsed: clean,
+          },
+        }));
+      }
+    }
+    return res;
+  }, []);
 
   const handlePasswordReset = async (email: string) => {
     setAuthError(null);
@@ -3959,6 +4361,7 @@ export function App() {
     chatHistoryRef.current = [];
     setActivationCodes([]);
     setAdminUsers([]);
+    setAdminBillingSummaries({});
     setCloudSynced(false);
     cloudSyncedRef.current = false;
     setCloudRulesRequired(false);
@@ -3986,6 +4389,7 @@ export function App() {
       label: string;
       maxUses: number;
       grantsRole?: 'member' | 'admin';
+      durationDays?: number | null;
     }) => {
       const user = authUserRef.current;
       if (!user || !isCurrentUserAdmin()) {
@@ -3997,6 +4401,7 @@ export function App() {
         label: input.label,
         maxUses: input.maxUses,
         grantsRole: input.grantsRole || 'member',
+        durationDays: input.durationDays,
       });
       setActivationCodes((prev) => [
         created,
@@ -4019,11 +4424,69 @@ export function App() {
     setActivationCodes((prev) => prev.filter((c) => c.code !== code));
   }, []);
 
+  const handleRevokeOtherActivationCodes = useCallback(async () => {
+    const user = authUserRef.current;
+    if (!user || !isCurrentUserAdmin()) {
+      throw new Error('Only administrators can revoke activation codes.');
+    }
+    const updated = await revokeOtherActivationCodesCloud(user.uid, [TRIAL_3DAY_ACTIVATION_CODE]);
+    setActivationCodes(updated);
+  }, [isCurrentUserAdmin]);
+
+  const handleGrantThreeDayTrial = useCallback(
+    async (targetUid: string, targetEmail: string) => {
+      if (!isCurrentUserAdmin()) {
+        throw new Error('Only administrators can grant 3-day trial access.');
+      }
+      const res = await adminGrantTrialApi({
+        targetUid,
+        targetEmail,
+        days: 3,
+        code: TRIAL_3DAY_ACTIVATION_CODE,
+      });
+      await updateUserAccessCloud(targetUid, {
+        activated: true,
+        disabled: false,
+        activationCodeUsed: TRIAL_3DAY_ACTIVATION_CODE,
+      }).catch(() => undefined);
+      setAdminUsers((prev) =>
+        prev.map((u) =>
+          u.uid === targetUid
+            ? {
+                ...u,
+                activated: true,
+                disabled: false,
+                activationCodeUsed: u.activationCodeUsed || TRIAL_3DAY_ACTIVATION_CODE,
+              }
+            : u
+        )
+      );
+      setAdminBillingSummaries((prev) => ({
+        ...prev,
+        [targetUid]: {
+          plan: res.subscription.plan,
+          status: res.subscription.status,
+          promoCode: res.subscription.promoCode || TRIAL_3DAY_ACTIVATION_CODE,
+          trialEndsAt: res.trialEndsAt || res.subscription.trialEndsAt,
+          currentPeriodEnd: res.subscription.currentPeriodEnd,
+          effectiveIsPro: true,
+        },
+      }));
+    },
+    [isCurrentUserAdmin]
+  );
+
   // Voice Controls
   const handleStartVoice = async () => {
     clearAmnesiaSequence();
     stopLectureMode();
     stopSongMode();
+    if (!isProRef.current) {
+      openUpgradeModalRef.current(
+        'Live Streaming Voice is a Pro feature. Start your 7-day free trial to talk live with Anbu!'
+      );
+      return;
+    }
     const currentDb = dbRef.current;
     if (!voiceRef.current) return;
     voiceRef.current.unlockAudio();
@@ -4051,7 +4514,7 @@ export function App() {
       voiceName: normalizeVoiceName(currentDb.settings.voiceName),
       speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
       micInputMode: currentDb.settings.micInputMode || 'auto',
-      kidMode: Boolean(currentDb.settings.kidMode?.enabled),
+      kidMode: Boolean(isProRef.current && currentDb.settings.kidMode?.enabled),
     });
     setVoiceConnected(result !== 'failed');
   };
@@ -4226,91 +4689,143 @@ export function App() {
   );
   isPendingAdminApprovalRef.current = isPendingAdminApproval;
 
-  // 1. Calm branded loading screen while checking auth & workspace activation
-  if (!authReady || (authUser && !cloudLoaded)) {
+  const showColdSplash = !introDone;
+  const showSyncSplash = introDone && syncSplashActive;
+  const splashOverlay = showColdSplash ? (
+    <SivamSplashLoader
+      key="cold-launch"
+      initialStage="portal"
+      isAppReady={isAppReady}
+      loadingCaption={authUser && !cloudLoaded ? 'Waking up Anbu...' : 'Preparing your space...'}
+      onComplete={() => {
+        setIntroDone(true);
+        if (authUser && !cloudLoaded) {
+          setReinitSkipped(true);
+        }
+      }}
+    />
+  ) : showSyncSplash ? (
+    <SivamSplashLoader
+      key="cloud-sync"
+      initialStage="plunge"
+      isAppReady={isAppReady}
+      loadingCaption="Waking up Anbu..."
+      onComplete={() => {
+        setSyncSplashActive(false);
+        if (!isAppReady) {
+          setReinitSkipped(true);
+        }
+      }}
+    />
+  ) : null;
+
+  // 1. Calm fallback if splash was skipped while auth/cloud workspace is still finishing up
+  if (!isAppReady) {
     return (
-      <div className="min-h-screen sivam-shell-bg flex flex-col items-center justify-center p-6 text-sanctuary-light">
-        <SivamBrandMark size={48} />
-        <p className="mt-4 text-sm font-extrabold tracking-[0.2em]">ANBE SIVAM</p>
-        <p className="mt-1.5 text-xs text-[#C8DCD9]">Preparing your space...</p>
-      </div>
+      <>
+        <div className="min-h-screen sivam-shell-bg flex flex-col items-center justify-center p-6 text-sanctuary-light">
+          <SivamBrandMark size={48} />
+          <p className="mt-4 text-sm font-extrabold tracking-[0.2em]">{"ANBU'DEN"}</p>
+          <p className="mt-1.5 text-xs text-[#C8DCD9]">Waking up Anbu...</p>
+        </div>
+        {splashOverlay}
+      </>
     );
   }
 
   // 2. Full-screen Login / Sign Up Gate (with 6-digit Activation Code on Sign Up)
   if (!authUser) {
     return (
-      <SivamLoginGate
-        onGoogleSignIn={handleGoogleSignIn}
-        onEmailSignIn={handleEmailSignIn}
-        onEmailSignUp={handleEmailSignUp}
-        onPasswordReset={handlePasswordReset}
-        authError={authError}
-        authNotice={authNotice}
-        busy={authBusy}
-      />
+      <>
+        <SivamLoginGate
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onPasswordReset={handlePasswordReset}
+          authError={authError}
+          authNotice={authNotice}
+          busy={authBusy}
+        />
+        {splashOverlay}
+      </>
     );
   }
 
   // 2B. Guided Firestore Rules setup screen if the manual Firebase database denies reads
   if (cloudRulesRequired) {
     return (
-      <FirestoreRulesSetupGate
-        userEmail={authUser.email || db.profile.email || ''}
-        projectId={FIREBASE_PROJECT_ID}
-        databaseId={FIRESTORE_DATABASE_ID}
-        rulesText={firestoreRulesText}
-        retrying={retryingCloud}
-        onRetry={handleRetryCloudConnection}
-        onSignOut={handleSignOut}
-      />
+      <>
+        <FirestoreRulesSetupGate
+          userEmail={authUser.email || db.profile.email || ''}
+          projectId={FIREBASE_PROJECT_ID}
+          databaseId={FIRESTORE_DATABASE_ID}
+          rulesText={firestoreRulesText}
+          retrying={retryingCloud}
+          onRetry={handleRetryCloudConnection}
+          onSignOut={handleSignOut}
+        />
+        {splashOverlay}
+      </>
     );
   }
 
   // 2C. Full-screen 404 Maintenance Mode for all non-admin users (and Admin live preview)
   if (cloudSynced && maintenanceMode.enabled && !isUserAdmin) {
     return (
-      <Maintenance404Screen
-        message={maintenanceMode.message}
-        onSignOut={handleSignOut}
-      />
+      <>
+        <Maintenance404Screen
+          message={maintenanceMode.message}
+          onSignOut={handleSignOut}
+        />
+        {splashOverlay}
+      </>
     );
   }
   if (isUserAdmin && previewing404) {
     return (
-      <Maintenance404Screen
-        message={maintenanceMode.message}
-        isPreview
-        onExitPreview={() => setPreviewing404(false)}
-      />
+      <>
+        <Maintenance404Screen
+          message={maintenanceMode.message}
+          isPreview
+          onExitPreview={() => setPreviewing404(false)}
+        />
+        {splashOverlay}
+      </>
     );
   }
 
   // 3. Full-screen Access Disabled Gate when an Admin has disabled this user
   if (isUserDisabled) {
     return (
-      <AccountDisabledGate
-        userEmail={authUser.email || db.profile.email || ''}
-        userName={db.profile.name || authUser.displayName || 'Friend'}
-        onSignOut={handleSignOut}
-      />
+      <>
+        <AccountDisabledGate
+          userEmail={authUser.email || db.profile.email || ''}
+          userName={db.profile.name || authUser.displayName || 'Friend'}
+          onSignOut={handleSignOut}
+        />
+        {splashOverlay}
+      </>
     );
   }
 
   // 4. Full-screen Activation Code Gate for signed-in accounts not yet activated (ANBU00 access requests enter portal preview)
   if (!isUserActivated && !isPendingAdminApproval) {
     return (
-      <ActivationCodeGate
-        userEmail={authUser.email || db.profile.email || ''}
-        userName={db.profile.name || authUser.displayName || 'Friend'}
-        onRedeemCode={handleRedeemActivationCode}
-        onSignOut={handleSignOut}
-        initialError={authError}
-      />
+      <>
+        <ActivationCodeGate
+          userEmail={authUser.email || db.profile.email || ''}
+          userName={db.profile.name || authUser.displayName || 'Friend'}
+          onRedeemCode={handleRedeemActivationCode}
+          onSignOut={handleSignOut}
+          initialError={authError}
+        />
+        {splashOverlay}
+      </>
     );
   }
 
   return (
+    <>
     <div className="fixed inset-0 h-dvh w-full sivam-shell-bg flex flex-col md:flex-row md:p-3 md:gap-3 overflow-hidden">
       {/* DESKTOP LEFT NAVIGATION RAIL — HerbaRAJ-Inspired Floating Rounded Sidebar (Coastal Calm) */}
       <aside className="hidden md:flex w-60 shrink-0 sivam-nav-rail rounded-3xl border border-sanctuary-mist/15 flex-col justify-between p-4 text-sanctuary-light">
@@ -4321,10 +4836,10 @@ export function App() {
               <SivamBrandMark size={34} />
               <div className="min-w-0">
                 <p className="text-sm font-extrabold tracking-[0.12em] text-sanctuary-light truncate">
-                  ANBE SIVAM
+                  {"ANBU'DEN"}
                 </p>
                 <p className="text-[11px] text-sanctuary-mist/80 truncate">
-                  Anb · Your Best Friend
+                  Anbu · Your Cozy Best Friend
                 </p>
               </div>
             </div>
@@ -4379,20 +4894,45 @@ export function App() {
               <p className="text-xs font-bold text-sanctuary-light truncate">
                 {db.profile.name || authUser.displayName || 'Friend'}
               </p>
-              {isUserAdmin && (
-                <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-sanctuary-mist/20 text-sanctuary-dew shrink-0">
-                  Admin
-                </span>
-              )}
+              <div className="flex items-center gap-1 shrink-0">
+                {effectiveIsPro ? (
+                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-amber-400/25 border border-amber-300/40 text-amber-200 shrink-0">
+                    <Crown className="w-2.5 h-2.5" />
+                    <span>{billingSubscription.status === 'trialing' ? 'Trial' : 'PRO'}</span>
+                  </span>
+                ) : (
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-white/10 text-sanctuary-mist shrink-0">
+                    Free
+                  </span>
+                )}
+                {isUserAdmin && (
+                  <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-sanctuary-mist/20 text-sanctuary-dew shrink-0">
+                    Admin
+                  </span>
+                )}
+              </div>
             </div>
             <p className="text-[11px] text-sanctuary-mist/75 truncate mt-0.5">
-              {authUser.email || 'Anbe — SIVAM'}
+              {authUser.email || "ANBU'DEN"}
             </p>
             <p className="text-[10px] text-sanctuary-dew/85 mt-1.5 inline-flex items-center gap-1">
               <Cloud className="w-3 h-3 shrink-0" />
               <span>Cloud sync active</span>
             </p>
           </button>
+
+          {!effectiveIsPro && (
+            <button
+              type="button"
+              onClick={() =>
+                openUpgradeModal("Start your 7-day free trial of ANBU'DEN Pro.")
+              }
+              className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/35 px-3 py-2 text-xs font-bold text-amber-100 transition cursor-pointer"
+            >
+              <Crown className="w-3.5 h-3.5 text-amber-300" />
+              <span>Upgrade to Pro</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -4411,8 +4951,25 @@ export function App() {
           <div className="flex items-center gap-2 min-w-0">
             <SivamBrandMark size={26} />
             <span className="text-xs font-extrabold tracking-[0.14em] text-sanctuary-light whitespace-nowrap">
-              ANBE SIVAM
+              {"ANBU'DEN"}
             </span>
+            {effectiveIsPro ? (
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-400/25 border border-amber-300/40 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-200 shrink-0">
+                <Crown className="w-2.5 h-2.5" />
+                <span>PRO</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  openUpgradeModal("Start your 7-day free trial of ANBU'DEN Pro.")
+                }
+                className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 border border-amber-300/35 px-2 py-0.5 text-[10px] font-bold text-amber-100 cursor-pointer shrink-0"
+              >
+                <Crown className="w-2.5 h-2.5 text-amber-300" />
+                <span>Pro</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -4473,7 +5030,7 @@ export function App() {
         <div className="flex-1 min-h-0 overflow-hidden">
         {activePage === 'home' && (
           <CompanionHomePage
-            db={db}
+            db={effectiveDb}
             mode={mode}
             onChangeMode={handleChangeMode}
             assistantState={assistantState}
@@ -4591,13 +5148,17 @@ export function App() {
               await handleLogMood(entry);
             }}
             onSaveMessageToJournal={async (text) => {
-              await handleCreateJournal({
-                title: 'Saved Reflection',
-                content: text,
-                moodEmotion: db.moodCheckIns[0]?.emotion ?? null,
-                moodIntensity: db.moodCheckIns[0]?.intensity ?? null,
-                followUpQuestions: ['What part of this feels most important to remember right now?'],
-              });
+              try {
+                await handleCreateJournal({
+                  title: 'Saved Reflection',
+                  content: text,
+                  moodEmotion: db.moodCheckIns[0]?.emotion ?? null,
+                  moodIntensity: db.moodCheckIns[0]?.intensity ?? null,
+                  followUpQuestions: ['What part of this feels most important to remember right now?'],
+                });
+              } catch {
+                // Upgrade modal is opened automatically by handleCreateJournal if limit reached
+              }
             }}
             onCreateCustomStep={(title, detail) => {
               handleOfferNextStep({ title, detail });
@@ -4638,6 +5199,9 @@ export function App() {
             hasTempPhotosInChat={db.messages.some((m) => Boolean(m.imagePreviewUrl))}
             isPendingApproval={isPendingAdminApproval}
             onRedeemActivationCode={handleRedeemActivationCode}
+            isPro={effectiveIsPro}
+            remainingMessages={remainingFreeMessages}
+            onRequireUpgrade={openUpgradeModal}
           />
         )}
 
@@ -4669,6 +5233,8 @@ export function App() {
                 onAddAnchor={handleAddDailyAnchor}
                 onToggleAnchorDate={handleToggleAnchorDate}
                 onDeleteAnchor={handleDeleteDailyAnchor}
+                isPro={effectiveIsPro}
+                onRequireUpgrade={openUpgradeModal}
               />
             </div>
           </div>
@@ -4690,6 +5256,8 @@ export function App() {
                 onDeleteMemory={handleDeleteMemory}
                 onUpdateUserPersona={handleReplaceUserPersona}
                 onTriggerCrisis={triggerCrisisIntervention}
+                isPro={effectiveIsPro}
+                onRequireUpgrade={openUpgradeModal}
               />
             </div>
           </div>
@@ -4741,15 +5309,19 @@ export function App() {
               currentUid={authUser.uid}
               userEmail={authUser.email || db.profile.email}
               adminUsers={adminUsers}
+              adminBillingSummaries={adminBillingSummaries}
               usersLoading={usersLoading}
               onRefreshUsers={handleRefreshUsers}
               onUpdateUserAccess={handleUpdateUserAccess}
+              onGrantThreeDayTrial={handleGrantThreeDayTrial}
+              onDeleteUser={handleDeleteUserByAdmin}
               activationCodes={activationCodes}
               codesLoading={codesLoading}
               onRefreshActivationCodes={handleRefreshActivationCodes}
               onCreateActivationCode={handleCreateActivationCode}
               onToggleActivationCode={handleToggleActivationCode}
               onDeleteActivationCode={handleDeleteActivationCode}
+              onRevokeOtherActivationCodes={handleRevokeOtherActivationCodes}
               maintenanceMode={maintenanceMode}
               onUpdateMaintenanceMode={handleUpdateMaintenanceMode}
               onPreview404={() => setPreviewing404(true)}
@@ -4780,6 +5352,50 @@ export function App() {
                 setCrisisActive(true);
               }}
               onNavigate={setActivePage}
+              vaultUnlocked={vaultState.unlocked}
+              vaultMode={vaultState.mode}
+              onConfigurePrivacyPassphrase={async (passphrase) => {
+                const uid = authUserRef.current?.uid || 'local_workspace';
+                const { meta, nextKey } = await sivamVault.configurePassphrase(uid, passphrase);
+                const nextDb: SivamDatabase = { ...dbRef.current, vaultMeta: meta };
+                setDb(nextDb);
+                await saveLocalSivamWorkspaceAsync(nextDb, nextKey);
+                if (authUserRef.current?.uid) {
+                  await syncEncryptedWorkspaceSnapshotCloud(authUserRef.current.uid, nextDb);
+                }
+              }}
+              onUnlockPrivacyVault={async (passphrase) => {
+                const uid = authUserRef.current?.uid || 'local_workspace';
+                const res = await sivamVault.unlockWithPassphrase(
+                  uid,
+                  passphrase,
+                  dbRef.current.vaultMeta ?? null
+                );
+                if (!res.ok) return res;
+                if (authUserRef.current?.uid && authUserRef.current.email) {
+                  const reloaded = await loadSivamWorkspaceCloud({
+                    uid: authUserRef.current.uid,
+                    email: authUserRef.current.email,
+                    displayName: authUserRef.current.displayName || '',
+                  });
+                  setDb((prev) => ensureWelcomeGreeting({ ...prev, ...reloaded }));
+                } else {
+                  const { db: decrypted } = await loadLocalSivamWorkspaceAsync(uid);
+                  setDb(ensureWelcomeGreeting(decrypted));
+                }
+                return { ok: true };
+              }}
+              onLockPrivacyVault={() => {
+                sivamVault.lock();
+              }}
+              subscription={billingSubscription}
+              isPro={effectiveIsPro}
+              onOpenUpgrade={openUpgradeModal}
+              onSubscriptionChange={(nextSub) => {
+                setBillingSubscription(nextSub);
+                setBillingNowTickMs(Date.now());
+              }}
+              onRedeemBillingCode={handleRedeemBillingCodeInSettings}
             />
           </div>
         )}
@@ -4905,8 +5521,26 @@ export function App() {
         }}
       />
 
+      <ProUpgradeModal
+        open={upgradeModal.open}
+        reason={upgradeModal.reason}
+        subscription={billingSubscription}
+        billingReady={billingReady}
+        userName={db.profile.name || authUser.displayName || undefined}
+        userEmail={authUser.email || db.profile.email || undefined}
+        onClose={() => setUpgradeModal({ open: false, reason: null })}
+        onSubscribed={(nextSub) => {
+          setBillingSubscription(nextSub);
+          setNudgeToast({
+            text: "Welcome to ANBU'DEN Pro! All features are unlocked.",
+          });
+        }}
+      />
+
       <OfflineIndicator />
     </div>
+    {splashOverlay}
+    </>
   );
 }
 

@@ -27,7 +27,10 @@ import {
   Star,
   BookMarked,
   Trash2,
+  Crown,
+  Lock,
 } from 'lucide-react';
+import { formatIstTime, getIstHour } from '../utils/istTime';
 import type {
   AgenticActionNotice,
   AssistantState,
@@ -166,10 +169,13 @@ export interface CompanionHomePageProps {
   hasTempPhotosInChat?: boolean;
   isPendingApproval?: boolean;
   onRedeemActivationCode?: (code: string) => Promise<{ ok: boolean; error?: string }>;
+  isPro?: boolean;
+  remainingMessages?: number;
+  onRequireUpgrade?: (reason?: string) => void;
 }
 
 function getBestFriendGreeting(displayName: string): { headline: string; subtitle: string } {
-  const hour = new Date().getHours();
+  const hour = getIstHour();
   if (hour < 12) {
     return {
       headline: `Morning, ${displayName}!`,
@@ -316,6 +322,9 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   hasTempPhotosInChat = false,
   isPendingApproval = false,
   onRedeemActivationCode,
+  isPro = false,
+  remainingMessages,
+  onRequireUpgrade,
 }) => {
   const [inputText, setInputText] = useState('');
   const [attachedImage, setAttachedImage] = useState<ChatImageAttachment | null>(null);
@@ -420,6 +429,12 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (!isPro) {
+      onRequireUpgrade?.(
+        'Photo sharing ("Show Anbu") is a Pro feature. Start your 7-day free trial to share photos!'
+      );
+      return;
+    }
     setImageError(null);
     try {
       const prepared = await prepareImageAttachment(file);
@@ -439,6 +454,12 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         const file = item.getAsFile();
         if (!file) continue;
         e.preventDefault();
+        if (!isPro) {
+          onRequireUpgrade?.(
+            'Photo sharing ("Show Anbu") is a Pro feature. Start your 7-day free trial to share photos!'
+          );
+          return;
+        }
         setImageError(null);
         try {
           const prepared = await prepareImageAttachment(file);
@@ -1333,10 +1354,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                       >
                         <span>
                           {isUser ? displayName : isSystem ? 'Notice' : 'Anbu · AI'} ·{' '}
-                          {new Date(entry.timestamp).toLocaleTimeString([], {
-                            hour: 'numeric',
-                            minute: '2-digit',
-                          })}
+                          {formatIstTime(entry.timestamp)}
                         </span>
                         {isUser && onSaveMessageToJournal && entry.text.length >= 16 && (
                           <button
@@ -1496,6 +1514,31 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           </div>
         )}
 
+        {/* Subtle Remaining Free Messages Counter when <= 5 left */}
+        {!isPro && typeof remainingMessages === 'number' && remainingMessages >= 0 && remainingMessages <= 5 && (
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-amber-500/12 border border-amber-300/30 px-3 py-1.5 text-[11px] text-amber-100">
+            <span className="font-medium">
+              {remainingMessages === 0
+                ? 'Daily free limit reached (0 of 10 messages left today).'
+                : `${remainingMessages} free ${remainingMessages === 1 ? 'message' : 'messages'} left today.`}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onRequireUpgrade?.(
+                  remainingMessages === 0
+                    ? 'You have used all 10 free messages today. Start your 7-day free Pro trial for unlimited chats!'
+                    : 'Upgrade to Pro with a 7-day free trial for unlimited daily chats with Anbu!'
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 px-2 py-0.5 font-bold text-amber-100 transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <Crown className="w-3 h-3 text-amber-300" />
+              <span>Unlock Unlimited</span>
+            </button>
+          </div>
+        )}
+
         {/* Row 1: Quick-Pulse Prompt Chips with Scroll Chevrons (hides on mobile when a stage window is open so it fits cleanly) */}
         <div
           className={`items-center gap-1.5 sm:gap-2 ${
@@ -1572,13 +1615,25 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           <div ref={mediaMenuRef} className="relative shrink-0">
             <button
               type="button"
-              onClick={() => setMediaMenuOpen((open) => !open)}
+              onClick={() => {
+                if (!isPro) {
+                  onRequireUpgrade?.(
+                    'Camera & photo sharing ("Show Anbu") is a Pro feature. Start your 7-day free trial!'
+                  );
+                  return;
+                }
+                setMediaMenuOpen((open) => !open);
+              }}
               disabled={isBusy}
               aria-expanded={mediaMenuOpen}
               aria-haspopup="menu"
               aria-label="Show Anbu — Camera or Add Photo"
-              title="Show Anbu — Snap live camera or upload photo/screenshot (temp memory only)"
-              className={`inline-flex items-center justify-center rounded-xl h-10 w-10 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
+              title={
+                isPro
+                  ? 'Show Anbu — Snap live camera or upload photo/screenshot (temp memory only)'
+                  : 'Show Anbu — Pro feature (7-day free trial)'
+              }
+              className={`relative inline-flex items-center justify-center rounded-xl h-10 w-10 border transition cursor-pointer shrink-0 disabled:opacity-45 ${
                 cameraModalOpen || cameraActive
                   ? 'bg-red-500/25 border-red-300/70 text-red-100'
                   : attachedImage || mediaMenuOpen
@@ -1587,6 +1642,9 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               }`}
             >
               <Camera className="w-4 h-4" />
+              {!isPro && (
+                <Lock className="w-2.5 h-2.5 text-amber-300 absolute top-1 right-1" />
+              )}
             </button>
 
             {mediaMenuOpen && (
@@ -1699,14 +1757,30 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (!isPro) {
+                  onRequireUpgrade?.(
+                    'Live Streaming Voice is a Pro feature. Start your 7-day free trial to talk live with Anbu!'
+                  );
+                  return;
+                }
                 setAvatarPaused(false);
                 onStartVoice();
               }}
               aria-label="Start live voice"
+              title={
+                isPro
+                  ? 'Start Live Streaming Voice with Anbu'
+                  : 'Live Streaming Voice — Pro feature (7-day free trial)'
+              }
               className="inline-flex items-center justify-center gap-1.5 rounded-xl sivam-primary-btn text-sanctuary-deep h-10 w-10 sm:h-auto sm:w-auto sm:px-4 sm:py-2.5 text-xs sm:text-sm font-bold hover:opacity-95 transition cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <Mic className="w-4 h-4" />
+              {isPro ? <Mic className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">Start Voice</span>
+              {!isPro && (
+                <span className="hidden sm:inline rounded-md bg-sanctuary-deep/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+                  Pro
+                </span>
+              )}
             </button>
           ) : (
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">

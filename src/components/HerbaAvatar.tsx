@@ -1541,7 +1541,7 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
           ref={canvasRef}
           style={{ width: fittedSize, height: fittedSize + 32 }}
           className="block select-none shrink-0"
-          aria-label={`Anbe - SIVAM companion avatar, status ${state}`}
+          aria-label={`ANBU'DEN companion avatar, status ${state}`}
         />
       </div>
     );
@@ -1552,7 +1552,7 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
       ref={canvasRef}
       style={{ width: size, height: size + 32 }}
       className={`block select-none ${className}`}
-      aria-label={`Anbe - SIVAM companion avatar, status ${state}`}
+      aria-label={`ANBU'DEN companion avatar, status ${state}`}
     />
   );
 };

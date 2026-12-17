@@ -20,22 +20,26 @@ import {
   Trophy,
   UserCheck,
   X,
+  Crown,
 } from 'lucide-react';
-import type {
-  JournalEntry,
-  LifePillar,
-  MemoryCategory,
-  MoodEmotion,
-  SivamDatabase,
-  StoryMoodStamp,
-  UserPersonaFile,
-  UserPersonaSection,
+import {
+  FREE_TIER_LIMITS,
+  type JournalEntry,
+  type LifePillar,
+  type MemoryCategory,
+  type MoodEmotion,
+  type SivamDatabase,
+  type StoryMoodStamp,
+  type UserPersonaFile,
+  type UserPersonaSection,
 } from '../types';
+import { formatIstDate, toIstIsoDate } from '../utils/istTime';
 import { createEmptyUserPersona, normalizeUserPersona } from '../services/localWorkspace';
 import {
   requestJournalFollowUps,
   requestWeaveDailyStory,
   requestWeeklyHighlight,
+  SivamApiError,
   type WeeklyHighlightResult,
 } from '../services/sivamBrain';
 import { evaluateCrisisSafety } from '../services/crisisController';
@@ -77,6 +81,8 @@ export interface JournalPageProps {
   onDeleteMemory: (id: string) => Promise<void>;
   onUpdateUserPersona?: (next: UserPersonaFile) => Promise<UserPersonaFile>;
   onTriggerCrisis: (sourceText: string, reason?: string | null) => void;
+  isPro?: boolean;
+  onRequireUpgrade?: (reason?: string) => void;
 }
 
 type StoryTab = 'journal' | 'wins' | 'persona';
@@ -123,22 +129,15 @@ const SPARK_PROMPTS: string[] = [
 const autoWeaveAttemptedDates = new Set<string>();
 
 function formatShortDate(isoOrDate: string): string {
-  const parsed = new Date(isoOrDate.length === 10 ? `${isoOrDate}T12:00:00` : isoOrDate);
-  if (Number.isNaN(parsed.getTime())) return isoOrDate;
-  return parsed.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-  });
+  return formatIstDate(isoOrDate, { month: 'short', day: 'numeric' }, 'en-US');
 }
 
 function formatTimelineDate(iso: string): string {
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'short',
-    day: 'numeric',
-  });
+  return formatIstDate(
+    iso,
+    { weekday: 'long', month: 'short', day: 'numeric' },
+    'en-US'
+  );
 }
 
 function deriveStampFromMood(emotion?: MoodEmotion | null): StoryMoodStamp | null {
@@ -166,6 +165,8 @@ export const JournalPage: React.FC<JournalPageProps> = ({
   onDeleteMemory,
   onUpdateUserPersona,
   onTriggerCrisis,
+  isPro = false,
+  onRequireUpgrade,
 }) => {
   const [activeTab, setActiveTab] = useState<StoryTab>('journal');
 
@@ -182,6 +183,11 @@ export const JournalPage: React.FC<JournalPageProps> = ({
 
   const wins = useMemo(() => db.resilienceReceipts || [], [db.resilienceReceipts]);
 
+  const savedEntryCount = useMemo(
+    () => db.journalEntries.filter((e) => e.entryType !== 'receipt').length,
+    [db.journalEntries]
+  );
+
   const storyChapters = useMemo(
     () => db.journalEntries.filter((e) => e.entryType === 'auto_story'),
     [db.journalEntries]
@@ -197,11 +203,18 @@ export const JournalPage: React.FC<JournalPageProps> = ({
 
   const todayStarred = useMemo(() => {
     const todayIso = getTodayIsoDate(0);
-    return starredDayEntries.some((e) => e.createdAt.slice(0, 10) === todayIso);
+    return starredDayEntries.some((e) => toIstIsoDate(e.createdAt) === todayIso);
   }, [starredDayEntries]);
 
-  // --- Tab 1: Rich 3-Mode Composer (Star Happy Moment | Hard Learning | Quick Note) ---
-  const [composerMode, setComposerMode] = useState<ComposerMode>('happy_moment');
+  // --- Tab 1: Rich 3-Mode Composer (Free: Manual Quick Notes only; Pro: Star Happy Moment | Hard Learning | Quick Note) ---
+  const [composerMode, setComposerMode] = useState<ComposerMode>(
+    isPro ? 'happy_moment' : 'freeform'
+  );
+  useEffect(() => {
+    if (!isPro && composerMode !== 'freeform') {
+      setComposerMode('freeform');
+    }
+  }, [isPro, composerMode]);
   const [saveLessonToMemory, setSaveLessonToMemory] = useState(true);
   const [noteContent, setNoteContent] = useState('');
   const [selectedStamp, setSelectedStamp] = useState<StoryMoodStamp | null>(null);
@@ -362,9 +375,10 @@ export const JournalPage: React.FC<JournalPageProps> = ({
 
   /**
    * Automatically extracts standout wins into Win Wall and durable life details
-   * into What SIVAM Remembers when Anbu chimes in or weaves a daily story.
+   * into What SIVAM Remembers when Anbu chimes in or weaves a daily story (Pro only).
    */
   const syncStandoutsToVault = async (sourceText: string) => {
+    if (!isPro) return;
     const extracted = extractStoryStandouts({
       text: sourceText,
       pillars: activePillars,
@@ -445,6 +459,12 @@ export const JournalPage: React.FC<JournalPageProps> = ({
   };
 
   const handleWeaveTodayStory = async () => {
+    if (!isPro) {
+      onRequireUpgrade?.(
+        '"Weave Today’s Story" is a Pro feature. Start your 7-day free trial to auto-weave daily chapters!'
+      );
+      return;
+    }
     if (weavingStory) return;
     setWeavingStory(true);
     try {
@@ -487,6 +507,10 @@ export const JournalPage: React.FC<JournalPageProps> = ({
         .map((m) => m.text)
         .join('. ');
       await syncStandoutsToVault(`${woven.story} ${userTurnsText}`);
+    } catch (err) {
+      if (err instanceof SivamApiError && err.code === 'UPGRADE_REQUIRED') {
+        onRequireUpgrade?.(err.message);
+      }
     } finally {
       setWeavingStory(false);
     }
@@ -494,23 +518,30 @@ export const JournalPage: React.FC<JournalPageProps> = ({
   weaveStoryRef.current = handleWeaveTodayStory;
 
   useEffect(() => {
+    if (!isPro) return;
     const todayIso = getTodayIsoDate(0);
     if (autoWeaveAttemptedDates.has(todayIso)) return;
-    const hasStoryToday = storyChapters.some((e) => e.createdAt.slice(0, 10) === todayIso);
+    const hasStoryToday = storyChapters.some((e) => toIstIsoDate(e.createdAt) === todayIso);
     if (hasStoryToday) {
       autoWeaveAttemptedDates.add(todayIso);
       return;
     }
     const userTurnsToday = db.messages.filter(
-      (m) => m.role === 'user' && m.timestamp.slice(0, 10) === todayIso
+      (m) => m.role === 'user' && toIstIsoDate(m.timestamp) === todayIso
     ).length;
     if (userTurnsToday >= 2) {
       autoWeaveAttemptedDates.add(todayIso);
       void weaveStoryRef.current();
     }
-  }, [db.messages, storyChapters]);
+  }, [isPro, db.messages, storyChapters]);
 
   const handleGenerateWeeklyHighlight = async () => {
+    if (!isPro) {
+      onRequireUpgrade?.(
+        '"Weekly Highlight" is a Pro feature. Start your 7-day free trial for weekly AI recaps!'
+      );
+      return;
+    }
     if (loadingWeekly) return;
     setLoadingWeekly(true);
     try {
@@ -520,7 +551,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
         .slice(0, 10);
       const recentWins = wins
         .filter((w) => {
-          const t = new Date(`${w.date}T12:00:00`).getTime();
+          const t = new Date(`${toIstIsoDate(w.date)}T12:00:00+05:30`).getTime();
           return Number.isNaN(t) || t >= cutoff;
         })
         .map((w) => w.title);
@@ -548,6 +579,10 @@ export const JournalPage: React.FC<JournalPageProps> = ({
         language: db.settings.conversationMode || db.settings.speechLanguage || 'auto',
       });
       setWeeklyRecap(recap);
+    } catch (err) {
+      if (err instanceof SivamApiError && err.code === 'UPGRADE_REQUIRED') {
+        onRequireUpgrade?.(err.message);
+      }
     } finally {
       setLoadingWeekly(false);
     }
@@ -645,6 +680,12 @@ export const JournalPage: React.FC<JournalPageProps> = ({
     e.preventDefault();
     const trimmed = noteContent.trim();
     if (trimmed.length < 2) return;
+    if (!isPro && savedEntryCount >= FREE_TIER_LIMITS.maxManualJournalEntries) {
+      onRequireUpgrade?.(
+        `Free plan supports up to ${FREE_TIER_LIMITS.maxManualJournalEntries} saved Quick Notes. Start your 7-day Pro trial for unlimited Story & Journal entries!`
+      );
+      return;
+    }
     if (dictating && recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -926,17 +967,27 @@ export const JournalPage: React.FC<JournalPageProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (!isPro) {
+                  onRequireUpgrade?.(
+                    'Star Happy Moments is a Pro Story feature. Start your 7-day free trial or use Quick Note below!'
+                  );
+                  return;
+                }
                 setComposerMode('happy_moment');
                 composerTextareaRef.current?.focus();
               }}
               className="inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-2xl bg-amber-600 hover:bg-amber-700 text-white px-4 py-1.5 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <Star className="w-3.5 h-3.5 fill-current" />
+              {isPro ? (
+                <Star className="w-3.5 h-3.5 fill-current" />
+              ) : (
+                <Lock className="w-3.5 h-3.5" />
+              )}
               <span>{todayStarred ? 'Add Another Happy Moment' : 'Star Today'}</span>
             </button>
           </section>
 
-          {/* 1. Rich 3-Mode Composer (Star Happy Moment | Hard Learning | Quick Note) */}
+          {/* 1. Rich 3-Mode Composer (Free: Manual Quick Notes up to 10; Pro: Star Happy Moment | Hard Learning | Quick Note) */}
           <form
             onSubmit={handleSaveQuickNote}
             className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-3.5"
@@ -953,28 +1004,52 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                     type="button"
                     role="radio"
                     aria-checked={composerMode === 'happy_moment'}
-                    onClick={() => setComposerMode('happy_moment')}
+                    onClick={() => {
+                      if (!isPro) {
+                        onRequireUpgrade?.(
+                          'Star Happy Moments is a Pro Story feature. Free plan includes Manual Quick Notes (up to 10 entries).'
+                        );
+                        return;
+                      }
+                      setComposerMode('happy_moment');
+                    }}
                     className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                       composerMode === 'happy_moment'
                         ? 'bg-amber-600 text-white'
                         : 'text-sanctuary-muted hover:text-sanctuary-deep'
                     }`}
                   >
-                    <Star className={`w-3.5 h-3.5 ${composerMode === 'happy_moment' ? 'fill-current' : ''}`} />
+                    {isPro ? (
+                      <Star className={`w-3.5 h-3.5 ${composerMode === 'happy_moment' ? 'fill-current' : ''}`} />
+                    ) : (
+                      <Lock className="w-3 h-3 text-amber-600" />
+                    )}
                     <span>Star Happy Moment</span>
                   </button>
                   <button
                     type="button"
                     role="radio"
                     aria-checked={composerMode === 'hard_lesson'}
-                    onClick={() => setComposerMode('hard_lesson')}
+                    onClick={() => {
+                      if (!isPro) {
+                        onRequireUpgrade?.(
+                          'Hard Learning logs with Memory sync are a Pro Story feature. Free plan includes Manual Quick Notes (up to 10 entries).'
+                        );
+                        return;
+                      }
+                      setComposerMode('hard_lesson');
+                    }}
                     className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                       composerMode === 'hard_lesson'
                         ? 'bg-sanctuary-deep text-sanctuary-light'
                         : 'text-sanctuary-muted hover:text-sanctuary-deep'
                     }`}
                   >
-                    <BookMarked className="w-3.5 h-3.5" />
+                    {isPro ? (
+                      <BookMarked className="w-3.5 h-3.5" />
+                    ) : (
+                      <Lock className="w-3 h-3 text-amber-600" />
+                    )}
                     <span>Hard Learning</span>
                   </button>
                   <button
@@ -1002,9 +1077,14 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 </button>
               </div>
 
-              <span className="inline-flex items-center gap-1 text-xs text-sanctuary-subtle">
+              <span className="inline-flex items-center gap-1.5 text-xs text-sanctuary-subtle">
                 <Lock className="w-3.5 h-3.5 text-sanctuary-pine" />
                 <span>Private by default</span>
+                {!isPro && (
+                  <span className="ml-1 rounded-md bg-sanctuary-paper border border-sanctuary-border px-2 py-0.5 text-[11px] font-semibold text-sanctuary-deep tabular-nums">
+                    {savedEntryCount}/{FREE_TIER_LIMITS.maxManualJournalEntries} saved
+                  </span>
+                )}
               </span>
             </div>
 
@@ -1183,10 +1263,18 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 >
                   {loadingWeekly ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-sanctuary-amber" />
+                  ) : !isPro ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-600" />
                   ) : (
                     <CalendarRange className="w-3.5 h-3.5 text-sanctuary-amber" />
                   )}
                   <span>{loadingWeekly ? 'Building recap...' : 'Weekly Highlight'}</span>
+                  {!isPro && (
+                    <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                      <Crown className="w-2.5 h-2.5 text-amber-600" />
+                      Pro
+                    </span>
+                  )}
                 </button>
 
                 <button
@@ -1197,10 +1285,17 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 >
                   {weavingStory ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : !isPro ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-200" />
                   ) : (
                     <Sparkles className="w-3.5 h-3.5 text-sanctuary-dew" />
                   )}
                   <span>{weavingStory ? 'Weaving today’s story...' : 'Weave Today’s Story'}</span>
+                  {!isPro && (
+                    <span className="rounded-md bg-white/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                      Pro
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
@@ -1626,7 +1721,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
           <section className="lg:col-span-5 space-y-4">
             <div className="flex items-baseline justify-between gap-2">
               <h2 className="font-serif text-2xl font-semibold text-sanctuary-deep">
-                What SIVAM Remembers
+                What Anbu Remembers
               </h2>
               <span className="text-xs text-sanctuary-subtle tabular-nums">{db.memories.length}</span>
             </div>
@@ -1640,7 +1735,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 value={newMemoryText}
                 onChange={(e) => setNewMemoryText(e.target.value)}
                 placeholder="Add people, goals, or inside jokes..."
-                aria-label="Add something for SIVAM to remember"
+                aria-label="Add something for Anbu to remember"
                 className="flex-1 min-w-0 bg-transparent px-3 py-2 text-sm text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none"
               />
               <button

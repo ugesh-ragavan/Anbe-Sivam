@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Calendar, Trash2, Info, Check } from 'lucide-react';
 import type { MoodCheckIn, MoodEmotion, SivamDatabase } from '../types';
 import { MOOD_EMOTIONS } from '../data/exercises';
+import { formatIstDate, formatIstDateTime } from '../utils/istTime';
 
 export interface ProgressPageProps {
   db: SivamDatabase;
@@ -144,7 +145,7 @@ export const ProgressPage: React.FC<ProgressPageProps> = ({
         <div className="rounded-2xl bg-sanctuary-dew/60 border border-sanctuary-border px-4 py-3.5 flex items-start gap-2.5 text-xs sm:text-sm text-sanctuary-pine">
           <Info className="w-4 h-4 shrink-0 mt-0.5" />
           <p>
-            <strong>Based strictly on your own entries:</strong> This timeline reflects only the moods, journals, and coping practices you have recorded yourself. Anbe - SIVAM never scores your mental health or provides a clinical diagnosis.
+            <strong>Based strictly on your own entries:</strong> This timeline reflects only the moods, journals, and coping practices you have recorded yourself. {"ANBU'DEN"} never scores your mental health or provides a clinical diagnosis.
           </p>
         </div>
 
@@ -322,7 +323,7 @@ export const ProgressPage: React.FC<ProgressPageProps> = ({
                       <g key={pt.id}>
                         <circle cx={x} cy={y} r="5" fill="#234653" stroke="#F8F4EC" strokeWidth="2" />
                         <title>
-                          {pt.emotion} ({pt.intensity}/10) on {new Date(pt.createdAt).toLocaleDateString()}
+                          {pt.emotion} ({pt.intensity}/10) on {formatIstDate(pt.createdAt)}
                         </title>
                       </g>
                     );
@@ -331,10 +332,7 @@ export const ProgressPage: React.FC<ProgressPageProps> = ({
 
                 <div className="mt-2 flex items-center justify-between text-[11px] text-sanctuary-muted tabular-nums">
                   <span>
-                    {new Date(chartPoints[0].createdAt).toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                    })}
+                    {formatIstDate(chartPoints[0].createdAt, { month: 'short', day: 'numeric' }, 'en-US')}
                   </span>
                   <span>
                     Latest: {chartPoints[chartPoints.length - 1].emotion} ({chartPoints[chartPoints.length - 1].intensity}/10)
@@ -395,12 +393,11 @@ export const ProgressPage: React.FC<ProgressPageProps> = ({
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-sanctuary-ink">{item.title}</p>
                     <p className="text-xs text-sanctuary-pine font-medium mt-0.5 tabular-nums">
-                      {new Date(item.date).toLocaleString('en-US', {
-                        month: 'short',
-                        day: 'numeric',
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })}{' '}
+                      {formatIstDateTime(
+                        item.date,
+                        { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' },
+                        'en-US'
+                      )}{' '}
                       · {item.subtitle}
                     </p>
                     <p className="mt-1.5 text-xs sm:text-sm text-sanctuary-muted leading-relaxed">

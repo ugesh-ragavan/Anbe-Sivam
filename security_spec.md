@@ -1,23 +1,16 @@
-# Anbe - SIVAM Security Specification (Phase 0 — Payload-First TDD)
+# Anbe - SIVAM Security Specification
 
-## 1. Data Invariants
-1. **Strict Private-by-Default Owner Isolation:** Every document under `/users/{userId}` and its subcollections (`/memories`, `/moodCheckIns`, `/journalEntries`, `/practiceSessions`, `/messages`) is readable and writable ONLY by the authenticated verified owner (`request.auth.uid == userId`). No user can read, list, modify, or delete another user's private reflections, mood logs, memories, or chat history.
-2. **Master Gate Relational Sync:** No subcollection document may be created, read, updated, or deleted unless the parent `/users/{userId}` document exists.
-3. **Immutability & Temporal Integrity:** `ownerId` and `createdAt` are immutable after creation. `createdAt == request.time` on create; `updatedAt == request.time` on create/update.
-4. **Strict Schema, Bounds & Array Guarding:** Every string has an explicit `.size()` bound, every array has a `.size()` limit and element-type check, every document ID matches `^[a-zA-Z0-9_\-]+$` (`1..128` chars), and shadow/ghost fields are rejected via `hasOnly`.
-5. **Secure List Queries:** Every `allow list` rule explicitly enforces `resource.data.ownerId == request.auth.uid` rather than delegating filtering to the client.
-6. **Full User Data Control:** Users can edit/delete individual memories, journals, mood check-ins, practice sessions, and chat messages, and can wipe their own data completely via Delete All Data.
+## 1. Zero-Knowledge & Firestore Data Invariants
+1. **Default-Deny & Verified Owner Isolation:** Root rule denies all reads/writes (`allow read, write: if false;`). Every document under `/users/{userId}` and its subcollections (`/pillars`, `/quests`, `/journalEntries`, `/wins`, `/memories`, `/messages`, `/userPersona`, `/moodCheckIns`, `/practiceSessions`) requires `isVerifiedUser()`, `request.auth.uid == userId`, `ownerId == request.auth.uid`, and an active (non-disabled) parent `/users/{userId}` document.
+2. **Client-Side AES-GCM Encryption (256-bit):** Sensitive user content (journal entries, story chapters, Win Wall entries, What SIVAM Remembers, persona attributes, pillars, quests, and chat transcripts) is sealed in the browser via Web Crypto `AES-GCM` (`enc:v1:<iv_b64>:<ct_b64>`) with a non-extractable `CryptoKey` derived through `PBKDF2` (`SHA-256`, `210,000` iterations, per-user random salt) before hitting `localStorage` or Firestore.
+3. **No Hardcoded Privilege Codes:** Built-in admin/member activation bypass strings are removed. Admin role elevation is restricted exclusively to the verified bootstrap administrator (`its.me.ugesh@gmail.com`) or a single-use atomic invite document (`maxUses == 1 && usedCount == 0`) inside `/activationCodes/{codeId}`.
+4. **Immutability & Temporal Integrity:** `ownerId` and `createdAt` are immutable after creation; `createdAt == request.time` on create; `updatedAt == request.time` on create/update.
+5. **Strict Schema, Bounds & Array Guarding:** Every field validates type, length caps, allowed enums, and ghost-field rejection via `hasOnly` and `affectedKeys().hasOnly(...)`.
 
-## 2. Adversarial Payloads (Must Return PERMISSION_DENIED)
-1. **Cross-User Journal Read:** User B attempts `get` on `/users/userA/journalEntries/entry-1`.
-2. **Cross-User Mood List Scrape:** User B attempts `list` on `/users/userA/moodCheckIns`.
-3. **Unauthenticated Access:** Anonymous/unauthenticated client attempts `get` or `write` on `/users/userA`.
-4. **Identity Spoofing:** User A creates `/users/userA/memories/mem-1` with `ownerId: "userB"`.
-5. **Ghost Field Injection:** User A updates `/users/userA` with `{ isTherapist: true }` or `{ role: "admin" }`.
-6. **ID Poisoning:** User A writes `/users/userA/journalEntries/bad$id..with spaces`.
-7. **Client Timestamp Forgery:** User A creates `/users/userA/moodCheckIns/m-1` with a forged past timestamp.
-8. **Immortal Field Tampering:** User A updates `/users/userA/memories/mem-1` modifying `createdAt` or `ownerId`.
-9. **Intensity Out-of-Range Poisoning:** User A logs a mood check-in with `intensity: 999` or `intensity: "high"`.
-10. **Array Exhaustion:** User A writes 20 tags to a mood check-in (cap is 4) or 20 follow-up questions to a journal (cap is 5).
-11. **Oversized Content Injection:** User A writes a 50KB memory note (cap is 280 chars).
-12. **Orphaned Subcollection Write:** User A writes `/users/userA/journalEntries/j-1` before `/users/userA` exists.
+## 2. Adversarial Payloads (Must Return PERMISSION_DENIED or HTTP 401/403/413)
+1. **Cross-User Journal/Quest Read & Write (IDOR):** `userA` attempts `get`, `list`, `create`, or `update` on `/users/userB/journalEntries/*` or `/users/userB/quests/*` -> `PERMISSION_DENIED`.
+2. **Unauthenticated API & Firestore Access:** Requests to `/api/anbu` without a valid Firebase `Bearer` ID token or unauthenticated reads/writes on `/users/userA` -> `401` / `PERMISSION_DENIED`.
+3. **CORS Origin Spoofing:** Requests to `/api/anbu` or `/ws/live` with a disallowed `Origin` -> `403`.
+4. **Oversized Payload DoS:** Requests exceeding `4MB` to `/api/anbu` -> `413`.
+5. **Hardcoded / Replay Privilege Escalation:** Self-updating `role: 'admin'` or replaying a non-atomic activation code -> `PERMISSION_DENIED`.
+6. **Ghost Field / Out-of-Range / ID Poisoning:** Invalid fields (`isAdmin: true`), `intensity: 999`, or malformed doc IDs -> `PERMISSION_DENIED`.
