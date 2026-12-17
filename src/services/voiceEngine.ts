@@ -12,6 +12,7 @@ export interface VoiceCallbacks {
   onFallbackUserUtterance: (text: string) => void;
   onError: (message: string) => void;
   onUpgradeRequired?: (message: string) => void;
+  onRemainingMessagesChange?: (remainingMessages: number) => void;
   onSessionNotice?: (message: string) => void;
   onCrisisDetected?: (transcript: string) => void;
   onUserSpeechActivity?: (isSpeaking: boolean) => void;
@@ -1007,6 +1008,7 @@ export class HerbaVoiceEngine {
           data?: string;
           text?: string;
           message?: string;
+          remainingMessages?: number;
           functionCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown> }>;
         };
         try {
@@ -1029,6 +1031,9 @@ export class HerbaVoiceEngine {
             finishReject(new Error('Voice start superseded'));
             return;
           }
+          if (typeof msg.remainingMessages === 'number') {
+            this.callbacks.onRemainingMessagesChange?.(msg.remainingMessages);
+          }
           this.isLiveConnected = true;
           this.liveModeActive = true;
           this.startMicCapture();
@@ -1041,9 +1046,12 @@ export class HerbaVoiceEngine {
 
         if (msg.type === 'error') {
           if (msg.code === 'UPGRADE_REQUIRED') {
+            if (typeof msg.remainingMessages === 'number') {
+              this.callbacks.onRemainingMessagesChange?.(msg.remainingMessages);
+            }
             const upgradeMsg =
               msg.message ||
-              'Live Streaming Voice is a Pro feature. Start your 7-day free trial to talk live with Anbu!';
+              'You have used your daily free limit or need Pro for this feature. Start your 7-day free trial!';
             this.userInitiatedStop = true;
             this.callbacks.onUpgradeRequired?.(upgradeMsg);
             try {
@@ -1131,6 +1139,9 @@ export class HerbaVoiceEngine {
         }
 
         if (msg.type === 'turn_complete') {
+          if (typeof msg.remainingMessages === 'number') {
+            this.callbacks.onRemainingMessagesChange?.(msg.remainingMessages);
+          }
           this.flushLivePcmQueue(true);
           this.liveModelTurnActive = false;
           if (!this.ttsPlaybackActive) {

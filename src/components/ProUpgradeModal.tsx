@@ -42,8 +42,8 @@ export interface ProUpgradeModalProps {
 }
 
 const PRO_BENEFITS = [
-  'Unlimited daily conversations with Anbu',
-  'Live Streaming Voice + "Show Anbu" camera & photos',
+  'Unlimited daily text & Start Voice conversations with Anbu',
+  'Unlimited Live Voice + "Show Anbu" camera & photos',
   'Kid Mode with Tamil/English rhymes & parent missions',
   'Unlimited Life Pillars & Active Quests',
   'Auto-woven Daily Stories, Weekly Highlights & Win Wall sync',
@@ -235,8 +235,8 @@ export const ProUpgradeModal: React.FC<ProUpgradeModalProps> = ({
             <ShieldCheck className="w-4 h-4 text-sanctuary-pine shrink-0 mt-0.5" />
             <span>
               {hasUsedTrial
-                ? 'Secure checkout powered by Razorpay. Cancel anytime in 1 click from Settings. Free plan includes 10 messages/day.'
-                : '7 days free, cancel anytime in 1 click before trial ends. Free plan includes 10 messages/day. Secured by Razorpay.'}
+                ? 'Secure checkout powered by Razorpay. Cancel anytime in 1 click from Settings. Free plan includes 10 conversations/day (text or Start Voice).'
+                : '7 days free, cancel anytime in 1 click before trial ends. Free plan includes 10 conversations/day (text or Start Voice). Secured by Razorpay.'}
             </span>
           </div>
 

@@ -879,7 +879,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 </p>
               ) : (
                 <p className="text-xs text-sanctuary-muted mt-1 leading-relaxed">
-                  {remainingFreeMsgs} of {FREE_TIER_LIMITS.dailyMessages} daily AI messages remaining today · 3 Core Pillars · 5 Active Quests · Quick Notes (up to 10).
+                  {remainingFreeMsgs} of {FREE_TIER_LIMITS.dailyMessages} daily conversations remaining today (text or Start Voice) · 3 Core Pillars · 5 Active Quests · Quick Notes (up to 10).
                 </p>
               )}
             </div>

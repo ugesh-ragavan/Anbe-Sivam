@@ -995,9 +995,55 @@ function usesTanglish(text: string): boolean {
   );
 }
 
+function isPurposefulLanguageRequest(text: string): boolean {
+  return (
+    /\b(translate|translation|meaning|mean|how (do you|to) say|how is .* said|say .* in|speak .* to|talk to .* (in|who speaks)|communicate|interpreter|learn|teach me|phrase|phrases|words in)\b/i.test(
+      text
+    ) ||
+    /(மொழிபெயர்|அர்த்தம்|எப்படி சொல்ல|எப்படி சொல்றது|கத்துக்க|epdi solradhu|epdi sollanum|meaning enna)/i.test(
+      text
+    )
+  );
+}
+
+const TAMIL_LANGUAGE_LABELS: Record<string, string> = {
+  Malayalam: 'மலையாளம்',
+  Hindi: 'ஹிந்தி',
+  Telugu: 'தெலுங்கு',
+  Kannada: 'கன்னடம்',
+  Arabic: 'அரபிக்',
+};
+
+function detectUnsupportedLanguage(text: string): string | null {
+  if (isPurposefulLanguageRequest(text)) return null;
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'Malayalam';
+  if (/[\u0900-\u097F]/.test(text)) return 'Hindi';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'Telugu';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'Kannada';
+  if (/[\u0600-\u06FF]/.test(text)) return 'Arabic';
+  if (/[\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0980-\u09FF\u0A80-\u0AFF\u0A00-\u0A7F]/.test(text)) {
+    return 'unknown';
+  }
+  if (
+    !hasTamilScript(text) &&
+    !usesTanglish(text) &&
+    /\b(enthokke|sukhamano|manasilayo|cheyyunnu|evideya|njan\b|ningal|sughamano|malayalam)\b/i.test(text)
+  ) {
+    return 'Malayalam';
+  }
+  if (
+    !hasTamilScript(text) &&
+    !usesTanglish(text) &&
+    /\b(kya haal|kaise ho|kahan ja|mujhe samajh|theek hai|kaisa hai)\b/i.test(text)
+  ) {
+    return 'Hindi';
+  }
+  return null;
+}
+
 /**
  * Generates an immediate, deeply human, persona-matched fallback reply grounded in
- * Anbe — SIVAM's four philosophical axioms (Presence, Receipts of Resilience,
+ * ANBU'DEN's four philosophical axioms (Presence, Receipts of Resilience,
  * Safety, and Empathy paired with Agency).
  */
 export function buildAnbuPersonaReply(params: {
@@ -1014,6 +1060,27 @@ export function buildAnbuPersonaReply(params: {
   const isTamil = convMode === 'ta' || (convMode === 'auto' && hasTamilScript(userText));
   const isTanglish = convMode === 'tanglish' || (convMode === 'auto' && usesTanglish(userText));
   const name = db.profile.name && db.profile.name !== 'Friend' ? db.profile.name : '';
+
+  const detectedForeignLang = detectUnsupportedLanguage(userText);
+  if (detectedForeignLang) {
+    if (detectedForeignLang === 'unknown') {
+      if (isTamil) {
+        return `எனக்கு அது சரியா புரியல${name ? ` ${name}` : ''} — தமிழ்ல இல்ல இங்கிலீஷ்ல சொல்ல முடியுமா?`;
+      }
+      if (isTanglish) {
+        return `Enakku adhu sariyaa puriyala${name ? ` ${name}` : ''} — Tamil illa English-la solla mudiyumaa?`;
+      }
+      return `I didn't quite understand that${name ? `, ${name}` : ''} — can you tell me in Tamil or English?`;
+    }
+    const taLang = TAMIL_LANGUAGE_LABELS[detectedForeignLang] || detectedForeignLang;
+    if (isTamil) {
+      return `எனக்கு கொஞ்சம் புரியுது — அது ${taLang}-ஆ? கன்ஃபார்ம் பண்ணினா இல்ல தமிழ்/இங்கிலீஷ்ல சொன்னா, நான் தமிழ்ல இல்ல இங்கிலீஷ்ல பதில் சொல்றேன்!`;
+    }
+    if (isTanglish) {
+      return `Konjam puriyudhu — adhu ${detectedForeignLang}-aa? Confirm pannunga illa Tamil/English-la sollunga, naan Tamil illa English-la reply panren!`;
+    }
+    return `I can understand that to an extent — is that ${detectedForeignLang}? Once you confirm or tell me in Tamil or English, I'll reply in Tamil or English!`;
+  }
 
   const completedTasks = (db.rhythmTasks || []).filter((t) => t.completed);
   const openTasks = (db.rhythmTasks || []).filter(

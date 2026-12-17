@@ -3716,6 +3716,15 @@ export function App() {
         setVoiceConnected(false);
         openUpgradeModalRef.current(message);
       },
+      onRemainingMessagesChange: (rem) => {
+        if (!isProRef.current && rem >= 0) {
+          setBillingSubscription((prev) => ({
+            ...prev,
+            dailyMessageCount: Math.max(0, FREE_TIER_LIMITS.dailyMessages - rem),
+            lastMessageDate: getTodayUtcDateString(),
+          }));
+        }
+      },
       onSessionNotice: (message) => {
         pushTranscriptMessage({ role: 'system', text: message }, false);
       },
@@ -4481,9 +4490,9 @@ export function App() {
     clearAmnesiaSequence();
     stopLectureMode();
     stopSongMode();
-    if (!isProRef.current) {
+    if (!isProRef.current && remainingFreeMessages <= 0) {
       openUpgradeModalRef.current(
-        'Live Streaming Voice is a Pro feature. Start your 7-day free trial to talk live with Anbu!'
+        `You've used all ${FREE_TIER_LIMITS.dailyMessages} free conversations for today (text & Start Voice). Start your 7-day free Pro trial for unlimited chats & Live Voice!`
       );
       return;
     }
@@ -4560,7 +4569,7 @@ export function App() {
           voiceName: normalizeVoiceName(currentDb.settings.voiceName),
           speechLanguage: getEffectiveLiveSpeechLang(currentDb.settings),
           micInputMode: currentDb.settings.micInputMode || 'auto',
-          kidMode: Boolean(currentDb.settings.kidMode?.enabled),
+          kidMode: Boolean(isProRef.current && currentDb.settings.kidMode?.enabled),
         })
         .then((res) => setVoiceConnected(res !== 'failed'));
     }

@@ -29,6 +29,12 @@ import {
   Trash2,
   Crown,
   Lock,
+  Gamepad2,
+  Music2,
+  Headphones,
+  PenLine,
+  TrendingUp,
+  Target,
 } from 'lucide-react';
 import { formatIstTime, getIstHour } from '../utils/istTime';
 import type {
@@ -66,6 +72,7 @@ import type { ActiveSongSession, AnbuSong } from '../services/anbuSongs';
 import {
   ANBU_QUICK_PULSES,
   DEFAULT_CORE_PILLARS,
+  USER_FEELING_PRESETS,
   getVoiceOptionsForAvatar,
   hasTamilScript,
   resolveEffectiveVoiceName,
@@ -256,6 +263,8 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   avatarEmotion,
   activeEmote = null,
   selectedMoodMode,
+  selectedFeelingPreset,
+  onChangeFeelingPreset,
   lipSyncNonce,
   audioLevelRef,
   voiceConnected,
@@ -379,7 +388,16 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   const [savedJournalMsgId, setSavedJournalMsgId] = useState<string | null>(null);
   const [avatarPaused, setAvatarPaused] = useState(false);
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
+  const [stageReaction, setStageReaction] = useState<{
+    text: string;
+    emote: AvatarEmoteType;
+    nonce: number;
+  } | null>(null);
+  const [hasTappedStage, setHasTappedStage] = useState(false);
 
+  const heroSectionRef = useRef<HTMLElement | null>(null);
+  const stageReactionTimerRef = useRef<number | null>(null);
+  const stageEmoteIndexRef = useRef<number>(0);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const quickPulseRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -402,6 +420,9 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
   useEffect(() => {
     return () => {
+      if (stageReactionTimerRef.current !== null) {
+        window.clearTimeout(stageReactionTimerRef.current);
+      }
       try {
         recognitionRef.current?.stop();
       } catch {
@@ -595,6 +616,76 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
       ? 'English'
       : 'Auto';
 
+  const STAGE_REACTIONS: Array<{ emote: AvatarEmoteType; line: string }> = isKidMode
+    ? [
+        { emote: 'high_five', line: 'High-five!! You are awesome!' },
+        { emote: 'dance', line: 'Wiggle dance time! Ready to play?' },
+        { emote: 'heart', line: 'Big buddy cheer for you!' },
+        { emote: 'laugh', line: 'Hehe, tell me a silly joke!' },
+      ]
+    : [
+        { emote: 'high_five', line: 'High-five! Let’s make today count.' },
+        { emote: 'cheer', line: 'Locked in and cheering for you!' },
+        { emote: 'heart', line: 'Always in your corner.' },
+        { emote: 'laugh', line: 'Haha, love the energy!' },
+        { emote: 'thumbs_up', line: 'Looking good — what’s our next move?' },
+      ];
+
+  const handleStageAvatarInteract = () => {
+    if (isPendingApproval) return;
+    setAvatarPaused(false);
+    setHasTappedStage(true);
+    const nextIdx = stageEmoteIndexRef.current % STAGE_REACTIONS.length;
+    stageEmoteIndexRef.current += 1;
+    const picked = STAGE_REACTIONS[nextIdx];
+    onTriggerEmote?.(picked.emote);
+    setStageReaction({
+      text: picked.line,
+      emote: picked.emote,
+      nonce: Date.now(),
+    });
+    if (stageReactionTimerRef.current !== null) {
+      window.clearTimeout(stageReactionTimerRef.current);
+    }
+    stageReactionTimerRef.current = window.setTimeout(() => {
+      setStageReaction(null);
+    }, 2800);
+  };
+
+  const handleHeroPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const el = heroSectionRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const xPct = Math.max(8, Math.min(92, ((e.clientX - rect.left) / rect.width) * 100));
+    const yPct = Math.max(8, Math.min(92, ((e.clientY - rect.top) / rect.height) * 100));
+    el.style.setProperty('--spot-x', `${xPct.toFixed(1)}%`);
+    el.style.setProperty('--spot-y', `${yPct.toFixed(1)}%`);
+  };
+
+  const getQuickPulseIcon = (label: string) => {
+    const lower = label.toLowerCase();
+    if (lower.includes('sing') || lower.includes('rhyme')) {
+      return <Music2 className="w-3.5 h-3.5 text-sanctuary-dew/90 shrink-0" />;
+    }
+    if (lower.includes('game') || lower.includes('play') || lower.includes('riddle')) {
+      return <Gamepad2 className="w-3.5 h-3.5 text-sanctuary-dew/90 shrink-0" />;
+    }
+    if (lower.includes('feedback') || lower.includes('honest')) {
+      return <Target className="w-3.5 h-3.5 text-sanctuary-dew/90 shrink-0" />;
+    }
+    if (lower.includes('write') || lower.includes('talk') || lower.includes('story')) {
+      return <PenLine className="w-3.5 h-3.5 text-sanctuary-dew/90 shrink-0" />;
+    }
+    if (lower.includes('lecture')) {
+      return <Headphones className="w-3.5 h-3.5 text-sanctuary-dew/90 shrink-0" />;
+    }
+    if (lower.includes('good') || lower.includes('progress')) {
+      return <TrendingUp className="w-3.5 h-3.5 text-sanctuary-dew/90 shrink-0" />;
+    }
+    return <Sparkles className="w-3.5 h-3.5 text-sanctuary-dew/90 shrink-0" />;
+  };
+
   const formatActionSummary = (act: AgenticActionNotice): { text: string; destination: NavPage } => {
     const pillarLabel = resolvePillarLabel(act.pillar);
     switch (act.kind) {
@@ -773,7 +864,35 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
       )}
 
       {/* ── 1. FULL-HEIGHT HERO SANCTUARY STAGE ── */}
-      <section className="flex-1 min-h-0 sivam-hero-shell rounded-2xl sm:rounded-3xl border border-sanctuary-mist/20 relative overflow-hidden flex flex-col">
+      <section
+        ref={heroSectionRef}
+        onPointerMove={handleHeroPointerMove}
+        className="flex-1 min-h-0 sivam-hero-shell rounded-2xl sm:rounded-3xl border border-sanctuary-mist/20 relative overflow-hidden flex flex-col"
+      >
+        {/* Subtle Interactive Studio Spotlight & Concentric Sanctuary Depth */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 sivam-stage-spotlight"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
+        >
+          <div
+            className={`w-[320px] h-[320px] sm:w-[460px] sm:h-[460px] rounded-full blur-3xl transition-colors duration-500 ${
+              assistantState === 'speaking'
+                ? 'bg-sanctuary-dew/14'
+                : assistantState === 'listening'
+                ? 'bg-emerald-300/12'
+                : assistantState === 'thinking'
+                ? 'bg-amber-200/12'
+                : 'bg-sanctuary-mist/8'
+            }`}
+          />
+          <div className="absolute w-[340px] h-[340px] sm:w-[500px] sm:h-[500px] rounded-full border border-sanctuary-mist/[0.07]" />
+          <div className="hidden sm:block absolute w-[680px] h-[680px] rounded-full border border-sanctuary-dew/[0.04]" />
+        </div>
+
         {/* Top Greeting & Minimal Control Row */}
         <header
           className={`px-3.5 sm:px-7 pb-1 flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3 z-10 shrink-0 ${
@@ -834,7 +953,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             </div>
           </div>
 
-          {/* Mobile-only compact Voice + Language bar (frees up bottom composer bar on mobile) */}
+          {/* Mobile-only compact Voice + Vibe + Language bar (frees up bottom composer bar on mobile) */}
           <div className="flex sm:hidden items-center gap-1.5 flex-wrap">
             <div className="inline-flex items-center gap-1 rounded-xl bg-black/20 border border-sanctuary-mist/20 px-2.5 py-1 text-[11px] text-sanctuary-mist/90">
               <label htmlFor="anbu-mobile-voice-select" className="text-[11px] text-sanctuary-mist/75">
@@ -855,6 +974,39 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               </select>
             </div>
 
+            {!isKidMode && onChangeFeelingPreset && (
+              <div className="inline-flex items-center gap-1 rounded-xl bg-black/20 border border-sanctuary-mist/20 px-2.5 py-1 text-[11px] text-sanctuary-mist/90">
+                <label htmlFor="anbu-mobile-vibe-select" className="text-[11px] text-sanctuary-mist/75">
+                  Vibe:
+                </label>
+                <select
+                  id="anbu-mobile-vibe-select"
+                  aria-label="Tune Anbu mood vibe"
+                  value={selectedFeelingPreset}
+                  onChange={(e) => {
+                    const next = e.target.value as UserFeelingPreset;
+                    onChangeFeelingPreset(next);
+                    onTriggerEmote?.(
+                      next === 'fired_up'
+                        ? 'cheer'
+                        : next === 'heavy' || next === 'tired'
+                        ? 'heart'
+                        : next === 'overthinking'
+                        ? 'thinking'
+                        : 'thumbs_up'
+                    );
+                  }}
+                  className="bg-transparent font-semibold text-sanctuary-dew text-[11px] focus:outline-none cursor-pointer pr-0.5"
+                >
+                  {USER_FEELING_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id} className="bg-[#1C3B47] text-sanctuary-light">
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleCycleConversationLanguage}
@@ -873,9 +1025,42 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             </button>
           </div>
 
-          {/* Desktop / Tablet controls (preserved verbatim) */}
+          {/* Desktop / Tablet controls */}
           <div className="hidden sm:flex items-center gap-2 shrink-0">
-            <div className="flex items-center gap-1.5 rounded-xl bg-black/20 border border-sanctuary-mist/20 px-2.5 py-1 text-xs text-sanctuary-mist/90">
+            {!isKidMode && onChangeFeelingPreset && (
+              <div className="flex items-center gap-1.5 rounded-xl bg-black/20 hover:bg-black/30 border border-sanctuary-mist/20 px-2.5 py-1 text-xs text-sanctuary-mist/90 transition">
+                <label htmlFor="anbu-quick-vibe-select" className="text-[11px] text-sanctuary-mist/75">
+                  Vibe:
+                </label>
+                <select
+                  id="anbu-quick-vibe-select"
+                  aria-label="Tune Anbu mood vibe"
+                  value={selectedFeelingPreset}
+                  onChange={(e) => {
+                    const next = e.target.value as UserFeelingPreset;
+                    onChangeFeelingPreset(next);
+                    onTriggerEmote?.(
+                      next === 'fired_up'
+                        ? 'cheer'
+                        : next === 'heavy' || next === 'tired'
+                        ? 'heart'
+                        : next === 'overthinking'
+                        ? 'thinking'
+                        : 'thumbs_up'
+                    );
+                  }}
+                  className="bg-transparent font-semibold text-sanctuary-dew text-xs focus:outline-none cursor-pointer pr-0.5"
+                >
+                  {USER_FEELING_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id} className="bg-[#1C3B47] text-sanctuary-light">
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="flex items-center gap-1.5 rounded-xl bg-black/20 hover:bg-black/30 border border-sanctuary-mist/20 px-2.5 py-1 text-xs text-sanctuary-mist/90 transition">
               <label htmlFor="anbu-quick-voice-select" className="text-[11px] text-sanctuary-mist/75">
                 Voice:
               </label>
@@ -1036,29 +1221,76 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
         {/* Dominant Centered Floating 2D / Rive Avatar Canvas */}
         <div
-          className={`flex items-center justify-center px-2.5 sm:px-4 min-h-0 overflow-hidden ${
+          className={`relative z-10 flex flex-col items-center justify-center px-2.5 sm:px-4 min-h-0 overflow-hidden ${
             hasStageOverlay
               ? 'flex-1 min-h-[108px] sm:min-h-[170px] pt-0.5 pb-0.5'
-              : 'flex-1 pb-2 sm:pb-4'
+              : 'flex-1 pb-1 sm:pb-2'
           }`}
         >
-          <HerbaAvatar
-            state={assistantState}
-            animationState={activeAnimationState}
-            statusDetail={statusDetail}
-            style={db.settings.avatarStyle}
-            emotion={avatarEmotion}
-            activeEmote={activeEmote}
-            moodMode={selectedMoodMode}
-            micMuted={micMuted}
-            voiceMuted={!db.settings.speakResponses}
-            reducedMotion={Boolean(db.settings.reducedMotion)}
-            rivUrl={db.settings.customRivUrl || ''}
-            audioLevelRef={audioLevelRef}
-            previewTalkNonce={lipSyncNonce}
-            size={hasStageOverlay ? 210 : 360}
-            responsive
-          />
+          {/* Floating Interactive Reaction / Whisper Caption */}
+          {!hasStageOverlay && !chatDrawerOpen && stageReaction && (
+            <div
+              key={stageReaction.nonce}
+              className="sivam-stage-pop mb-1 sm:mb-1.5 max-w-xs sm:max-w-sm rounded-2xl bg-[#11262E]/82 backdrop-blur-md border border-sanctuary-dew/35 px-3.5 py-1.5 text-xs font-medium text-sanctuary-dew shadow-lg text-center"
+            >
+              “{stageReaction.text}”
+            </div>
+          )}
+
+          {/* Tap-to-React Avatar Stage */}
+          <div
+            role={!hasStageOverlay && !isPendingApproval ? 'button' : undefined}
+            tabIndex={!hasStageOverlay && !isPendingApproval ? 0 : undefined}
+            aria-label={!hasStageOverlay && !isPendingApproval ? 'Tap Anbu for a quick reaction' : undefined}
+            onClick={() => {
+              if (!hasStageOverlay && !isPendingApproval) {
+                handleStageAvatarInteract();
+              }
+            }}
+            onKeyDown={(e) => {
+              if (!hasStageOverlay && !isPendingApproval && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                handleStageAvatarInteract();
+              }
+            }}
+            className={`group relative flex-1 min-h-0 w-full flex flex-col items-center justify-center ${
+              !hasStageOverlay && !isPendingApproval
+                ? 'cursor-pointer select-none focus:outline-none'
+                : ''
+            }`}
+          >
+            <div
+              className={`w-full h-full min-h-0 flex items-center justify-center ${
+                !hasStageOverlay && !isPendingApproval
+                  ? 'transition-transform duration-150 ease-out group-hover:scale-[1.015] group-active:scale-[0.97]'
+                  : ''
+              }`}
+            >
+              <HerbaAvatar
+                state={assistantState}
+                animationState={activeAnimationState}
+                statusDetail={statusDetail}
+                style={db.settings.avatarStyle}
+                emotion={avatarEmotion}
+                activeEmote={activeEmote}
+                moodMode={selectedMoodMode}
+                micMuted={micMuted}
+                voiceMuted={!db.settings.speakResponses}
+                reducedMotion={Boolean(db.settings.reducedMotion)}
+                rivUrl={db.settings.customRivUrl || ''}
+                audioLevelRef={audioLevelRef}
+                previewTalkNonce={lipSyncNonce}
+                size={hasStageOverlay ? 210 : 350}
+                responsive
+              />
+            </div>
+
+            {!hasStageOverlay && !isPendingApproval && !stageReaction && !hasTappedStage && (
+              <span className="mt-0.5 text-[11px] font-medium text-sanctuary-mist/60 group-hover:text-sanctuary-dew/90 transition-colors">
+                Tap Anbu to say hey
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Anbu Blank-Slate "Memory Loss Patient" Awakening Stage Bubble */}
@@ -1252,7 +1484,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           <div
             role="dialog"
             aria-label="Conversation stream"
-            className="absolute inset-y-3 right-3 z-30 w-[calc(100%-1.5rem)] sm:w-[420px] md:w-[450px] rounded-2xl bg-sanctuary-paper/97 backdrop-blur-md text-sanctuary-ink border border-sanctuary-border shadow-2xl flex flex-col overflow-hidden"
+            className="sivam-drawer-in absolute inset-y-3 right-3 z-30 w-[calc(100%-1.5rem)] sm:w-[420px] md:w-[450px] rounded-2xl bg-sanctuary-paper/97 backdrop-blur-md text-sanctuary-ink border border-sanctuary-border shadow-2xl flex flex-col overflow-hidden"
           >
             {/* Drawer Header */}
             <div className="px-4 py-3 bg-white/85 border-b border-sanctuary-border flex items-center justify-between gap-2 shrink-0">
@@ -1519,16 +1751,16 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           <div className="flex items-center justify-between gap-2 rounded-xl bg-amber-500/12 border border-amber-300/30 px-3 py-1.5 text-[11px] text-amber-100">
             <span className="font-medium">
               {remainingMessages === 0
-                ? 'Daily free limit reached (0 of 10 messages left today).'
-                : `${remainingMessages} free ${remainingMessages === 1 ? 'message' : 'messages'} left today.`}
+                ? 'Daily free limit reached (0 of 10 conversations left today).'
+                : `${remainingMessages} free ${remainingMessages === 1 ? 'conversation' : 'conversations'} left today (text or Start Voice).`}
             </span>
             <button
               type="button"
               onClick={() =>
                 onRequireUpgrade?.(
                   remainingMessages === 0
-                    ? 'You have used all 10 free messages today. Start your 7-day free Pro trial for unlimited chats!'
-                    : 'Upgrade to Pro with a 7-day free trial for unlimited daily chats with Anbu!'
+                    ? 'You have used all 10 free conversations today. Start your 7-day free Pro trial for unlimited chats & Live Voice!'
+                    : 'Upgrade to Pro with a 7-day free trial for unlimited daily chats & Live Voice with Anbu!'
                 )
               }
               className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 px-2 py-0.5 font-bold text-amber-100 transition cursor-pointer shrink-0 whitespace-nowrap"
@@ -1556,20 +1788,22 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
           <div
             ref={quickPulseRef}
-            className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar"
+            className="flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar py-0.5"
           >
             {activeQuickPulses.map((pulse) => (
               <button
                 key={pulse.label}
                 type="button"
                 disabled={isBusy}
+                title={'hint' in pulse ? pulse.hint : pulse.label}
                 onClick={() => {
                   setAvatarPaused(false);
                   onSendMessage(pulse.label);
                 }}
-                className="shrink-0 whitespace-nowrap rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-sanctuary-light transition cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap rounded-xl bg-black/20 hover:bg-white/14 hover:-translate-y-0.5 hover:border-sanctuary-dew/45 active:scale-[0.98] border border-sanctuary-mist/20 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-medium text-sanctuary-light transition-all duration-150 cursor-pointer disabled:opacity-50 disabled:hover:translate-y-0"
               >
-                {pulse.label}
+                {getQuickPulseIcon(pulse.label)}
+                <span>{pulse.label}</span>
               </button>
             ))}
           </div>
@@ -1651,7 +1885,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               <div
                 role="menu"
                 aria-label="Show Anbu media options"
-                className="absolute bottom-full left-0 mb-2 z-40 w-52 rounded-xl bg-[#132931]/98 backdrop-blur-md border border-sanctuary-mist/25 shadow-2xl p-1.5 space-y-1"
+                className="sivam-stage-pop absolute bottom-full left-0 mb-2 z-40 w-52 rounded-xl bg-[#132931]/98 backdrop-blur-md border border-sanctuary-mist/25 shadow-2xl p-1.5 space-y-1"
               >
                 <button
                   type="button"
@@ -1757,9 +1991,9 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
             <button
               type="button"
               onClick={() => {
-                if (!isPro) {
+                if (!isPro && typeof remainingMessages === 'number' && remainingMessages <= 0) {
                   onRequireUpgrade?.(
-                    'Live Streaming Voice is a Pro feature. Start your 7-day free trial to talk live with Anbu!'
+                    'You have used all 10 free conversations today. Start your 7-day free Pro trial for unlimited chats & Live Voice!'
                   );
                   return;
                 }
@@ -1770,17 +2004,14 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               title={
                 isPro
                   ? 'Start Live Streaming Voice with Anbu'
-                  : 'Live Streaming Voice — Pro feature (7-day free trial)'
+                  : typeof remainingMessages === 'number'
+                  ? `Start Live Voice with Anbu (${remainingMessages} free conversation${remainingMessages === 1 ? '' : 's'} left today)`
+                  : 'Start Live Voice with Anbu (10 free conversations/day)'
               }
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl sivam-primary-btn text-sanctuary-deep h-10 w-10 sm:h-auto sm:w-auto sm:px-4 sm:py-2.5 text-xs sm:text-sm font-bold hover:opacity-95 transition cursor-pointer shrink-0 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl sivam-primary-btn text-sanctuary-deep h-10 w-10 sm:h-auto sm:w-auto sm:px-4 sm:py-2.5 text-xs sm:text-sm font-bold shadow-md hover:shadow-lg hover:-translate-y-px active:scale-[0.98] hover:opacity-95 transition-all duration-150 cursor-pointer shrink-0 whitespace-nowrap"
             >
-              {isPro ? <Mic className="w-4 h-4" /> : <Lock className="w-3.5 h-3.5" />}
+              <Mic className="w-4 h-4" />
               <span className="hidden sm:inline">Start Voice</span>
-              {!isPro && (
-                <span className="hidden sm:inline rounded-md bg-sanctuary-deep/15 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
-                  Pro
-                </span>
-              )}
             </button>
           ) : (
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">

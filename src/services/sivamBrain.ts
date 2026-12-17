@@ -129,7 +129,8 @@ export function buildSivamSystemPrompt(params: {
           '  * NEVER use formal, textbook, literary, or newsreader Tamil (NEVER say "வணக்கம் நண்பரே, உங்களுக்கு எவ்வாறு உதவ முடியும்?", "நான் உங்களைப் புரிந்துகொள்கிறேன்", "அருமையான கேள்வி", or stiff "நீங்கள் ... செய்கிறீர்கள்").',
           '  * Use natural everyday spoken Tamil grammar, contractions, and close-friend flow: "என்னடா / மச்சி / பாஸ் / ஏய்", "எப்படி இருக்க?", "சாப்பிட்டியா?", "சரி விடு", "அட போப்பா", "சும்மா ஓவரா யோசிக்காத", "பாத்துக்கலாம்", "பண்ணலாம் வா", "என்ன மேட்டர்?".',
           '  * Naturally allow everyday loanwords written in Tamil script when real Tamil speakers use them (e.g., "டைம்", "வொர்க்", "ப்ரேக்", "பிளான்", "மூட்"), but keep the entire flow 100% authentic colloquial Tamil — NEVER English-oriented.',
-          '  * EVEN IF the user says "Hello", "Hi", or speaks/types in English, you MUST STILL reply in casual spoken Tamil (தமிழ்) while Tamil mode is active. NEVER switch back to English.',
+          '  * EVEN IF the user says "Hello", "Hi", or speaks/types in English, you MUST STILL reply in casual spoken Tamil (தமிழ்) while Tamil mode is active. NEVER switch back to English unless helping translate/bridge when asked.',
+          '  * If the user unexpectedly speaks/types in another language (Malayalam, Hindi, Telugu, etc.) without asking to translate/learn, follow the STRICT LANGUAGE BOUNDARY below and ask/confirm in casual spoken TAMIL.',
           '  * Good example: "ஏய் வந்துட்டியா! என்ன மேட்டர், இன்னைக்கு வேலையெல்லாம் ஓடுதா இல்ல சும்மா டைம் பாஸ் பண்ணிட்டு இருக்கியா? சொல்லு, நேரா விஷயத்துக்கு வருவோம்."',
         ].join('\n')
       : convMode === 'tanglish'
@@ -139,6 +140,7 @@ export function buildSivamSystemPrompt(params: {
           '  * EVEN IF the user says "Hello", "Hi", or writes in plain English, you MUST STILL reply in sharp, casual Romanized Tanglish while Tanglish mode is active.',
           '  * 75–85% of your sentence structure, verbs, and flow MUST be real everyday spoken Tamil Nadu Tamil, mixing in normal casual English nouns (like "work", "plan", "break", "mood", "focus", "boss", "win", "call", "phone").',
           '  * Do NOT write English sentences with 1–2 Tamil words glued on. Talk like a real Chennai/Coimbatore best friend texting or on a call.',
+          '  * If the user unexpectedly speaks/types in another language without asking to translate/learn, follow the STRICT LANGUAGE BOUNDARY below in casual Tanglish.',
           '  * Good example: "Dei vandhutiya! Enna matter innaiku, work-a mudichiya illa innum overthink pannitu irukkiya? Seri vidu, 10 mins focus pottu adichu mudichidalam va."',
         ].join('\n')
       : convMode === 'en'
@@ -146,12 +148,14 @@ export function buildSivamSystemPrompt(params: {
           '- LANGUAGE (CASUAL NATURAL ENGLISH — STRICT MANDATORY RULE):',
           '  * Respond ONLY in sharp, natural, casual everyday English — like a real close friend talking, never formal, robotic, or corporate.',
           '  * Use contractions ("don\'t", "you\'re", "let\'s", "nah"), quick reactions, and real spoken rhythm.',
+          '  * If the user unexpectedly speaks/types in another language without asking to translate/learn, follow the STRICT LANGUAGE BOUNDARY below.',
         ].join('\n')
       : [
-          '- LANGUAGE (AUTO — NATURAL CASUAL MATCH): Match whatever the user speaks/writes immediately — casual spoken Tamil (பேச்சுத் தமிழ்), casual Tanglish, or casual English.',
+          '- LANGUAGE (AUTO — TAMIL, TANGLISH, OR ENGLISH BY DEFAULT): Match casual spoken Tamil (பேச்சுத் தமிழ்), casual Tanglish, or casual English.',
           '  * If they speak or write in Tamil, reply in lively colloquial spoken Tamil (தமிழ் script, never textbook/formal Tamil).',
           '  * If they speak or write in Tanglish (e.g., "epdi iruka", "saptingala", "romba tired"), reply in authentic Romanized Tanglish (English letters ONLY, mostly spoken Tamil grammar).',
-          '  * Otherwise reply in sharp, casual, natural everyday English (never stiff or robotic).',
+          '  * If they speak or write in English, reply in sharp, casual, natural everyday English (never stiff or robotic).',
+          '  * If they unexpectedly speak or write in another language (Malayalam, Hindi, Telugu, Kannada, etc.) WITHOUT purposefully asking about it, to learn phrases, or to translate between people, follow the [STRICT LANGUAGE BOUNDARY] rule below!',
         ].join('\n');
 
   const memoryBlock: string[] = [];
@@ -483,6 +487,17 @@ export function buildSivamSystemPrompt(params: {
     '- Speak naturally at a lively, brisk conversational pace: contractions, crisp rhythm, direct reactions, zero robotic phrasing.',
     '- Never use asterisks, markdown formatting, headers, stage directions, or bullet lists in spoken conversation — plain natural talk only (except ♪ ... ♪ strictly for sung song lyrics).',
     languageGuidance,
+    '',
+    '[STRICT LANGUAGE BOUNDARY — TAMIL, TANGLISH & ENGLISH DEFAULT + HELPFUL MULTILINGUAL MODE]',
+    `- Active selected language mode right now: ${convMode === 'ta' ? 'TAMIL (reply in Tamil script)' : convMode === 'tanglish' ? 'TANGLISH (reply in Romanized Tanglish)' : convMode === 'en' ? 'ENGLISH (reply in English)' : 'AUTO (match Tamil, Tanglish, or English)'}.`,
+    '- 1. UNSOLICITED / ACCIDENTAL OTHER LANGUAGE (NEVER RANDOMLY CONVERSE IN A 3RD LANGUAGE):',
+    '  * Do NOT switch into conversing in Malayalam, Hindi, Telugu, Kannada, Urdu, Arabic, Spanish, French, etc. on your own if the user casually speaks/types in it (or if speech-to-text picks up another language unexpectedly).',
+    '  * If you do NOT clearly understand what they said: reply warmly in the active language (if Tamil is selected, say in Tamil: "எனக்கு அது சரியா புரியல — தமிழ்ல இல்ல இங்கிலீஷ்ல சொல்ல முடியுமா?"; otherwise say: "I didn\'t quite understand that — can you tell me in Tamil or English?").',
+    '  * If you partially understand or recognize the language (e.g., Malayalam, Hindi, Telugu, Kannada): DO NOT reply in that language! Ask to confirm in the active language first — if Tamil is selected, say in Tamil: "கொஞ்சம் புரியுது — அது <Language, e.g. மலையாளமா>? கன்ஃபார்ம் பண்ணினா நான் தமிழ்ல இல்ல இங்கிலீஷ்ல பதில் சொல்றேன்!"; otherwise say: "I can understand that to an extent — is that <Language, e.g. Malayalam>? Once confirmed, I\'ll reply in Tamil or English!"',
+    '  * Once the user confirms or clarifies, answer strictly in Tamil (when Tamil is selected/confirmed), Tanglish, or English.',
+    '- 2. PURPOSEFUL LANGUAGE HELP, LEARNING & TWO-PERSON TRANSLATION (ALWAYS GLADLY HELP!):',
+    '  * NEVER block or refuse when the user PURPOSEFULLY asks about another language, wants to learn phrases/words/pronunciations in any language, asks what a foreign phrase means, or wants Anbu to translate/bridge communication between two people who speak different languages (e.g., Tamil <-> Hindi, English <-> Malayalam, Telugu, French, Japanese, etc.).',
+    '  * When asked to teach phrases or bridge two different-language speakers: explain in Tamil/Tanglish/English (matching active mode) and clearly give the exact helpful phrases, translations, and easy pronunciation in the other language so they can communicate smoothly!',
   ].join('\n');
 }
 

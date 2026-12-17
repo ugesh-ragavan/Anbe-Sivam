@@ -498,12 +498,20 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
     assert.equal(freeWeaveJson.code, 'UPGRADE_REQUIRED');
     assert.equal(freeWeaveJson.feature, 'story_weaving');
 
-    // D) Free user: Live Voice WebSocket rejected with UPGRADE_REQUIRED
-    const wsErrorMsg = await new Promise((resolve) => {
+    // D) Free user: Live Voice WebSocket allows standard voice while daily quota remains (blocked only if Kid Mode is requested)
+    const wsBeforeCapMsg = await new Promise((resolve) => {
       const ws = new WebSocket(`${wsBaseUrl}/ws/live`, {
         headers: { Origin: 'http://localhost:5173' },
       });
       let received = null;
+      const timer = setTimeout(() => {
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        resolve(received);
+      }, 1500);
       ws.on('open', () => {
         ws.send(
           JSON.stringify({
@@ -519,11 +527,56 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
         } catch {
           received = { raw: data.toString() };
         }
+        clearTimeout(timer);
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        resolve(received);
+      });
+      ws.on('close', () => {
+        clearTimeout(timer);
+        resolve(received);
+      });
+      ws.on('error', () => {
+        clearTimeout(timer);
+        resolve(received);
+      });
+    });
+    assert.notEqual(
+      wsBeforeCapMsg?.code,
+      'UPGRADE_REQUIRED',
+      'Free user with remaining daily quota must be allowed to initiate Start Voice'
+    );
+
+    const wsFreeKidMsg = await new Promise((resolve) => {
+      const ws = new WebSocket(`${wsBaseUrl}/ws/live`, {
+        headers: { Origin: 'http://localhost:5173' },
+      });
+      let received = null;
+      ws.on('open', () => {
+        ws.send(
+          JSON.stringify({
+            type: 'init',
+            idToken: TOKENS.freeUser,
+            voiceName: 'Puck',
+            kidMode: true,
+          })
+        );
+      });
+      ws.on('message', (data) => {
+        try {
+          received = JSON.parse(data.toString());
+        } catch {
+          received = { raw: data.toString() };
+        }
       });
       ws.on('close', () => resolve(received));
       ws.on('error', () => resolve(received));
     });
-    assert.equal(wsErrorMsg?.code, 'UPGRADE_REQUIRED');
+    assert.equal(wsFreeKidMsg?.code, 'UPGRADE_REQUIRED');
+    assert.equal(wsFreeKidMsg?.feature, 'kid_mode');
 
     // E) Free user: consumes 10 daily messages cleanly (using guarded prompt so no external Gemini call needed), then 11th is blocked (403 UPGRADE_REQUIRED)
     for (let i = 1; i <= 10; i++) {
@@ -560,7 +613,36 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
     assert.equal(json11.feature, 'daily_messages');
     assert.equal(json11.remainingMessages, 0);
 
-    // F) Pro user: passes Kid Mode & unlimited message checks without UPGRADE_REQUIRED
+    // F) Free user: once 10/10 daily conversations are consumed, /ws/live Start Voice is also blocked with UPGRADE_REQUIRED
+    const wsAfterCapMsg = await new Promise((resolve) => {
+      const ws = new WebSocket(`${wsBaseUrl}/ws/live`, {
+        headers: { Origin: 'http://localhost:5173' },
+      });
+      let received = null;
+      ws.on('open', () => {
+        ws.send(
+          JSON.stringify({
+            type: 'init',
+            idToken: TOKENS.freeUser,
+            voiceName: 'Puck',
+          })
+        );
+      });
+      ws.on('message', (data) => {
+        try {
+          received = JSON.parse(data.toString());
+        } catch {
+          received = { raw: data.toString() };
+        }
+      });
+      ws.on('close', () => resolve(received));
+      ws.on('error', () => resolve(received));
+    });
+    assert.equal(wsAfterCapMsg?.code, 'UPGRADE_REQUIRED');
+    assert.equal(wsAfterCapMsg?.feature, 'daily_messages');
+    assert.equal(wsAfterCapMsg?.remainingMessages, 0);
+
+    // G) Pro user: passes Kid Mode & unlimited message checks without UPGRADE_REQUIRED
     const proKidRes = await fetch(`${baseUrl}/api/anbu`, {
       method: 'POST',
       headers: {
