@@ -43,9 +43,12 @@ service cloud.firestore {
       return request.auth.token.get('email', '').lower();
     }
     function isBootstrapAdmin() {
-      return isSignedIn()
-        && authEmailLower() == 'its.me.ugesh@gmail.com'
-        && request.auth.token.get('email_verified', false) == true;
+      return isVerifiedUser()
+        && 'email' in request.auth.token
+        && authEmailLower() == 'its.me.ugesh@gmail.com';
+    }
+    function isPrimaryAdminEmailValue(val) {
+      return val is string && val.lower() == 'its.me.ugesh@gmail.com';
     }
     function isAdmin() {
       return isBootstrapAdmin()
@@ -64,7 +67,7 @@ service cloud.firestore {
       return isAdmin()
         && userId != request.auth.uid
         && exists(/databases/$(database)/documents/users/$(userId))
-        && get(/databases/$(database)/documents/users/$(userId)).data.email.lower() != 'its.me.ugesh@gmail.com';
+        && !isPrimaryAdminEmailValue(get(/databases/$(database)/documents/users/$(userId)).data.get('email', ''));
     }
     function isActiveUserDoc(userId) {
       return exists(/databases/$(database)/documents/users/$(userId))
@@ -121,6 +124,13 @@ service cloud.firestore {
         && data.get('role', 'member') == 'member'
         && ('activationCodeUsed' in data)
         && data.activationCodeUsed == 'ANBU00';
+    }
+    function isValidTrialActivationGrant(data) {
+      return data.activated == true
+        && data.get('disabled', false) == false
+        && data.get('role', 'member') == 'member'
+        && ('activationCodeUsed' in data)
+        && data.activationCodeUsed == 'ANBU03';
     }
     function isValidVaultMeta(meta) {
       return meta is map
@@ -487,7 +497,11 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().get('disabled', false) == false
         && (
-          isBootstrapAdmin()
+          (
+            isBootstrapAdmin()
+            && incoming().get('role', 'member') == 'admin'
+            && incoming().get('activated', false) == true
+          )
           || (
             (!('role' in incoming()) || incoming().role == 'member')
             && (!('activated' in incoming()) || incoming().activated == false)
@@ -498,6 +512,7 @@ service cloud.firestore {
             )
           )
           || isValidActivationGrant(incoming())
+          || isValidTrialActivationGrant(incoming())
         );
       allow update: if isValidId(userId)
         && isValidUserWorkspace(incoming(), userId)
@@ -530,22 +545,23 @@ service cloud.firestore {
             && existing().get('disabled', false) == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['vaultMeta', 'updatedAt'])
           ) ||
-          // Action 3: Bootstrap Admin self-bootstrap activation/role
+          // Action 3: Primary Bootstrap Admin initializes or repairs their own Admin role
           (
-            isOwner(userId)
-            && isBootstrapAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'activated', 'disabled', 'updatedAt'])
+            isBootstrapAdmin()
+            && isOwner(userId)
+            && existing().get('disabled', false) == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'activated', 'disabled', 'activationCodeUsed', 'updatedAt'])
             && incoming().role == 'admin'
             && incoming().activated == true
-            && incoming().get('disabled', false) == false
+            && incoming().disabled == false
           ) ||
-          // Action 4: Unactivated, non-disabled user redeems an Admin-issued atomic code document
+          // Action 4: Unactivated, non-disabled user redeems an Admin-issued atomic code OR self-serve ANBU03 3-day trial
           (
             isOwner(userId)
             && existing().get('disabled', false) == false
             && existing().get('activated', false) == false
             && incoming().diff(existing()).affectedKeys().hasOnly(['activated', 'role', 'activationCodeUsed', 'disabled', 'updatedAt'])
-            && isValidActivationGrant(incoming())
+            && (isValidActivationGrant(incoming()) || isValidTrialActivationGrant(incoming()))
           ) ||
           // Action 4B: Unactivated, non-disabled user submits ANBU00 access request (remains pending until Admin approves)
           (
@@ -555,18 +571,27 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['activated', 'role', 'activationCodeUsed', 'disabled', 'updatedAt'])
             && isValidPendingAccessRequest(incoming())
           ) ||
-          // Action 5: Admin enables/disables or updates access status of another user (cannot lock out bootstrap admin)
+          // Action 5: Admin enables/disables or updates access status of another user (cannot modify Primary Bootstrap Admin)
           (
             isAdmin()
             && userId != request.auth.uid
-            && existing().email.lower() != 'its.me.ugesh@gmail.com'
+            && !isPrimaryAdminEmailValue(existing().email)
             && incoming().diff(existing()).affectedKeys().hasOnly(['disabled', 'activated', 'role', 'activationCodeUsed', 'updatedAt'])
             && isOptionalStringOrNull(incoming(), 'activationCodeUsed', 32)
             && (!('role' in incoming()) || incoming().role in ['member', 'admin'])
           )
         );
-      allow delete: if (isOwner(userId) && isValidId(userId) && existing().get('disabled', false) == false)
-        || (isAdmin() && isValidId(userId) && userId != request.auth.uid && existing().email.lower() != 'its.me.ugesh@gmail.com');
+      allow delete: if (
+        isOwner(userId)
+        && isValidId(userId)
+        && resource != null
+        && existing().get('disabled', false) == false
+      ) || (
+        isAdmin()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && !isPrimaryAdminEmailValue(existing().email)
+      );
 
       // 2. User-Controlled Memory Notes
       match /memories/{memoryId} {

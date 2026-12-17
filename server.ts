@@ -155,6 +155,7 @@ export interface CreateServerOptions {
   razorpayClient?: RazorpayClientLike;
   billingConfig?: BillingRuntimeConfig;
   lookupActivationCode?: (code: string) => Promise<ActivationCodeLookupResult | null>;
+  isUserAdmin?: (uid: string) => Promise<boolean>;
 }
 
 export function redactSensitiveLog(input: unknown): string {
@@ -2106,23 +2107,74 @@ export async function createServer(options: CreateServerOptions = {}) {
     return null;
   };
 
-  const isCallerVerifiedAdmin = async (authUser: VerifiedAuthUser): Promise<boolean> => {
+  const fetchOwnUserDocViaRest = async (
+    uid: string,
+    callerIdToken?: string
+  ): Promise<{
+    role?: string;
+    activated?: boolean;
+    disabled?: boolean;
+    activationCodeUsed?: string;
+    email?: string;
+  } | null> => {
+    if (!callerIdToken || process.env.DISABLE_AUTO_LISTEN === '1') return null;
+    try {
+      const projectId = process.env.FIREBASE_PROJECT_ID?.trim() || DEFAULT_FIREBASE_PROJECT_ID;
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        projectId
+      )}/databases/${encodeURIComponent(FIRESTORE_DATABASE_ID)}/documents/users/${encodeURIComponent(uid)}`;
+      const fsRes = await fetch(url, {
+        headers: { Authorization: `Bearer ${callerIdToken}` },
+      });
+      if (!fsRes.ok) return null;
+      const docJson = (await fsRes.json()) as {
+        fields?: Record<string, { booleanValue?: boolean; stringValue?: string }>;
+      };
+      const fields = docJson.fields;
+      if (!fields) return null;
+      return {
+        role: fields.role?.stringValue,
+        activated: Boolean(fields.activated?.booleanValue),
+        disabled: Boolean(fields.disabled?.booleanValue),
+        activationCodeUsed: fields.activationCodeUsed?.stringValue,
+        email: fields.email?.stringValue,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const isCallerVerifiedAdmin = async (
+    authUser: VerifiedAuthUser,
+    callerIdToken?: string
+  ): Promise<boolean> => {
     const emailNorm = String(authUser.email || '').trim().toLowerCase();
     if (emailNorm === 'its.me.ugesh@gmail.com') return true;
-    const adminDb = getAdminFirestoreIfConfigured();
-    if (!adminDb) return false;
-    try {
-      const docSnap = await adminDb.collection('users').doc(authUser.uid).get();
-      if (!docSnap.exists) return false;
-      const data = docSnap.data();
-      return Boolean(
-        data?.role === 'admin' &&
-          data?.activated === true &&
-          data?.disabled !== true
-      );
-    } catch {
-      return false;
+    if (options.isUserAdmin) {
+      return Boolean(await options.isUserAdmin(authUser.uid));
     }
+    const adminDb = getAdminFirestoreIfConfigured();
+    if (adminDb) {
+      try {
+        const docSnap = await adminDb.collection('users').doc(authUser.uid).get();
+        if (!docSnap.exists) return false;
+        const data = docSnap.data();
+        return Boolean(
+          data?.role === 'admin' &&
+            data?.activated === true &&
+            data?.disabled !== true
+        );
+      } catch {
+        return false;
+      }
+    }
+    const restDoc = await fetchOwnUserDocViaRest(authUser.uid, callerIdToken);
+    if (!restDoc) return false;
+    return Boolean(
+      restDoc.role === 'admin' &&
+        restDoc.activated === true &&
+        restDoc.disabled !== true
+    );
   };
 
   const parseActivationCodeRecord = (
@@ -2206,7 +2258,8 @@ export async function createServer(options: CreateServerOptions = {}) {
   };
 
   const resolveEffectiveUserSubscription = async (
-    authUser: VerifiedAuthUser
+    authUser: VerifiedAuthUser,
+    callerIdToken?: string
   ): Promise<{ subscription: BillingSubscriptionState; isPro: boolean }> => {
     let sub = await billingStore.getSubscription(authUser.uid);
 
@@ -2219,50 +2272,56 @@ export async function createServer(options: CreateServerOptions = {}) {
     }
 
     const adminDb = getAdminFirestoreIfConfigured();
-    const emailNorm = String(authUser.email || '').trim().toLowerCase();
-    let isAdminAccount = emailNorm === 'its.me.ugesh@gmail.com';
+    const needsStaleAdminProAudit =
+      sub.plan === 'pro' && !sub.subscriptionId && sub.promoCode === 'ADMIN';
+    const needsTrialSyncCheck = !isSubscriptionEffectivePro(sub) && sub.plan === 'free' && !sub.trialEndsAt;
+
+    let userDocChecked = false;
     let userActivationCodeUsed = '';
 
-    if (adminDb && !isSubscriptionEffectivePro(sub)) {
-      try {
-        const userSnap = await adminDb.collection('users').doc(authUser.uid).get();
-        if (userSnap.exists) {
-          const data = userSnap.data();
-          if (
-            data?.role === 'admin' &&
-            data?.activated === true &&
-            data?.disabled !== true
-          ) {
-            isAdminAccount = true;
+    if (needsStaleAdminProAudit || needsTrialSyncCheck) {
+      if (adminDb) {
+        try {
+          const userSnap = await adminDb.collection('users').doc(authUser.uid).get();
+          userDocChecked = true;
+          if (userSnap.exists) {
+            userActivationCodeUsed = String(userSnap.data()?.activationCodeUsed || '')
+              .trim()
+              .toUpperCase();
           }
-          userActivationCodeUsed = String(data?.activationCodeUsed || '')
+        } catch {
+          // Ignore transient Firestore lookup error
+        }
+      } else if (callerIdToken && process.env.DISABLE_AUTO_LISTEN !== '1') {
+        const restDoc = await fetchOwnUserDocViaRest(authUser.uid, callerIdToken);
+        if (restDoc) {
+          userDocChecked = true;
+          userActivationCodeUsed = String(restDoc.activationCodeUsed || '')
             .trim()
             .toUpperCase();
         }
-      } catch {
-        // Ignore transient Firestore lookup error
       }
     }
 
-    if (!isAdminAccount && userActivationCodeUsed && isAdminProCodeMatch(userActivationCodeUsed)) {
-      isAdminAccount = true;
-    }
-
-    // Verified Admin accounts & Admin-code holders receive full Pro access automatically
-    if (isAdminAccount && !isSubscriptionEffectivePro(sub)) {
+    // Revoke legacy auto-Pro ('ADMIN' without subscriptionId) unless user explicitly redeemed ADMIN_PRO_CODE
+    if (
+      needsStaleAdminProAudit &&
+      userDocChecked &&
+      !isAdminProCodeMatch(userActivationCodeUsed)
+    ) {
       sub = await billingStore.saveSubscription(authUser.uid, {
-        plan: 'pro',
-        status: 'active',
-        billingCycle: null,
-        subscriptionId: null,
-        promoCode: 'ADMIN',
+        plan: 'free',
+        status: 'free',
+        promoCode: null,
         trialDays: null,
-        cancelAtCycleEnd: false,
         trialEndsAt: null,
         currentPeriodEnd: null,
         graceUntil: null,
       });
-    } else if (
+    }
+
+    // Pro access is only granted via a paid Razorpay subscription or an eligible trial/Pro activation code (never by role or email)
+    if (
       userActivationCodeUsed &&
       sub.plan === 'free' &&
       !sub.trialEndsAt &&
@@ -2270,7 +2329,7 @@ export async function createServer(options: CreateServerOptions = {}) {
     ) {
       let trialDays = userActivationCodeUsed === TRIAL_CODE_3DAY ? 3 : 0;
       if (trialDays === 0) {
-        const codeDoc = await lookupActivationCodeServer(userActivationCodeUsed);
+        const codeDoc = await lookupActivationCodeServer(userActivationCodeUsed, callerIdToken);
         if (codeDoc && codeDoc.durationDays > 0) {
           trialDays = codeDoc.durationDays;
         }
@@ -2306,8 +2365,13 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.get('/api/billing/status', requireFirebaseAuth, async (req, res) => {
     try {
       const authUser = (req as AuthenticatedRequest).authUser!;
+      const bearerHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const callerIdToken = bearerHeader.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : '';
       const cfg = getBillingConfig();
-      const { subscription: sub, isPro } = await resolveEffectiveUserSubscription(authUser);
+      const { subscription: sub, isPro } = await resolveEffectiveUserSubscription(
+        authUser,
+        callerIdToken || undefined
+      );
       const remainingMessages = isPro
         ? -1
         : Math.max(0, FREE_DAILY_MESSAGE_LIMIT - sub.dailyMessageCount);
@@ -2424,51 +2488,29 @@ export async function createServer(options: CreateServerOptions = {}) {
         });
       }
 
-      // 2. 3-Day Trial Code (ANBU03)
+      // 2. 3-Day Trial Code (ANBU03) — self-serve trial; does not require admin activation permission
       if (code === TRIAL_CODE_3DAY) {
         if (adminDb) {
-          const codeRef = adminDb.collection('activationCodes').doc(TRIAL_CODE_3DAY);
-          const codeSnap = await codeRef.get();
-          if (codeSnap.exists) {
-            const codeData = codeSnap.data() || {};
-            if (codeData.active !== true) {
-              return res.status(403).json({
-                error: 'The 3-day trial code ANBU03 is currently paused by the admin.',
+          try {
+            const codeRef = adminDb.collection('activationCodes').doc(TRIAL_CODE_3DAY);
+            const codeSnap = await codeRef.get();
+            if (!codeSnap.exists) {
+              await codeRef.set({
+                code: TRIAL_CODE_3DAY,
+                label: '3-Day Pro Trial Access (ANBU03)',
+                createdBy: 'system',
+                active: true,
+                maxUses: 500,
+                usedCount: alreadyRedeemedCodeDoc ? 1 : 0,
+                grantsRole: 'member',
+                durationDays: 3,
+                lastUsedBy: alreadyRedeemedCodeDoc ? authUser.uid : null,
+                createdAt: FieldValue.serverTimestamp(),
+                updatedAt: FieldValue.serverTimestamp(),
               });
             }
-            const usedCount = Number(codeData.usedCount) || 0;
-            const maxUses = Number(codeData.maxUses) || 1;
-            if (!alreadyRedeemedCodeDoc && usedCount >= maxUses) {
-              return res.status(403).json({
-                error: 'The 3-day trial code ANBU03 has reached its usage limit.',
-              });
-            }
-          } else {
-            // Auto-provision ANBU03 and revoke legacy codes when admin hasn't synced yet
-            const allCodesSnap = await adminDb.collection('activationCodes').limit(100).get();
-            const batch = adminDb.batch();
-            for (const docSnap of allCodesSnap.docs) {
-              if (docSnap.id !== TRIAL_CODE_3DAY && docSnap.data()?.active === true) {
-                batch.update(docSnap.ref, {
-                  active: false,
-                  updatedAt: FieldValue.serverTimestamp(),
-                });
-              }
-            }
-            batch.set(codeRef, {
-              code: TRIAL_CODE_3DAY,
-              label: '3-Day Pro Trial Access (ANBU03)',
-              createdBy: 'system',
-              active: true,
-              maxUses: 500,
-              usedCount: alreadyRedeemedCodeDoc ? 1 : 0,
-              grantsRole: 'member',
-              durationDays: 3,
-              lastUsedBy: alreadyRedeemedCodeDoc ? authUser.uid : null,
-              createdAt: FieldValue.serverTimestamp(),
-              updatedAt: FieldValue.serverTimestamp(),
-            });
-            await batch.commit();
+          } catch (seedErr) {
+            console.warn('[ANBU\'DEN seed ANBU03]', redactSensitiveLog(seedErr));
           }
         }
 
@@ -2593,24 +2635,12 @@ export async function createServer(options: CreateServerOptions = {}) {
           });
         }
 
-        // Single-use atomic Admin invite
+        // Single-use atomic Admin invite (grants Admin role, and strictly follows key durationDays for Pro trial vs Free plan)
         if (
           customCodeDoc.grantsRole === 'admin' &&
           customCodeDoc.maxUses === 1 &&
           (alreadyRedeemedCodeDoc ? customCodeDoc.usedCount <= 1 : customCodeDoc.usedCount === 0)
         ) {
-          const updated = await billingStore.saveSubscription(authUser.uid, {
-            plan: 'pro',
-            status: 'active',
-            billingCycle: null,
-            subscriptionId: null,
-            promoCode: 'ADMIN',
-            trialDays: null,
-            cancelAtCycleEnd: false,
-            trialEndsAt: null,
-            currentPeriodEnd: null,
-            graceUntil: null,
-          });
           if (adminDb) {
             try {
               if (!alreadyRedeemedCodeDoc) {
@@ -2638,10 +2668,37 @@ export async function createServer(options: CreateServerOptions = {}) {
               console.warn('[ANBU\'DEN redeem admin invite firestore]', redactSensitiveLog(fsErr));
             }
           }
+
+          let resultingSub = await billingStore.getSubscription(authUser.uid);
+          if (customCodeDoc.durationDays > 0 && !isSubscriptionEffectivePro(resultingSub)) {
+            const alreadyUsedTrial =
+              (await billingStore.hasUsedTrial(authUser.uid, authUser.email)) ||
+              Boolean(resultingSub.trialEndsAt);
+            if (!alreadyUsedTrial) {
+              const trialEndIso = new Date(
+                Date.now() + customCodeDoc.durationDays * 24 * 60 * 60 * 1000
+              ).toISOString();
+              resultingSub = await billingStore.saveSubscription(authUser.uid, {
+                plan: 'pro',
+                status: 'trialing',
+                billingCycle: null,
+                subscriptionId: null,
+                promoCode: code,
+                trialDays: customCodeDoc.durationDays,
+                hasUsedTrial: true,
+                cancelAtCycleEnd: false,
+                trialEndsAt: trialEndIso,
+                currentPeriodEnd: trialEndIso,
+                graceUntil: null,
+              });
+              await billingStore.markTrialUsed(authUser.uid, authUser.email);
+            }
+          }
+
           return res.json({
             ok: true,
-            subscription: updated,
-            effectiveIsPro: true,
+            subscription: resultingSub,
+            effectiveIsPro: isSubscriptionEffectivePro(resultingSub),
             grantedRole: 'admin',
             activationApplied: true,
             code,
@@ -2770,8 +2827,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       }
 
       return res.status(400).json({
-        error:
-          'Invalid or revoked code. Enter an active invite/trial key or the Admin code.',
+        error: 'Invalid or revoked code. Enter an active activation key.',
       });
     } catch (err) {
       console.error('[ANBU\'DEN redeem-code]', redactSensitiveLog(err));
@@ -3151,7 +3207,12 @@ export async function createServer(options: CreateServerOptions = {}) {
         lastItem?.parts?.some((p) => Boolean(p && typeof p === 'object' && p.functionResponse))
       );
 
-      const { subscription: currentSub, isPro } = await resolveEffectiveUserSubscription(authUser);
+      const bearerHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const callerIdToken = bearerHeader.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : '';
+      const { subscription: currentSub, isPro } = await resolveEffectiveUserSubscription(
+        authUser,
+        callerIdToken || undefined
+      );
       if (!isPro) {
         if (kidMode) {
           return res.status(403).json({
@@ -3785,7 +3846,9 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.post('/api/sivam/weave-story', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
     try {
       const authUser = (req as AuthenticatedRequest).authUser!;
-      const { isPro } = await resolveEffectiveUserSubscription(authUser);
+      const bearerHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const callerIdToken = bearerHeader.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : '';
+      const { isPro } = await resolveEffectiveUserSubscription(authUser, callerIdToken || undefined);
       if (!isPro) {
         return res.status(403).json({
           error: 'Weave Today\'s Story & Weekly Highlights require Pro. Start your 7-day free trial!',
@@ -4213,6 +4276,8 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.post('/api/admin/delete-user', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
     try {
       const caller = (req as AuthenticatedRequest).authUser!;
+      const bearerHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const callerIdToken = bearerHeader.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : '';
       const body = (req.body || {}) as { targetUid?: unknown; targetEmail?: unknown };
       const targetUid = typeof body.targetUid === 'string' ? body.targetUid.trim() : '';
       const targetEmail = typeof body.targetEmail === 'string' ? body.targetEmail.trim().toLowerCase() : '';
@@ -4224,37 +4289,21 @@ export async function createServer(options: CreateServerOptions = {}) {
         return res.status(400).json({ error: 'You cannot delete your own admin account here.' });
       }
       if (targetEmail === 'its.me.ugesh@gmail.com') {
-        return res.status(403).json({ error: 'The primary admin account cannot be deleted.' });
+        return res.status(403).json({ error: 'The primary bootstrap admin account cannot be deleted.' });
       }
 
-      const callerEmail = String(caller.email || '').trim().toLowerCase();
-      let isAuthorizedAdmin = callerEmail === 'its.me.ugesh@gmail.com';
-      let adminDb: Firestore | null = null;
-      if (hasAdminCredentials && getApps().length > 0) {
-        adminDb = getFirestore(getApp(), FIRESTORE_DATABASE_ID);
-        if (!isAuthorizedAdmin) {
-          const callerDoc = await adminDb.collection('users').doc(caller.uid).get();
-          const callerData = callerDoc.data();
-          isAuthorizedAdmin = Boolean(
-            callerDoc.exists &&
-              callerData?.role === 'admin' &&
-              callerData?.activated === true &&
-              callerData?.disabled !== true
-          );
-        }
-      }
-
-      if (!isAuthorizedAdmin) {
+      if (!(await isCallerVerifiedAdmin(caller, callerIdToken || undefined))) {
         return res.status(403).json({ error: 'Administrator privileges required.' });
       }
 
+      const adminDb = getAdminFirestoreIfConfigured();
       if (adminDb) {
         const targetSnap = await adminDb.collection('users').doc(targetUid).get();
         const storedEmail = String(targetSnap.data()?.email || targetEmail || '')
           .trim()
           .toLowerCase();
         if (storedEmail === 'its.me.ugesh@gmail.com') {
-          return res.status(403).json({ error: 'The primary admin account cannot be deleted.' });
+          return res.status(403).json({ error: 'The primary bootstrap admin account cannot be deleted.' });
         }
       }
 
@@ -4319,7 +4368,9 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.post('/api/admin/grant-trial', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
     try {
       const caller = (req as AuthenticatedRequest).authUser!;
-      if (!(await isCallerVerifiedAdmin(caller))) {
+      const bearerHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const callerIdToken = bearerHeader.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : '';
+      if (!(await isCallerVerifiedAdmin(caller, callerIdToken || undefined))) {
         return res.status(403).json({ error: 'Administrator privileges required.' });
       }
       const body = (req.body || {}) as {
@@ -4329,12 +4380,8 @@ export async function createServer(options: CreateServerOptions = {}) {
         code?: unknown;
       };
       const targetUid = typeof body.targetUid === 'string' ? body.targetUid.trim() : '';
-      const targetEmail = typeof body.targetEmail === 'string' ? body.targetEmail.trim().toLowerCase() : '';
       if (!targetUid || targetUid.length > 128 || !/^[A-Za-z0-9_.:-]+$/.test(targetUid)) {
         return res.status(400).json({ error: 'Invalid targetUid.' });
-      }
-      if (targetEmail === 'its.me.ugesh@gmail.com') {
-        return res.status(400).json({ error: 'The primary admin account already has permanent Pro access.' });
       }
       const rawDays = typeof body.days === 'number' && Number.isFinite(body.days) ? Math.round(body.days) : 3;
       const days = Math.max(1, Math.min(365, rawDays));
@@ -4395,7 +4442,9 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.post('/api/admin/revoke-other-codes', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
     try {
       const caller = (req as AuthenticatedRequest).authUser!;
-      if (!(await isCallerVerifiedAdmin(caller))) {
+      const bearerHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const callerIdToken = bearerHeader.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : '';
+      if (!(await isCallerVerifiedAdmin(caller, callerIdToken || undefined))) {
         return res.status(403).json({ error: 'Administrator privileges required.' });
       }
       const body = (req.body || {}) as { keepCodes?: unknown };
@@ -4464,7 +4513,9 @@ export async function createServer(options: CreateServerOptions = {}) {
   app.get('/api/admin/billing-summary', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
     try {
       const caller = (req as AuthenticatedRequest).authUser!;
-      if (!(await isCallerVerifiedAdmin(caller))) {
+      const bearerHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+      const callerIdToken = bearerHeader.startsWith('Bearer ') ? bearerHeader.slice(7).trim() : '';
+      if (!(await isCallerVerifiedAdmin(caller, callerIdToken || undefined))) {
         return res.status(403).json({ error: 'Administrator privileges required.' });
       }
       const summaries = billingStore.listUserBillingSummaries
@@ -4591,6 +4642,7 @@ export class ErrorOverlay extends HTMLElement {}
     let rollingInputTranscript = '';
     let isKidModeSession = false;
     let authenticatedUser: VerifiedAuthUser | null = null;
+    let authenticatedToken = '';
     let sessionIsPro = false;
     let freeRemainingMessages = -1;
     let turnHadUserInput = false;
@@ -4598,14 +4650,20 @@ export class ErrorOverlay extends HTMLElement {}
 
     // Pre-verify upgrade Authorization header if supplied
     const upgradeAuth = upgradeReq?.headers?.authorization;
-    const preAuthPromise: Promise<void> =
+    const upgradeBearer =
       typeof upgradeAuth === 'string' && upgradeAuth.startsWith('Bearer ')
-        ? verifyToken(upgradeAuth.slice('Bearer '.length).trim())
+        ? upgradeAuth.slice('Bearer '.length).trim()
+        : '';
+    const preAuthPromise: Promise<void> =
+      upgradeBearer
+        ? verifyToken(upgradeBearer)
             .then((u) => {
               authenticatedUser = u;
+              authenticatedToken = upgradeBearer;
             })
             .catch(() => {
               authenticatedUser = null;
+              authenticatedToken = '';
             })
         : Promise.resolve();
 
@@ -4676,6 +4734,7 @@ export class ErrorOverlay extends HTMLElement {}
             }
             try {
               authenticatedUser = await verifyToken(candidateToken);
+              authenticatedToken = candidateToken;
             } catch (authErr) {
               console.warn('[ANBU\'DEN /ws/live] Token rejected:', redactSensitiveLog(authErr));
               sendJson({
@@ -4689,7 +4748,7 @@ export class ErrorOverlay extends HTMLElement {}
           }
 
           const { subscription: liveSub, isPro: liveIsPro } =
-            await resolveEffectiveUserSubscription(authenticatedUser);
+            await resolveEffectiveUserSubscription(authenticatedUser, authenticatedToken || undefined);
           sessionIsPro = liveIsPro;
           isKidModeSession = Boolean(msg.kidMode);
 

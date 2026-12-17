@@ -55,6 +55,8 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
     promoTrialUser: 'tok-promo-trial-user-000007',
     adminCodeUser: 'tok-admin-code-user-000008',
     promoNDaysUser: 'tok-promo-ndays-user-000009',
+    verifiedAdminUser: 'tok-verified-admin-000010',
+    adminInviteUser: 'tok-admin-invite-000011',
   };
 
   const USERS = {
@@ -84,7 +86,7 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
       emailVerified: true,
     },
     [TOKENS.adminUser]: {
-      uid: 'uid-bootstrap-admin',
+      uid: 'uid-regular-ugesh',
       email: 'its.me.ugesh@gmail.com',
       emailVerified: true,
     },
@@ -101,6 +103,16 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
     [TOKENS.promoNDaysUser]: {
       uid: 'uid-promo-ndays-user',
       email: 'promo.ndays@example.com',
+      emailVerified: true,
+    },
+    [TOKENS.verifiedAdminUser]: {
+      uid: 'uid-verified-admin',
+      email: 'verified.admin@example.com',
+      emailVerified: true,
+    },
+    [TOKENS.adminInviteUser]: {
+      uid: 'uid-admin-invite-user',
+      email: 'admin.invite@example.com',
       emailVerified: true,
     },
   };
@@ -189,8 +201,19 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
             durationDays: 7,
           };
         }
+        if (code === 'ADMINFREE01') {
+          return {
+            code: 'ADMINFREE01',
+            active: true,
+            maxUses: 1,
+            usedCount: 0,
+            grantsRole: 'admin',
+            durationDays: 0,
+          };
+        }
         return null;
       },
+      isUserAdmin: async (uid) => uid === 'uid-verified-admin',
     });
     testServer = created.server;
 
@@ -701,21 +724,78 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
     );
   });
 
-  it('7. Grants Pro access for Admin code (ug3010), 3-day Pro trial + auto-expiry for ANBU03, and enforces Admin trial/revocation endpoints', async () => {
-    // A) Bootstrap admin email automatically resolves to Admin Pro
-    const adminStatusRes = await fetch(`${baseUrl}/api/billing/status`, {
+  it('7. Grants Primary Bootstrap Admin (its.me.ugesh@gmail.com) admin access without auto-Pro, requires code/subscription for Pro, and enforces trial/revocation endpoints', async () => {
+    // A) Primary Bootstrap Admin (its.me.ugesh@gmail.com) starts on Free plan (no auto-Pro!) while retaining admin privileges
+    const primaryAdminBillingRes = await fetch(`${baseUrl}/api/billing/status`, {
       method: 'GET',
       headers: {
         Origin: 'https://anbe-sivam.onrender.com',
         Authorization: `Bearer ${TOKENS.adminUser}`,
       },
     });
-    assert.equal(adminStatusRes.status, 200);
-    const adminStatusJson = await adminStatusRes.json();
-    assert.equal(adminStatusJson.effectiveIsPro, true);
-    assert.equal(adminStatusJson.subscription.promoCode, 'ADMIN');
+    assert.equal(primaryAdminBillingRes.status, 200);
+    const primaryAdminBillingJson = await primaryAdminBillingRes.json();
+    assert.equal(primaryAdminBillingJson.effectiveIsPro, false);
+    assert.equal(primaryAdminBillingJson.subscription.plan, 'free');
+    assert.equal(primaryAdminBillingJson.subscription.promoCode, null);
 
-    // B) Redeeming Admin code grants permanent Pro access without Razorpay subscription
+    // Primary Admin on Free plan still cannot use Pro-only Kid Mode without redeeming a Pro/trial code or subscribing
+    const primaryAdminKidAttempt = await fetch(`${baseUrl}/api/anbu`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://anbe-sivam.onrender.com',
+        Authorization: `Bearer ${TOKENS.adminUser}`,
+      },
+      body: JSON.stringify({ message: 'Tell me a rhyme', kidMode: true }),
+    });
+    assert.equal(primaryAdminKidAttempt.status, 403);
+    const primaryAdminKidJson = await primaryAdminKidAttempt.json();
+    assert.equal(primaryAdminKidJson.code, 'UPGRADE_REQUIRED');
+
+    // Primary Bootstrap Admin CAN invoke Admin control endpoints
+    const primaryAdminRevokeAttempt = await fetch(`${baseUrl}/api/admin/revoke-other-codes`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://anbe-sivam.onrender.com',
+        Authorization: `Bearer ${TOKENS.adminUser}`,
+      },
+    });
+    assert.equal(primaryAdminRevokeAttempt.status, 200);
+
+    // A2) Single-use Admin invite with 0 trial days grants admin role ONLY, staying on Free plan (no automatic Pro!)
+    const adminInviteRes = await fetch(`${baseUrl}/api/billing/redeem-code`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://anbu-den.onrender.com',
+        Authorization: `Bearer ${TOKENS.adminInviteUser}`,
+      },
+      body: JSON.stringify({ code: 'ADMINFREE01' }),
+    });
+    assert.equal(adminInviteRes.status, 200);
+    const adminInviteJson = await adminInviteRes.json();
+    assert.equal(adminInviteJson.ok, true);
+    assert.equal(adminInviteJson.grantedRole, 'admin');
+    assert.equal(adminInviteJson.effectiveIsPro, false);
+    assert.equal(adminInviteJson.subscription.plan, 'free');
+
+    // Verified Admin on Free plan cannot use Pro-only Kid Mode without a Pro code or subscription
+    const freeAdminKidAttempt = await fetch(`${baseUrl}/api/anbu`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://anbu-den.onrender.com',
+        Authorization: `Bearer ${TOKENS.verifiedAdminUser}`,
+      },
+      body: JSON.stringify({ message: 'Tell me a rhyme', kidMode: true }),
+    });
+    assert.equal(freeAdminKidAttempt.status, 403);
+    const freeAdminKidJson = await freeAdminKidAttempt.json();
+    assert.equal(freeAdminKidJson.code, 'UPGRADE_REQUIRED');
+
+    // B) Redeeming Admin Pro activation code grants Pro access without Razorpay subscription
     const redeemAdminCodeRes = await fetch(`${baseUrl}/api/billing/redeem-code`, {
       method: 'POST',
       headers: {
@@ -811,7 +891,7 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
     });
     assert.equal(dupTrialRes.status, 409);
 
-    // D) Non-admin cannot invoke admin grant-trial or revoke-other-codes; bootstrap admin succeeds
+    // D) Non-admin cannot invoke admin grant-trial or revoke-other-codes; verified role-based admin succeeds
     const nonAdminGrant = await fetch(`${baseUrl}/api/admin/grant-trial`, {
       method: 'POST',
       headers: {
@@ -828,7 +908,7 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
       headers: {
         'Content-Type': 'application/json',
         Origin: 'https://anbe-sivam.onrender.com',
-        Authorization: `Bearer ${TOKENS.adminUser}`,
+        Authorization: `Bearer ${TOKENS.verifiedAdminUser}`,
       },
       body: JSON.stringify({
         targetUid: 'uid-free-user',
@@ -858,7 +938,7 @@ describe("ANBU'DEN Razorpay Subscription & Free/Pro Gating Suite", () => {
       headers: {
         'Content-Type': 'application/json',
         Origin: 'https://anbe-sivam.onrender.com',
-        Authorization: `Bearer ${TOKENS.adminUser}`,
+        Authorization: `Bearer ${TOKENS.verifiedAdminUser}`,
       },
     });
     assert.equal(adminRevoke.status, 200);

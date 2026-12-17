@@ -58,11 +58,11 @@ export const ADMIN_EMAIL = 'its.me.ugesh@gmail.com';
 export const REQUEST_ACCESS_ACTIVATION_CODE = 'ANBU00';
 export const TRIAL_3DAY_ACTIVATION_CODE = 'ANBU03';
 
-const VALID_ID_RE = /[^a-zA-Z0-9_-]/g;
-
 export function isAdminEmail(email?: string | null): boolean {
-  return String(email || '').trim().toLowerCase() === ADMIN_EMAIL;
+  return normalizeEmail(email) === ADMIN_EMAIL;
 }
+
+const VALID_ID_RE = /[^a-zA-Z0-9_-]/g;
 
 export function normalizeActivationCode(raw: string): string {
   return String(raw || '')
@@ -395,28 +395,24 @@ export async function loadSivamWorkspaceCloud(params: {
     handleFirestoreError(err, OperationType.GET, userPath);
   }
 
-  const userIsAdmin = isAdminEmail(email);
+  const primaryAdmin = isAdminEmail(email);
 
   if (!userSnap.exists()) {
     const initial = createEmptySivamDb({
       name: displayName || email.split('@')[0] || 'Friend',
       email,
     });
-    initial.profile.role = userIsAdmin ? 'admin' : 'member';
-    initial.profile.activated = userIsAdmin;
+    initial.profile.role = primaryAdmin ? 'admin' : 'member';
+    initial.profile.activated = primaryAdmin;
     initial.profile.disabled = false;
-    initial.profile.activationCodeUsed = null;
-    if (userIsAdmin) {
-      initial.profile.adultConfirmed = true;
-      initial.profile.onboardingCompleted = true;
-    }
+    initial.profile.activationCodeUsed = primaryAdmin ? 'BOOTSTRAP' : null;
     try {
       await setDoc(userRef, {
         ownerId: uid,
         name: initial.profile.name,
         email: initial.profile.email,
         adultConfirmed: initial.profile.adultConfirmed,
-        disclosureAcceptedAt: userIsAdmin ? new Date().toISOString() : null,
+        disclosureAcceptedAt: null,
         countryCode: initial.profile.countryCode,
         preferredLanguage: initial.profile.preferredLanguage,
         onboardingCompleted: initial.profile.onboardingCompleted,
@@ -437,7 +433,7 @@ export async function loadSivamWorkspaceCloud(params: {
         role: initial.profile.role,
         activated: initial.profile.activated,
         disabled: false,
-        activationCodeUsed: null,
+        activationCodeUsed: initial.profile.activationCodeUsed,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -473,25 +469,28 @@ export async function loadSivamWorkspaceCloud(params: {
 
   await sivamVault.initForUser(uid, remoteVaultMeta);
 
-  let activated = Boolean(u.activated) || userIsAdmin;
-  let role: 'member' | 'admin' =
-    userIsAdmin || u.role === 'admin' ? 'admin' : 'member';
-  let disabled = userIsAdmin ? false : Boolean(u.disabled);
+  const activated = primaryAdmin ? true : Boolean(u.activated);
+  const role: 'member' | 'admin' = primaryAdmin
+    ? 'admin'
+    : u.role === 'admin'
+    ? 'admin'
+    : 'member';
+  const disabled = primaryAdmin ? false : Boolean(u.disabled);
+  const existingCodeUsed =
+    typeof u.activationCodeUsed === 'string' && u.activationCodeUsed ? u.activationCodeUsed : null;
+  const resolvedCodeUsed = existingCodeUsed || (primaryAdmin ? 'BOOTSTRAP' : null);
 
-  if (userIsAdmin && (!u.activated || u.role !== 'admin' || u.disabled === true)) {
-    try {
-      await updateDoc(userRef, {
-        role: 'admin',
-        activated: true,
-        disabled: false,
-        updatedAt: serverTimestamp(),
-      });
-      activated = true;
-      role = 'admin';
-      disabled = false;
-    } catch {
-      // ignore if email not verified yet
-    }
+  if (
+    primaryAdmin &&
+    (u.role !== 'admin' || u.activated !== true || u.disabled === true || !existingCodeUsed)
+  ) {
+    void updateDoc(userRef, {
+      role: 'admin',
+      activated: true,
+      disabled: false,
+      activationCodeUsed: resolvedCodeUsed,
+      updatedAt: serverTimestamp(),
+    }).catch(() => undefined);
   }
 
   const validCountries = new Set<CountryCode>(['IN', 'US', 'UK', 'CA', 'AU', 'SG', 'MY', 'AE', 'EU', 'INTL']);
@@ -513,7 +512,7 @@ export async function loadSivamWorkspaceCloud(params: {
     role,
     activated,
     disabled,
-    activationCodeUsed: typeof u.activationCodeUsed === 'string' ? u.activationCodeUsed : null,
+    activationCodeUsed: resolvedCodeUsed,
   };
 
   const resolvedAvatarStyle: AvatarStyle = (() => {
@@ -1417,6 +1416,7 @@ export async function redeemActivationCodeCloud(params: {
   }
 
   const isPendingRequest = code === REQUEST_ACCESS_ACTIVATION_CODE;
+  const isSelfServeTrial = code === TRIAL_3DAY_ACTIVATION_CODE;
   const grantsImmediateActivation = !isPendingRequest;
 
   const codeRef = doc(firestoreDb, 'activationCodes', code);
@@ -1425,18 +1425,20 @@ export async function redeemActivationCodeCloud(params: {
     try {
       codeSnap = await getDoc(codeRef);
     } catch (err) {
-      console.error('[SIVAM] activation code lookup failed', err);
-      return { ok: false, error: 'Could not verify that activation code right now. Please try again.' };
+      if (!isSelfServeTrial) {
+        console.error('[SIVAM] activation code lookup failed', err);
+        return { ok: false, error: 'Could not verify that activation code right now. Please try again.' };
+      }
+      codeSnap = null;
     }
   }
 
   let grantedRole: 'member' | 'admin' = 'member';
-  let hasFirestoreCodeDoc = false;
+  let incrementCodeDoc = false;
   let usedCount = 0;
-  let codeDurationDays = 0;
+  let codeDurationDays = isSelfServeTrial ? 3 : 0;
 
   if (codeSnap && codeSnap.exists()) {
-    hasFirestoreCodeDoc = true;
     const codeData = codeSnap.data() as Record<string, unknown>;
     const isActive = codeData.active === true;
     const maxUses = Number(codeData.maxUses) || 1;
@@ -1444,21 +1446,27 @@ export async function redeemActivationCodeCloud(params: {
     codeDurationDays =
       typeof codeData.durationDays === 'number' && Number.isFinite(codeData.durationDays)
         ? Math.max(0, Math.min(3650, Math.round(codeData.durationDays)))
-        : code === TRIAL_3DAY_ACTIVATION_CODE
+        : isSelfServeTrial
         ? 3
         : 0;
-    if (!isActive) {
-      return { ok: false, error: 'This activation code has been revoked or paused by the admin.' };
+    if (isSelfServeTrial) {
+      // ANBU03 is self-serve and does not require admin activation permission
+      incrementCodeDoc = isActive && usedCount < maxUses;
+    } else {
+      if (!isActive) {
+        return { ok: false, error: 'This activation code has been revoked or paused by the admin.' };
+      }
+      if (usedCount >= maxUses) {
+        return { ok: false, error: 'This activation code has already reached its usage limit.' };
+      }
+      incrementCodeDoc = true;
+      // Security: admin role grants strictly require single-use atomic code (maxUses === 1 && usedCount === 0)
+      if (codeData.grantsRole === 'admin' && maxUses === 1 && usedCount === 0) {
+        grantedRole = 'admin';
+      }
     }
-    if (usedCount >= maxUses) {
-      return { ok: false, error: 'This activation code has already reached its usage limit.' };
-    }
-    // Security: admin role grants strictly require single-use atomic code (maxUses === 1 && usedCount === 0)
-    if (codeData.grantsRole === 'admin' && maxUses === 1 && usedCount === 0) {
-      grantedRole = 'admin';
-    }
-  } else if (!isPendingRequest) {
-    // Delegate Admin Pro code or unseeded ANBU03 trial code to server-side verification
+  } else if (!isPendingRequest && !isSelfServeTrial) {
+    // Delegate Admin Pro code to server-side verification
     const serverRedeem = await redeemBillingCodeApi(code).catch((err) => ({
       ok: false as const,
       error: err instanceof Error ? err.message : 'Unable to verify activation code.',
@@ -1474,15 +1482,13 @@ export async function redeemActivationCodeCloud(params: {
     }
     return {
       ok: false,
-      error:
-        serverRedeem.error ||
-        'Invalid or revoked activation code. Enter ANBU03 for a 3-day trial or ANBU00 to request access.',
+      error: serverRedeem.error || 'Invalid or revoked code. Enter an active activation key.',
     };
   }
 
   const batch = writeBatch(firestoreDb);
 
-  if (hasFirestoreCodeDoc && grantsImmediateActivation) {
+  if (incrementCodeDoc && grantsImmediateActivation) {
     batch.update(codeRef, {
       usedCount: usedCount + 1,
       lastUsedBy: params.uid,
@@ -1725,8 +1731,19 @@ export async function createActivationCodeCloud(params: {
       ? 3
       : null;
   const path = `activationCodes/${code}`;
+  const codeDocRef = doc(firestoreDb, 'activationCodes', code);
   try {
-    await setDoc(doc(firestoreDb, 'activationCodes', code), {
+    const existingSnap = await getDoc(codeDocRef);
+    if (existingSnap.exists()) {
+      throw new Error(`Activation key ${code} already exists. Enter a different key name or delete the existing one.`);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('already exists')) {
+      throw err;
+    }
+  }
+  try {
+    await setDoc(codeDocRef, {
       code,
       label,
       createdBy: params.adminUid,
@@ -1794,15 +1811,20 @@ export async function listAllUsersCloud(): Promise<AdminUserRecord[]> {
         const data = d.data() as Record<string, unknown>;
         const email = clampStr(data.email || '', 200);
         const primaryAdmin = isAdminEmail(email);
+        const codeUsed =
+          typeof data.activationCodeUsed === 'string' && data.activationCodeUsed
+            ? data.activationCodeUsed
+            : primaryAdmin
+            ? 'BOOTSTRAP'
+            : null;
         return {
           uid: d.id,
           name: clampStr(data.name || email.split('@')[0] || 'Friend', 120),
           email,
           role: primaryAdmin || data.role === 'admin' ? ('admin' as const) : ('member' as const),
-          activated: primaryAdmin || Boolean(data.activated),
+          activated: primaryAdmin ? true : Boolean(data.activated),
           disabled: primaryAdmin ? false : Boolean(data.disabled),
-          activationCodeUsed:
-            typeof data.activationCodeUsed === 'string' ? data.activationCodeUsed : null,
+          activationCodeUsed: codeUsed,
           createdAt: tsToIso(data.createdAt),
           updatedAt: tsToIso(data.updatedAt),
         };
@@ -1853,8 +1875,8 @@ export async function deleteUserByAdminCloud(
 ): Promise<void> {
   const cleanUid = safeId(targetUid, 'user');
   const normEmail = normalizeEmail(targetEmail);
-  if (normEmail && isAdminEmail(normEmail)) {
-    throw new Error('The primary admin account cannot be deleted.');
+  if (isAdminEmail(normEmail)) {
+    throw new Error('The primary bootstrap admin account cannot be deleted.');
   }
 
   // Delete subcollections BEFORE deleting the parent /users/{uid} doc so rules can verify target exists
@@ -1889,22 +1911,27 @@ export function subscribeUserAccessCloud(
     disabled: boolean;
     role: 'member' | 'admin';
     activationCodeUsed: string | null;
-  }) => void
+  }) => void,
+  email?: string | null
 ): () => void {
   const userRef = doc(firestoreDb, 'users', uid);
+  const primaryAdmin = isAdminEmail(email);
   return onSnapshot(
     userRef,
     (snap) => {
       if (!snap.exists()) return;
       const data = snap.data() as Record<string, unknown>;
-      const email = String(data.email || '');
-      const primaryAdmin = isAdminEmail(email);
+      const codeUsed =
+        typeof data.activationCodeUsed === 'string' && data.activationCodeUsed
+          ? data.activationCodeUsed
+          : primaryAdmin
+          ? 'BOOTSTRAP'
+          : null;
       onChange({
-        activated: primaryAdmin || Boolean(data.activated),
+        activated: primaryAdmin ? true : Boolean(data.activated),
         disabled: primaryAdmin ? false : Boolean(data.disabled),
         role: primaryAdmin || data.role === 'admin' ? 'admin' : 'member',
-        activationCodeUsed:
-          typeof data.activationCodeUsed === 'string' ? data.activationCodeUsed : null,
+        activationCodeUsed: codeUsed,
       });
     },
     (err) => {

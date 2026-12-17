@@ -63,7 +63,7 @@ import {
   type AdminUserBillingSummary,
 } from '../services/billingClient';
 import {
-  ADMIN_EMAIL,
+  isAdminEmail,
   REQUEST_ACCESS_ACTIVATION_CODE,
   TRIAL_3DAY_ACTIVATION_CODE,
 } from '../services/sivamFirestore';
@@ -234,7 +234,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     effectiveIsPro &&
     !effectiveSub.subscriptionId &&
     !isPromo3DayTrial &&
-    (effectiveSub.promoCode === 'ADMIN' || isAdmin);
+    effectiveSub.promoCode === 'ADMIN';
   const remainingFreeMsgs = getRemainingFreeMessages(effectiveSub);
   const [confirmCancelSub, setConfirmCancelSub] = useState(false);
   const [cancelingSub, setCancelingSub] = useState(false);
@@ -541,10 +541,10 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     setCreatingCode(true);
     try {
       const parsedDurationDays =
-        codeRole === 'admin'
-          ? null
-          : codeDurationDays.trim() === ''
-          ? 3
+        codeDurationDays.trim() === ''
+          ? codeRole === 'admin'
+            ? 0
+            : 3
           : Math.max(0, Math.min(365, Math.round(Number(codeDurationDays) || 0)));
       const created = await onCreateActivationCode({
         customCode: customCode.trim() || undefined,
@@ -564,7 +564,18 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         window.setTimeout(() => setCopiedCode(null), 2000);
       }
     } catch (err) {
-      setCodeError(err instanceof Error ? err.message : 'Failed to create activation code.');
+      let friendlyMsg = err instanceof Error ? err.message : 'Failed to create activation code.';
+      try {
+        const parsed = JSON.parse(friendlyMsg) as { error?: string; path?: string };
+        if (parsed?.error) {
+          friendlyMsg = parsed.error.includes('Missing or insufficient permissions')
+            ? `Missing or insufficient permissions for ${parsed.path || 'activationCodes'}. Publish the latest firestore.rules to your Firebase project.`
+            : parsed.error;
+        }
+      } catch {
+        // Keep original message
+      }
+      setCodeError(friendlyMsg);
     } finally {
       setCreatingCode(false);
     }
@@ -619,7 +630,18 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
       await onDeleteUser(u.uid, u.email);
       setConfirmDeleteUid((prev) => (prev === u.uid ? null : prev));
     } catch (err) {
-      setUserActionError(err instanceof Error ? err.message : 'Could not delete user.');
+      let friendlyMsg = err instanceof Error ? err.message : 'Could not delete user.';
+      try {
+        const parsed = JSON.parse(friendlyMsg) as { error?: string; path?: string };
+        if (parsed?.error) {
+          friendlyMsg = parsed.error.includes('Missing or insufficient permissions')
+            ? `Missing or insufficient permissions for ${parsed.path || `users/${u.uid}`}. Publish the latest firestore.rules to your Firebase project and verify your account has active Admin access.`
+            : parsed.error;
+        }
+      } catch {
+        // Keep plain error message as-is
+      }
+      setUserActionError(friendlyMsg);
     } finally {
       setDeletingUid(null);
     }
@@ -686,8 +708,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
 
     const q = userSearch.trim().toLowerCase();
     if (!q) return true;
-    const isPrimary = u.email.toLowerCase() === ADMIN_EMAIL;
-    const keyText = (u.activationCodeUsed || (isPrimary ? 'BOOTSTRAP' : '')).toLowerCase();
+    const keyText = (u.activationCodeUsed || '').toLowerCase();
     return (
       u.name.toLowerCase().includes(q) ||
       u.email.toLowerCase().includes(q) ||
@@ -2009,8 +2030,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               ) : (
                 <ul className="space-y-2.5">
                   {filteredAdminUsers.map((u) => {
+                    const isPrimaryAdmin = isAdminEmail(u.email);
                     const isSelf = u.uid === currentUid;
-                    const isPrimaryAdmin = u.email.toLowerCase() === ADMIN_EMAIL;
                     const canModify = !isSelf && !isPrimaryAdmin;
                     const busyRow = updatingUid === u.uid;
                     const keyLabel =
@@ -2071,13 +2092,22 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                             )}
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
-                                u.role === 'admin'
+                                isPrimaryAdmin || u.role === 'admin'
                                   ? 'bg-sanctuary-deep text-sanctuary-light'
                                   : 'bg-sanctuary-paper border border-sanctuary-border text-sanctuary-muted'
                               }`}
                             >
-                              {u.role === 'admin' ? 'Admin' : 'User'}
+                              {isPrimaryAdmin
+                                ? 'Primary Admin'
+                                : u.role === 'admin'
+                                ? 'Admin'
+                                : 'User'}
                             </span>
+                            {isPrimaryAdmin && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sanctuary-paper border border-sanctuary-border text-sanctuary-deep">
+                                Bootstrap
+                              </span>
+                            )}
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${statusBadge.cls}`}
                             >
@@ -2210,7 +2240,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                             </>
                           ) : (
                             <span className="text-xs font-semibold text-sanctuary-subtle px-2">
-                              {isPrimaryAdmin ? 'Primary Admin' : 'You'}
+                              {isPrimaryAdmin ? 'Protected' : 'You'}
                             </span>
                           )}
                         </div>
@@ -2312,7 +2342,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                     <select
                       id="admin-code-role"
                       value={codeRole}
-                      onChange={(e) => setCodeRole(e.target.value === 'admin' ? 'admin' : 'member')}
+                      onChange={(e) => {
+                        const nextRole = e.target.value === 'admin' ? 'admin' : 'member';
+                        setCodeRole(nextRole);
+                        if (nextRole === 'admin') {
+                          setCodeMaxUses(1);
+                          setCodeDurationDays('0');
+                        } else if (codeDurationDays === '0') {
+                          setCodeDurationDays('3');
+                        }
+                      }}
                       className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
                     >
                       <option value="member">User</option>
@@ -2329,9 +2368,10 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                     </label>
                     <select
                       id="admin-code-uses"
-                      value={codeMaxUses}
+                      value={codeRole === 'admin' ? 1 : codeMaxUses}
+                      disabled={codeRole === 'admin'}
                       onChange={(e) => setCodeMaxUses(Number(e.target.value) || 1)}
-                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer"
+                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer disabled:bg-sanctuary-paper disabled:text-sanctuary-subtle"
                     >
                       <option value={1}>1 use</option>
                       <option value={5}>5 uses</option>
@@ -2355,9 +2395,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                       min={0}
                       max={365}
                       inputMode="numeric"
-                      disabled={codeRole === 'admin'}
-                      value={codeRole === 'admin' ? '' : codeDurationDays}
-                      placeholder={codeRole === 'admin' ? 'Admin' : '3'}
+                      value={codeDurationDays}
+                      placeholder={codeRole === 'admin' ? '0' : '3'}
                       onChange={(e) => {
                         const raw = e.target.value.replace(/[^0-9]/g, '');
                         if (raw === '') {
@@ -2367,7 +2406,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                         setCodeDurationDays(String(Math.min(365, Number(raw))));
                       }}
                       title="Days before moving to Free Plan (0 = Free Plan directly)"
-                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold tabular-nums text-sanctuary-deep disabled:bg-sanctuary-paper disabled:text-sanctuary-subtle"
+                      className="w-full rounded-xl border border-sanctuary-mist bg-white px-2.5 py-2 text-xs font-semibold tabular-nums text-sanctuary-deep"
                     />
                   </div>
 
@@ -2508,7 +2547,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                           {onDeleteActivationCode && (
                             <button
                               type="button"
-                              onClick={() => void onDeleteActivationCode(item.code)}
+                              onClick={() => {
+                                setCodeError(null);
+                                void onDeleteActivationCode(item.code).catch((err) => {
+                                  setCodeError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Could not delete activation key.'
+                                  );
+                                });
+                              }}
                               aria-label={`Delete key ${item.code}`}
                               className="p-1.5 rounded-xl text-sanctuary-subtle hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
                             >

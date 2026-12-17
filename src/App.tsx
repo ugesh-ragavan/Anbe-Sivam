@@ -3813,19 +3813,43 @@ export function App() {
       if (!user || !isCurrentUserAdmin()) {
         throw new Error('Only administrators can delete users.');
       }
-      if (targetUid === user.uid) {
-        throw new Error('You cannot delete your own account from Admin Access Control.');
+      if (targetUid === user.uid || isAdminEmail(targetEmail)) {
+        throw new Error('The primary bootstrap admin account cannot be deleted.');
       }
-      if (isAdminEmail(targetEmail)) {
-        throw new Error('The primary admin account cannot be deleted.');
+      let clientDeleted = false;
+      let clientErr: unknown = null;
+      try {
+        await deleteUserByAdminCloud(targetUid, targetEmail);
+        clientDeleted = true;
+      } catch (err) {
+        clientErr = err;
       }
-      await deleteUserByAdminCloud(targetUid, targetEmail);
-      // Best-effort server cleanup (deletes Firebase Auth user + billing/trial records when Admin IAM creds are configured)
-      void authFetch('/api/admin/delete-user', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetUid, targetEmail }),
-      }).catch(() => undefined);
+
+      // Server cleanup deletes Firebase Auth user + billing/trial records and acts as Firestore fallback when Admin IAM creds are configured
+      try {
+        const res = await authFetch('/api/admin/delete-user', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetUid, targetEmail }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          firestoreDeletedByServer?: boolean;
+        };
+        if (!clientDeleted) {
+          if (res.ok && data.ok && data.firestoreDeletedByServer) {
+            clientDeleted = true;
+          }
+        }
+      } catch {
+        // Ignore if server cleanup failed when clientDeleted already succeeded
+      }
+
+      if (!clientDeleted) {
+        throw clientErr instanceof Error
+          ? clientErr
+          : new Error('Could not delete user.');
+      }
       setAdminUsers((prev) => prev.filter((u) => u.uid !== targetUid));
     },
     [isCurrentUserAdmin]
@@ -3836,7 +3860,8 @@ export function App() {
     setCloudSynced(false);
     cloudSyncedRef.current = false;
     const userEmailNorm = normalizeEmail(user.email);
-    const primaryAdminNow = isAdminEmail(userEmailNorm);
+
+    const primaryAdmin = isAdminEmail(userEmailNorm);
 
     // Immediately isolate auth/role fields so stale localStorage never leaks admin/activation state before cloud verifies it
     setActivationCodes([]);
@@ -3850,10 +3875,10 @@ export function App() {
           normalizeEmail(prev.profile.email) === userEmailNorm && prev.profile.name
             ? prev.profile.name
             : user.displayName || userEmailNorm.split('@')[0] || 'Friend',
-        role: primaryAdminNow ? 'admin' : 'member',
-        activated: primaryAdminNow,
+        role: primaryAdmin ? 'admin' : 'member',
+        activated: primaryAdmin,
         disabled: false,
-        activationCodeUsed: null,
+        activationCodeUsed: primaryAdmin ? 'BOOTSTRAP' : null,
       },
     }));
 
@@ -3878,7 +3903,6 @@ export function App() {
         displayName: user.displayName || '',
       });
       const local = dbRef.current;
-      const primaryAdmin = isAdminEmail(user.email);
       const mergedProfile: UserProfile = {
         ...cloud.profile,
         email: userEmailNorm || cloud.profile.email,
@@ -3889,9 +3913,9 @@ export function App() {
           cloud.profile.disclosureAcceptedAt || local.profile.disclosureAcceptedAt || new Date().toISOString(),
         countryCode: cloud.profile.countryCode || local.profile.countryCode,
         role: primaryAdmin ? 'admin' : cloud.profile.role || 'member',
-        activated: primaryAdmin || Boolean(cloud.profile.activated),
+        activated: primaryAdmin ? true : Boolean(cloud.profile.activated),
         disabled: primaryAdmin ? false : Boolean(cloud.profile.disabled),
-        activationCodeUsed: cloud.profile.activationCodeUsed || null,
+        activationCodeUsed: cloud.profile.activationCodeUsed || (primaryAdmin ? 'BOOTSTRAP' : null),
       };
 
       // If user just signed up with an Activation Code, redeem it right now
@@ -3979,7 +4003,8 @@ export function App() {
       voiceRef.current?.setSpeakerMuted(!merged.settings.speakResponses);
 
       const effectiveAdmin =
-        primaryAdmin || (mergedProfile.role === 'admin' && Boolean(mergedProfile.activated) && !mergedProfile.disabled);
+        primaryAdmin ||
+        (mergedProfile.role === 'admin' && Boolean(mergedProfile.activated) && !mergedProfile.disabled);
       if (effectiveAdmin) {
         void Promise.all([
           ensureAnbu03AndRevokeLegacyOnceCloud(user.uid).then((codes) => setActivationCodes(codes)),
@@ -4047,44 +4072,48 @@ export function App() {
   const authUid = authUser?.uid || null;
   useEffect(() => {
     if (!authUid || !cloudSynced) return;
-    const unsub = subscribeUserAccessCloud(authUid, (access) => {
-      if (access.disabled) {
-        voiceRef.current?.stopAll();
-        setVoiceConnected(false);
-      }
-      setDb((prev) => {
-        if (
-          prev.profile.activated === access.activated &&
-          prev.profile.disabled === access.disabled &&
-          prev.profile.role === access.role &&
-          prev.profile.activationCodeUsed === access.activationCodeUsed
-        ) {
-          return prev;
+    const unsub = subscribeUserAccessCloud(
+      authUid,
+      (access) => {
+        if (access.disabled) {
+          voiceRef.current?.stopAll();
+          setVoiceConnected(false);
         }
-        if (
-          !prev.profile.activated &&
-          access.activated &&
-          !access.disabled &&
-          prev.profile.activationCodeUsed === REQUEST_ACCESS_ACTIVATION_CODE
-        ) {
-          setNudgeToast({
-            text: 'Your access was approved by the admin! Anbu is fully unlocked and ready to talk.',
-          });
-        }
-        return {
-          ...prev,
-          profile: {
-            ...prev.profile,
-            activated: access.activated,
-            disabled: access.disabled,
-            role: access.role,
-            activationCodeUsed: access.activationCodeUsed,
-          },
-        };
-      });
-    });
+        setDb((prev) => {
+          if (
+            prev.profile.activated === access.activated &&
+            prev.profile.disabled === access.disabled &&
+            prev.profile.role === access.role &&
+            prev.profile.activationCodeUsed === access.activationCodeUsed
+          ) {
+            return prev;
+          }
+          if (
+            !prev.profile.activated &&
+            access.activated &&
+            !access.disabled &&
+            prev.profile.activationCodeUsed === REQUEST_ACCESS_ACTIVATION_CODE
+          ) {
+            setNudgeToast({
+              text: 'Your access was approved by the admin! Anbu is fully unlocked and ready to talk.',
+            });
+          }
+          return {
+            ...prev,
+            profile: {
+              ...prev.profile,
+              activated: access.activated,
+              disabled: access.disabled,
+              role: access.role,
+              activationCodeUsed: access.activationCodeUsed,
+            },
+          };
+        });
+      },
+      authUser?.email
+    );
     return () => unsub();
-  }, [authUid, cloudSynced]);
+  }, [authUid, cloudSynced, authUser?.email]);
 
   // Real-time subscription listener + immediate backend billing status hydration
   useEffect(() => {
@@ -4674,16 +4703,21 @@ export function App() {
 
   const audioLevelRef = fallbackAudioLevelRef;
   const openRhythmCount = (db.rhythmTasks || []).filter((t) => !t.completed).length;
-  const isPrimaryAdmin = Boolean(authUser && isAdminEmail(authUser.email));
   const profileMatchesAuth = Boolean(
     authUser && normalizeEmail(db.profile.email) === normalizeEmail(authUser.email)
   );
-  const isUserDisabled = Boolean(authUser && !isPrimaryAdmin && profileMatchesAuth && db.profile.disabled);
+  const isPrimaryAdminNow = Boolean(authUser && isAdminEmail(authUser.email));
+  const isUserDisabled = Boolean(
+    authUser && !isPrimaryAdminNow && profileMatchesAuth && db.profile.disabled
+  );
   const isUserAdmin = Boolean(
     authUser &&
       cloudSynced &&
-      (isPrimaryAdmin ||
-        (profileMatchesAuth && db.profile.role === 'admin' && Boolean(db.profile.activated) && !isUserDisabled))
+      (isPrimaryAdminNow ||
+        (profileMatchesAuth &&
+          db.profile.role === 'admin' &&
+          Boolean(db.profile.activated) &&
+          !isUserDisabled))
   );
   const isUserActivated = Boolean(
     cloudSynced && (isUserAdmin || (profileMatchesAuth && db.profile.activated))
