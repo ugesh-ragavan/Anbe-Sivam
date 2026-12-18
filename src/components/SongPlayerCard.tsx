@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Heart, ListMusic, Music2, RotateCcw, SkipForward, Square, X } from 'lucide-react';
+import { Heart, ListMusic, Music2, Play, RotateCcw, SkipForward, Square, X } from 'lucide-react';
 import { ANBU_FAVORITE_SONGS, type ActiveSongSession, type AnbuSong } from '../services/anbuSongs';
 
 interface SongPlayerCardProps {
@@ -10,6 +10,7 @@ interface SongPlayerCardProps {
   onNextFav: () => void;
   onToggleUserFavorite: (title: string) => void;
   onPickSong: (song: AnbuSong | { title: string; language: 'ta' | 'en' | 'tanglish' }) => void;
+  onPlayFullSongOnYouTube?: (title: string) => void;
 }
 
 export const SongPlayerCard: React.FC<SongPlayerCardProps> = ({
@@ -20,6 +21,7 @@ export const SongPlayerCard: React.FC<SongPlayerCardProps> = ({
   onNextFav,
   onToggleUserFavorite,
   onPickSong,
+  onPlayFullSongOnYouTube,
 }) => {
   const [showSongbook, setShowSongbook] = useState(false);
   const [langFilter, setLangFilter] = useState<'all' | 'ta' | 'en'>('all');
@@ -35,7 +37,7 @@ export const SongPlayerCard: React.FC<SongPlayerCardProps> = ({
   });
 
   const langBadge =
-    session.language === 'en' ? 'English' : session.language === 'tanglish' ? 'Tanglish' : 'தமிழ்';
+    session.language === 'en' ? 'English' : session.language === 'tanglish' ? 'Tanglish' : 'Tamil';
 
   return (
     <div className="mx-auto w-full max-w-[380px] sm:max-w-[430px] max-h-[68vh] flex flex-col overflow-hidden rounded-2xl border border-rose-200/80 bg-white/95 p-3 sm:p-3.5 shadow-xl backdrop-blur-md">
@@ -85,18 +87,21 @@ export const SongPlayerCard: React.FC<SongPlayerCardProps> = ({
         <div className="mt-2.5 flex-1 min-h-0 overflow-y-auto rounded-xl bg-gradient-to-br from-rose-50/70 via-white to-amber-50/70 border border-rose-100/80 px-3 py-2.5">
           {session.status === 'playing' && (
             <div className="mb-2 flex items-end gap-1 h-3.5" aria-hidden="true">
-              {[0, 1, 2, 3, 4, 5].map((bar) => (
+              {[
+                'h-2',
+                'h-3',
+                'h-3.5',
+                'h-2.5',
+                'h-3.5',
+                'h-2',
+              ].map((heightCls, bar) => (
                 <span
                   key={bar}
-                  className="w-1 rounded-full bg-gradient-to-t from-rose-500 to-amber-400 animate-pulse"
-                  style={{
-                    height: `${45 + ((bar * 23) % 55)}%`,
-                    animationDelay: `${bar * 120}ms`,
-                  }}
+                  className={`w-1 ${heightCls} rounded-full bg-gradient-to-t from-rose-500 to-amber-400 animate-pulse`}
                 />
               ))}
               <span className="ml-1.5 text-[10px] font-semibold text-rose-500">
-                Live melody + lyrics
+                Thinking in tune · Singing live
               </span>
             </div>
           )}
@@ -121,7 +126,7 @@ export const SongPlayerCard: React.FC<SongPlayerCardProps> = ({
                       : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
                   }`}
                 >
-                  {tab === 'all' ? 'All' : tab === 'ta' ? 'தமிழ்' : 'English'}
+                  {tab === 'all' ? 'All' : tab === 'ta' ? 'Tamil' : 'English'}
                 </button>
               ))}
             </div>
@@ -181,7 +186,7 @@ export const SongPlayerCard: React.FC<SongPlayerCardProps> = ({
                     <p className="truncate text-[10px] text-slate-500">{song.artist}</p>
                   </div>
                   <span className="ml-2 shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                    {song.language === 'en' ? 'EN' : 'தமிழ்'}
+                    {song.language === 'en' ? 'EN' : 'Tamil'}
                   </span>
                 </button>
               ))}
@@ -222,7 +227,24 @@ export const SongPlayerCard: React.FC<SongPlayerCardProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {onPlayFullSongOnYouTube && (
+            <button
+              type="button"
+              onClick={() =>
+                onPlayFullSongOnYouTube(
+                  session.artist && session.artist !== 'Requested Song' && session.artist !== 'Preparing song...'
+                    ? `${session.title} ${session.artist}`
+                    : session.title
+                )
+              }
+              title="Play original full song via YouTube floating player"
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 transition cursor-pointer"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              YouTube Full
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onToggleUserFavorite(session.title)}

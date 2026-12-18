@@ -456,6 +456,45 @@ export interface PillarFocusItem {
   createdAt: string;
 }
 
+export type MicroLogKind =
+  | 'expense'
+  | 'water'
+  | 'sleep'
+  | 'workout'
+  | 'nutrition'
+  | 'habit';
+
+export interface MicroLogEntry {
+  id: string;
+  kind: MicroLogKind;
+  summary: string;
+  amountInr?: number | null;
+  quantity?: number | null;
+  unit?: string | null;
+  loggedDate: string; // YYYY-MM-DD (IST)
+  source: 'chat' | 'voice' | 'manual';
+  createdAt: string;
+}
+
+export interface MusicQueueTrack {
+  videoId: string;
+  title: string;
+  artist?: string | null;
+  thumbnailUrl?: string | null;
+  embedUrl: string;
+  canonicalUrl: string;
+}
+
+export interface SongMoodAffinity {
+  id: string;
+  title: string;
+  artist?: string | null;
+  moodBucket: 'comfort' | 'uplift' | 'focus';
+  feelingContext: string;
+  playCount: number;
+  lastPlayedAt: string;
+}
+
 export interface AgenticActionNotice {
   kind:
     | 'quest'
@@ -469,7 +508,8 @@ export interface AgenticActionNotice {
     | 'journal'
     | 'star_day'
     | 'hard_lesson'
-    | 'mood';
+    | 'mood'
+    | 'micro_log';
   taskId: string;
   taskTitle: string;
   flow?: RhythmFlow;
@@ -590,6 +630,8 @@ export interface SivamDatabase {
   dailyAnchors?: DailyAnchor[];
   resilienceReceipts?: ResilienceReceipt[];
   pillarFocuses?: PillarFocusItem[];
+  microLogs?: MicroLogEntry[];
+  songAffinities?: SongMoodAffinity[];
   vaultMeta?: VaultMetadata | null;
   messages: TranscriptEntry[];
 }
@@ -625,7 +667,7 @@ export interface UserBillingSubscription {
 
 export const FREE_TIER_LIMITS = {
   dailyMessages: 10,
-  maxCorePillars: 3,
+  maxCorePillars: 4,
   maxActiveQuests: 5,
   maxManualJournalEntries: 10,
 } as const;

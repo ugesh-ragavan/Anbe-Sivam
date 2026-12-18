@@ -11,6 +11,7 @@ import {
   Check,
   Trash2,
   ArrowLeft,
+  Wallet,
 } from 'lucide-react';
 import type { NavPage, RhythmFlow, RhythmTask, SivamDatabase } from '../types';
 
@@ -31,10 +32,12 @@ export const LifePillarsView: React.FC<LifePillarsViewProps> = ({
   const careerTotal = Math.max(1, tasks.filter((t) => t.pillar === 'career').length);
   const healthDone = tasks.filter((t) => t.pillar === 'health' && t.completed).length;
   const healthTotal = Math.max(1, tasks.filter((t) => t.pillar === 'health').length);
+  const financeDone = tasks.filter((t) => t.pillar === 'finance' && t.completed).length;
+  const financeTotal = Math.max(1, tasks.filter((t) => t.pillar === 'finance').length);
   const soulScore = Math.min(100, 68 + db.journalEntries.length * 6);
 
   const pillars: Array<{
-    id: 'career' | 'health' | 'soul';
+    id: 'career' | 'health' | 'finance' | 'soul';
     name: string;
     subtitle: string;
     status: string;
@@ -67,6 +70,17 @@ export const LifePillarsView: React.FC<LifePillarsViewProps> = ({
       note: 'Compassionate biological attunement—gentle invitations for water, breath, and rest instead of punitive streaks.',
     },
     {
+      id: 'finance',
+      name: 'Finance',
+      subtitle: 'Spending & Clarity',
+      status: financeDone > 0 ? 'Steady' : 'Mindful',
+      percent: Math.min(100, Math.round(52 + (financeDone / financeTotal) * 34)),
+      barClass: 'bg-sanctuary-pine',
+      badgeClass: 'bg-sanctuary-tint text-sanctuary-deep',
+      icon: Wallet,
+      note: 'Calm daily spending awareness, bills clarity, and steady savings habits with zero shame.',
+    },
+    {
       id: 'soul',
       name: 'Soul',
       subtitle: 'Inner Peace & Joy',
@@ -91,7 +105,7 @@ export const LifePillarsView: React.FC<LifePillarsViewProps> = ({
               Life Pillars
             </h1>
             <p className="text-sm text-sanctuary-muted mt-1">
-              A calm equilibrium check across Career, Health, and Soul—never guilt-driven tracking.
+              A calm equilibrium check across Career, Health, Finance, and Soul—never guilt-driven tracking.
             </p>
           </div>
           <button
@@ -104,7 +118,7 @@ export const LifePillarsView: React.FC<LifePillarsViewProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {pillars.map((p) => {
             const Icon = p.icon;
             const pillarItems = focuses.filter((f) => f.pillar === p.id);
@@ -280,6 +294,7 @@ export const RhythmTasksView: React.FC<RhythmTasksViewProps> = ({
           >
             <option value="career">Career</option>
             <option value="health">Health</option>
+            <option value="finance">Finance</option>
             <option value="soul">Soul</option>
           </select>
           <button

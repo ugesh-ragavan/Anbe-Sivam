@@ -229,9 +229,11 @@ export const JournalPage: React.FC<JournalPageProps> = ({
   // Voice-to-text dictation inside Quick Note composer
   const [dictating, setDictating] = useState(false);
   const [dictateLang, setDictateLang] = useState<'en-IN' | 'ta-IN'>(
-    db.settings.speechLanguage === 'ta-IN' || db.settings.conversationMode === 'ta'
-      ? 'ta-IN'
-      : 'en-IN'
+    db.settings.conversationMode === 'en' ||
+      db.settings.speechLanguage === 'en-IN' ||
+      db.settings.speechLanguage === 'en-US'
+      ? 'en-IN'
+      : 'ta-IN'
   );
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
 
@@ -486,7 +488,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
         completedTasks,
         moodSummary: latestMood,
         pillars: activePillars.map((p) => ({ id: p.id, name: p.name })),
-        language: db.settings.conversationMode || db.settings.speechLanguage || 'auto',
+        language: db.settings.conversationMode || db.settings.speechLanguage || 'ta',
       });
 
       const stamp = deriveStampFromMood(woven.dominantMood);
@@ -576,7 +578,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
         })),
         moodLabels,
         pillars: activePillars.map((p) => ({ id: p.id, name: p.name })),
-        language: db.settings.conversationMode || db.settings.speechLanguage || 'auto',
+        language: db.settings.conversationMode || db.settings.speechLanguage || 'ta',
       });
       setWeeklyRecap(recap);
     } catch (err) {
@@ -658,7 +660,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
       const res = await requestJournalFollowUps({
         entryText: trimmed,
         moodEmotion: stampObj?.mappedEmotion || db.moodCheckIns[0]?.emotion || null,
-        language: db.settings.speechLanguage,
+        language: db.settings.conversationMode || db.settings.speechLanguage || 'ta',
       });
       if (res.crisisTriggered) {
         onTriggerCrisis(trimmed, 'Possible distress detected');
@@ -1115,7 +1117,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                 maxLength={4000}
                 placeholder={
                   dictating
-                    ? `Listening (${dictateLang === 'ta-IN' ? 'தமிழ்' : 'English / Tanglish'})... speak freely`
+                    ? `Listening (${dictateLang === 'ta-IN' ? 'Tamil' : 'English / Tanglish'})... speak freely`
                     : activePrompt ||
                       (composerMode === 'happy_moment'
                         ? 'What made today worth starring? A laugh, a small joy, a proud win...'
@@ -1134,7 +1136,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   title="Switch dictation language between English/Tanglish and Tamil"
                   className="rounded-lg bg-white/90 hover:bg-sanctuary-tint border border-sanctuary-border px-2 py-1 text-[11px] font-semibold text-sanctuary-pine transition cursor-pointer"
                 >
-                  {dictateLang === 'ta-IN' ? 'தமிழ்' : 'EN'}
+                  {dictateLang === 'ta-IN' ? 'Tamil' : 'EN'}
                 </button>
                 <button
                   type="button"
@@ -1143,7 +1145,7 @@ export const JournalPage: React.FC<JournalPageProps> = ({
                   title={
                     dictating
                       ? 'Stop voice journaling'
-                      : `Voice journal (${dictateLang === 'ta-IN' ? 'தமிழ்' : 'English / Tanglish'})`
+                      : `Voice journal (${dictateLang === 'ta-IN' ? 'Tamil' : 'English / Tanglish'})`
                   }
                   className={`inline-flex items-center justify-center w-8 h-8 rounded-xl border transition cursor-pointer ${
                     dictating

@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   Smile,
   Sparkles,
+  Table2,
   Ticket,
   Trash2,
   Tv,
@@ -357,7 +358,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const [previewText, setPreviewText] = useState<string | null>(null);
 
   // Admin Access Control state
-  const [adminTab, setAdminTab] = useState<'users' | 'keys' | 'maintenance'>('users');
+  const [adminTab, setAdminTab] = useState<'users' | 'sheet' | 'keys' | 'maintenance'>('users');
   const [userStatusFilter, setUserStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'pending'>('all');
   const [userSearch, setUserSearch] = useState('');
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
@@ -410,7 +411,13 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     ...(db.settings.checkInSchedule || {}),
   };
 
-  const convMode: ConversationLanguageMode = db.settings.conversationMode || 'auto';
+  const convMode: ConversationLanguageMode =
+    db.settings.conversationMode ||
+    (db.settings.speechLanguage === 'en-IN' || db.settings.speechLanguage === 'en-US'
+      ? 'en'
+      : db.settings.speechLanguage === 'auto'
+      ? 'ta'
+      : 'ta');
   const micInputMode: MicInputMode = db.settings.micInputMode || 'auto';
   const selectedVoice = resolveEffectiveVoiceName(
     db.settings.voiceName,
@@ -507,7 +514,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     void onUpdateSettings({ personaCalibration: found.calibration });
     const sample = buildPersonaPreviewSample(found.calibration, convMode, db.profile.name);
     setPreviewMood(sample.moodMode);
-    setPreviewText(null);
+    setPreviewText(sample.text);
   };
 
   const handlePreviewTone = () => {
@@ -1389,10 +1396,10 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                   }}
                   className="w-full rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2.5 text-sm text-sanctuary-deep cursor-pointer"
                 >
-                  <option value="auto">Auto-Match</option>
-                  <option value="en">English</option>
-                  <option value="ta">Tamil (தமிழ்)</option>
+                  <option value="ta">Conversational Tamil · Default</option>
                   <option value="tanglish">Tanglish (Tamil in English letters)</option>
+                  <option value="en">English</option>
+                  <option value="auto">Auto-Match (Tamil / Tanglish / English)</option>
                 </select>
               </div>
 
@@ -2246,6 +2253,18 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setAdminTab('sheet')}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    adminTab === 'sheet'
+                      ? 'bg-sanctuary-deep text-sanctuary-light shadow-xs'
+                      : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                  }`}
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>Admin Sheet ({totalUsersCount})</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setAdminTab('keys')}
                   className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
                     adminTab === 'keys'
@@ -2277,24 +2296,29 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 </button>
               </div>
 
-              {adminTab !== 'maintenance' && (adminTab === 'users' ? onRefreshUsers : onRefreshActivationCodes) && (
+              {adminTab !== 'maintenance' &&
+                ((adminTab === 'users' || adminTab === 'sheet')
+                  ? onRefreshUsers
+                  : onRefreshActivationCodes) && (
                 <button
                   type="button"
                   onClick={() => {
-                    if (adminTab === 'users') {
+                    if (adminTab === 'users' || adminTab === 'sheet') {
                       void onRefreshUsers?.();
                     } else {
                       void onRefreshActivationCodes?.();
                     }
                   }}
-                  disabled={adminTab === 'users' ? usersLoading : codesLoading}
+                  disabled={(adminTab === 'users' || adminTab === 'sheet') ? usersLoading : codesLoading}
                   title="Refresh"
                   aria-label="Refresh admin data"
                   className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 ${
-                      (adminTab === 'users' ? usersLoading : codesLoading) ? 'animate-spin' : ''
+                      ((adminTab === 'users' || adminTab === 'sheet') ? usersLoading : codesLoading)
+                        ? 'animate-spin'
+                        : ''
                     }`}
                   />
                 </button>
@@ -2637,6 +2661,424 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                     );
                   })}
                 </ul>
+              )}
+            </div>
+          ) : adminTab === 'sheet' ? (
+            <div className="space-y-4">
+              {/* KPI Filter Summary Row */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setUserStatusFilter('all')}
+                  className={`text-left rounded-2xl border px-4 py-3 transition cursor-pointer bg-sanctuary-paper/80 border-sanctuary-border hover:border-sanctuary-mist ${
+                    userStatusFilter === 'all' ? 'ring-2 ring-sanctuary-pine/30' : ''
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-muted">
+                    Total Users
+                  </p>
+                  <p className="text-2xl font-extrabold tabular-nums text-sanctuary-deep mt-1">
+                    {totalUsersCount}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setUserStatusFilter('enabled')}
+                  className={`text-left rounded-2xl border px-4 py-3 transition cursor-pointer bg-emerald-50/70 border-emerald-200 hover:border-emerald-300 ${
+                    userStatusFilter === 'enabled' ? 'ring-2 ring-emerald-500/30' : ''
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                    Enabled
+                  </p>
+                  <p className="text-2xl font-extrabold tabular-nums text-emerald-900 mt-1">
+                    {enabledUsersCount}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setUserStatusFilter('disabled')}
+                  className={`text-left rounded-2xl border px-4 py-3 transition cursor-pointer bg-rose-50/70 border-rose-200 hover:border-rose-300 ${
+                    userStatusFilter === 'disabled' ? 'ring-2 ring-rose-500/30' : ''
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                    Disabled
+                  </p>
+                  <p className="text-2xl font-extrabold tabular-nums text-rose-900 mt-1">
+                    {disabledUsersCount}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setUserStatusFilter('pending')}
+                  className={`text-left rounded-2xl border px-4 py-3 transition cursor-pointer bg-amber-50/70 border-amber-200 hover:border-amber-300 ${
+                    userStatusFilter === 'pending' ? 'ring-2 ring-amber-500/30' : ''
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                    Pending
+                  </p>
+                  <p className="text-2xl font-extrabold tabular-nums text-amber-900 mt-1">
+                    {pendingUsersCount}
+                  </p>
+                </button>
+              </div>
+
+              {userActionError && (
+                <div className="rounded-2xl bg-rose-50 border border-rose-200 px-3.5 py-2 text-xs text-rose-800">
+                  {userActionError}
+                </div>
+              )}
+
+              {/* Search + Filter + Export CSV */}
+              <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-sanctuary-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Filter admin sheet by name, email, or key..."
+                    className="w-full rounded-2xl border border-sanctuary-border bg-sanctuary-paper pl-10 pr-3.5 py-2.5 text-xs text-sanctuary-deep placeholder:text-sanctuary-subtle"
+                  />
+                </div>
+
+                <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border p-1 flex items-center gap-1 overflow-x-auto shrink-0">
+                  {(
+                    [
+                      { id: 'all', label: `All (${totalUsersCount})` },
+                      { id: 'enabled', label: `Enabled (${enabledUsersCount})` },
+                      { id: 'disabled', label: `Disabled (${disabledUsersCount})` },
+                      { id: 'pending', label: `Pending (${pendingUsersCount})` },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setUserStatusFilter(opt.id)}
+                      className={`rounded-xl px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                        userStatusFilter === opt.id
+                          ? 'bg-sanctuary-deep text-sanctuary-light'
+                          : 'text-sanctuary-muted hover:text-sanctuary-deep'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const csvEscape = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                    const headers = ['#', 'Name', 'Email', 'Role', 'Status', 'Plan / Trial', 'Key', 'Joined', 'UID'];
+                    const rows = filteredAdminUsers.map((u, idx) => {
+                      const isPrimaryAdmin = isAdminEmail(u.email);
+                      const roleLabel = isPrimaryAdmin
+                        ? 'Primary Admin (Bootstrap)'
+                        : u.role === 'admin'
+                        ? 'Admin'
+                        : 'User';
+                      const statusLabel = u.disabled
+                        ? 'Disabled'
+                        : u.activated
+                        ? 'Enabled'
+                        : u.activationCodeUsed === REQUEST_ACCESS_ACTIVATION_CODE
+                        ? 'Access Requested'
+                        : 'Pending';
+                      const billingSummary = adminBillingSummaries[u.uid];
+                      const trialEndMsRow = billingSummary?.trialEndsAt
+                        ? Date.parse(billingSummary.trialEndsAt)
+                        : Number.NaN;
+                      const trialHours =
+                        billingSummary?.status === 'trialing' &&
+                        Number.isFinite(trialEndMsRow) &&
+                        trialEndMsRow > countdownNowMs
+                          ? Math.max(1, Math.ceil((trialEndMsRow - countdownNowMs) / 3_600_000))
+                          : 0;
+                      const planLabel =
+                        billingSummary?.promoCode === 'ADMIN'
+                          ? 'Admin Pro'
+                          : trialHours > 0
+                          ? `${billingSummary?.promoCode ? `${billingSummary.promoCode} Trial` : 'Trial'} (${
+                              trialHours >= 24
+                                ? `${Math.floor(trialHours / 24)}d ${trialHours % 24}h left`
+                                : `${trialHours}h left`
+                            })`
+                          : billingSummary?.effectiveIsPro
+                          ? 'Pro Active'
+                          : 'Free';
+                      const keyLabel = u.activationCodeUsed || (isPrimaryAdmin ? 'BOOTSTRAP' : 'NONE');
+                      return [
+                        String(idx + 1),
+                        u.name || 'Friend',
+                        u.email || '',
+                        roleLabel,
+                        statusLabel,
+                        planLabel,
+                        keyLabel,
+                        formatShortDate(u.createdAt || u.updatedAt),
+                        u.uid,
+                      ]
+                        .map(csvEscape)
+                        .join(',');
+                    });
+                    const csvContent = [headers.map(csvEscape).join(','), ...rows].join('\n');
+                    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `anbuden-admin-sheet-${new Date().toISOString().slice(0, 10)}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  disabled={filteredAdminUsers.length === 0}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3.5 py-2.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export CSV</span>
+                </button>
+              </div>
+
+              {/* Admin Spreadsheet Table */}
+              {filteredAdminUsers.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-sanctuary-border bg-sanctuary-paper/60 px-4 py-6 text-center text-xs text-sanctuary-subtle">
+                  {usersLoading ? 'Loading admin sheet...' : 'No users match this filter.'}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-sanctuary-border bg-white overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[820px] border-collapse text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-sanctuary-divider bg-sanctuary-paper/90 text-[10px] font-bold uppercase tracking-wider text-sanctuary-muted">
+                          <th className="py-2.5 pl-3.5 pr-2 w-10">#</th>
+                          <th className="py-2.5 px-2.5">Name</th>
+                          <th className="py-2.5 px-2.5">Email</th>
+                          <th className="py-2.5 px-2.5">Role</th>
+                          <th className="py-2.5 px-2.5">Status</th>
+                          <th className="py-2.5 px-2.5">Plan / Trial</th>
+                          <th className="py-2.5 px-2.5">Key</th>
+                          <th className="py-2.5 px-2.5">Joined</th>
+                          <th className="py-2.5 pl-2.5 pr-3.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-sanctuary-divider/70">
+                        {filteredAdminUsers.map((u, idx) => {
+                          const isPrimaryAdmin = isAdminEmail(u.email);
+                          const isSelf = u.uid === currentUid;
+                          const canModify = !isSelf && !isPrimaryAdmin;
+                          const busyRow = updatingUid === u.uid;
+                          const keyLabel =
+                            u.activationCodeUsed || (isPrimaryAdmin ? 'BOOTSTRAP' : 'NONE');
+                          const isAccessRequest =
+                            !u.disabled &&
+                            !u.activated &&
+                            u.activationCodeUsed === REQUEST_ACCESS_ACTIVATION_CODE;
+                          const statusBadge = u.disabled
+                            ? { label: 'Disabled', cls: 'bg-rose-100 text-rose-700' }
+                            : u.activated
+                            ? { label: 'Enabled', cls: 'bg-emerald-100 text-emerald-700' }
+                            : isAccessRequest
+                            ? { label: 'Access Req', cls: 'bg-amber-100 text-amber-900' }
+                            : { label: 'Pending', cls: 'bg-amber-100 text-amber-800' };
+
+                          const billingSummary = adminBillingSummaries[u.uid];
+                          const trialSummaryEndMs = billingSummary?.trialEndsAt
+                            ? Date.parse(billingSummary.trialEndsAt)
+                            : Number.NaN;
+                          const trialHoursLeft =
+                            billingSummary?.status === 'trialing' &&
+                            Number.isFinite(trialSummaryEndMs) &&
+                            trialSummaryEndMs > countdownNowMs
+                              ? Math.max(1, Math.ceil((trialSummaryEndMs - countdownNowMs) / 3_600_000))
+                              : 0;
+                          const proChipLabel =
+                            billingSummary?.promoCode === 'ADMIN'
+                              ? 'Admin Pro'
+                              : trialHoursLeft > 0
+                              ? `${billingSummary?.promoCode ? `${billingSummary.promoCode}` : 'Trial'} · ${
+                                  trialHoursLeft >= 24
+                                    ? `${Math.floor(trialHoursLeft / 24)}d ${trialHoursLeft % 24}h`
+                                    : `${trialHoursLeft}h`
+                                }`
+                              : billingSummary?.effectiveIsPro
+                              ? 'Pro Active'
+                              : 'Free';
+
+                          return (
+                            <tr
+                              key={u.uid}
+                              className={`transition-colors ${
+                                u.disabled
+                                  ? 'bg-rose-50/40 hover:bg-rose-50/70'
+                                  : 'hover:bg-sanctuary-paper/55'
+                              }`}
+                            >
+                              <td className="py-2.5 pl-3.5 pr-2 font-mono text-[11px] text-sanctuary-subtle tabular-nums">
+                                {idx + 1}
+                              </td>
+                              <td className="py-2.5 px-2.5 font-semibold text-sanctuary-deep whitespace-nowrap">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="max-w-[140px] truncate">{u.name}</span>
+                                  {isSelf && (
+                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-sanctuary-tint text-sanctuary-pine">
+                                      You
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-2.5 text-sanctuary-muted max-w-[200px] truncate">
+                                {u.email}
+                              </td>
+                              <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                                    isPrimaryAdmin || u.role === 'admin'
+                                      ? 'bg-sanctuary-deep text-sanctuary-light'
+                                      : 'bg-sanctuary-paper border border-sanctuary-border text-sanctuary-muted'
+                                  }`}
+                                >
+                                  {isPrimaryAdmin
+                                    ? 'Primary Admin'
+                                    : u.role === 'admin'
+                                    ? 'Admin'
+                                    : 'User'}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${statusBadge.cls}`}
+                                >
+                                  {statusBadge.label}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-2.5 whitespace-nowrap">
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                                    proChipLabel !== 'Free'
+                                      ? 'bg-amber-100 text-amber-900 border border-amber-300/70'
+                                      : 'bg-sanctuary-paper text-sanctuary-subtle border border-sanctuary-border'
+                                  }`}
+                                >
+                                  {proChipLabel}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-2.5 font-mono text-[11px] font-semibold text-sanctuary-deep whitespace-nowrap">
+                                {keyLabel}
+                              </td>
+                              <td className="py-2.5 px-2.5 text-[11px] text-sanctuary-muted whitespace-nowrap tabular-nums">
+                                {formatShortDate(u.createdAt || u.updatedAt)}
+                              </td>
+                              <td className="py-2.5 pl-2.5 pr-3.5 text-right whitespace-nowrap">
+                                {canModify ? (
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    {onGrantThreeDayTrial && (
+                                      <button
+                                        type="button"
+                                        disabled={busyRow || deletingUid === u.uid}
+                                        onClick={() => void handleGrantUserThreeDayTrial(u)}
+                                        title="Grant 3-day Pro trial (ANBU03)"
+                                        className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900 transition cursor-pointer disabled:opacity-50"
+                                      >
+                                        <Clock className="w-3 h-3 text-amber-700" />
+                                        <span>{busyRow ? '...' : '3d Trial'}</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={busyRow || deletingUid === u.uid}
+                                      onClick={() => void handleToggleUserRole(u)}
+                                      title={u.role === 'admin' ? 'Remove Admin' : 'Make Admin'}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-2 py-1 text-[11px] font-semibold text-sanctuary-deep transition cursor-pointer disabled:opacity-50"
+                                    >
+                                      <Crown className="w-3 h-3 text-sanctuary-pine" />
+                                      <span>{u.role === 'admin' ? 'Demote' : 'Admin'}</span>
+                                    </button>
+                                    {!u.activated && !u.disabled && (
+                                      <button
+                                        type="button"
+                                        disabled={busyRow || deletingUid === u.uid}
+                                        onClick={() => void handleApprovePendingUser(u)}
+                                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2 py-1 text-[11px] font-semibold text-white transition cursor-pointer disabled:opacity-50"
+                                      >
+                                        <UserCheck className="w-3 h-3" />
+                                        <span>{isAccessRequest ? 'Approve' : 'Activate'}</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={busyRow || deletingUid === u.uid}
+                                      onClick={() => void handleToggleUserDisabled(u)}
+                                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold border transition cursor-pointer disabled:opacity-50 ${
+                                        u.disabled
+                                          ? 'bg-emerald-600 hover:bg-emerald-700 border-emerald-600 text-white'
+                                          : 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-700'
+                                      }`}
+                                    >
+                                      {u.disabled ? (
+                                        <>
+                                          <UserCheck className="w-3 h-3" />
+                                          <span>Enable</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <UserX className="w-3 h-3" />
+                                          <span>Disable</span>
+                                        </>
+                                      )}
+                                    </button>
+                                    {onDeleteUser &&
+                                      (confirmDeleteUid === u.uid ? (
+                                        <div className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={deletingUid === u.uid}
+                                            onClick={() => void handleConfirmDeleteUser(u)}
+                                            className="rounded-lg bg-rose-600 hover:bg-rose-700 px-2 py-1 text-[11px] font-bold text-white cursor-pointer disabled:opacity-50"
+                                          >
+                                            {deletingUid === u.uid ? '...' : 'Confirm'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={deletingUid === u.uid}
+                                            onClick={() => setConfirmDeleteUid(null)}
+                                            className="rounded-lg border border-sanctuary-border px-1.5 py-1 text-[11px] font-semibold text-sanctuary-muted hover:text-sanctuary-deep cursor-pointer"
+                                          >
+                                            No
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          disabled={busyRow || deletingUid === u.uid}
+                                          onClick={() => {
+                                            setUserActionError(null);
+                                            setConfirmDeleteUid(u.uid);
+                                          }}
+                                          title={`Delete ${u.name || u.email}`}
+                                          className="inline-flex items-center rounded-lg border border-rose-200 bg-white hover:bg-rose-50 p-1 text-rose-700 transition cursor-pointer disabled:opacity-50"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                        </button>
+                                      ))}
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-sanctuary-subtle">
+                                    {isPrimaryAdmin ? 'Protected (Bootstrap)' : 'You'}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               )}
             </div>
           ) : adminTab === 'keys' ? (

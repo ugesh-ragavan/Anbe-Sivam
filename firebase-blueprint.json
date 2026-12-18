@@ -89,6 +89,10 @@
           "type": "object",
           "description": "Client-side PBKDF2-SHA256 salt, iteration count, and AES-GCM verifier for zero-knowledge vault unlock."
         },
+        "personaCalibration": {
+          "type": "object",
+          "description": "User's selected Tone Balance calibration sliders (momWarmth, friendHype, playfulWit, chiefDirectness)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -439,6 +443,30 @@
       },
       "required": ["ownerId", "title", "context", "pillar", "date", "source", "createdAt"]
     },
+    "MicroLogRecord": {
+      "title": "MicroLogRecord",
+      "description": "One-sentence encrypted Health, Habit & Money micro-log entry (expenses, hydration, sleep, workout, nutrition).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["expense", "water", "sleep", "workout", "nutrition", "habit"]
+        },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "amountInr": { "type": "number" },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 24 },
+        "loggedDate": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "source": { "type": "string", "enum": ["chat", "voice", "manual"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "kind", "summary", "loggedDate", "source", "createdAt"]
+    },
     "ActivationCode": {
       "title": "ActivationCode",
       "description": "Admin-issued atomic invite/activation code (admin grants strictly require maxUses == 1).",
@@ -664,6 +692,10 @@
     "/users/{userId}/wins/{winId}": {
       "schema": { "$ref": "#/entities/WinRecord" },
       "description": "Win Wall / Resilience Receipts with AES-GCM encrypted titles and context."
+    },
+    "/users/{userId}/microLogs/{logId}": {
+      "schema": { "$ref": "#/entities/MicroLogRecord" },
+      "description": "Effortless 1-sentence encrypted Health, Habit, and Money micro-logs."
     },
     "/users/{userId}/billing/{docId}": {
       "schema": { "$ref": "#/entities/UserBillingSubscription" },

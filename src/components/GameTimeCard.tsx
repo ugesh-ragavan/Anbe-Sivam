@@ -50,9 +50,9 @@ type RpsMove = 'stone' | 'paper' | 'scissors';
 type GameLang = 'en' | 'ta' | 'tanglish';
 
 function resolveGameLang(mode?: ConversationLanguageMode): GameLang {
-  if (mode === 'ta') return 'ta';
+  if (mode === 'en') return 'en';
   if (mode === 'tanglish') return 'tanglish';
-  return 'en';
+  return 'ta';
 }
 
 interface PresetMeta {
@@ -898,7 +898,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
   selectedGame,
   customGameName,
   voiceEnabled = true,
-  conversationMode = 'auto',
+  conversationMode = 'ta',
   onSelectGame,
   onStartCustomChatGame,
   onTriggerEmote,
@@ -1793,11 +1793,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
   // ── 1. GAME HUB LAUNCHER ──
   if (!selectedGame || selectedGame === 'custom') {
     return (
-      <div
-        className={`pointer-events-auto max-w-xl w-full max-h-[54dvh] sm:max-h-[60vh] overflow-y-auto overscroll-contain rounded-2xl bg-[#132C35]/95 backdrop-blur-md border border-sanctuary-mist/25 px-3 py-2.5 sm:px-4 sm:py-3.5 text-sanctuary-light shadow-2xl space-y-2 sm:space-y-3 ${
-          isTa ? 'font-tamil' : ''
-        }`}
-      >
+      <div className="pointer-events-auto max-w-xl w-full max-h-[54dvh] sm:max-h-[60vh] overflow-y-auto overscroll-contain rounded-2xl bg-[#132C35]/95 backdrop-blur-md border border-sanctuary-mist/25 px-3 py-2.5 sm:px-4 sm:py-3.5 text-sanctuary-light shadow-2xl space-y-2 sm:space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-7 w-7 sm:h-8 sm:w-8 rounded-xl bg-sanctuary-dew/15 text-sanctuary-dew flex items-center justify-center shrink-0">
@@ -1806,18 +1802,12 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
             <div className="min-w-0">
               <p className="text-xs font-bold text-sanctuary-light truncate">
                 {selectedGame === 'custom' && customGameName
-                  ? `${isTa ? 'கேம் டைம்' : 'Game Time'} · ${customGameName}`
-                  : isTa
-                  ? 'அன்புவுடன் விளையாடு'
+                  ? `Game Time · ${customGameName}`
                   : 'Play with Anbu'}
               </p>
               <p className="text-[11px] text-sanctuary-mist/85 truncate">
                 {selectedGame === 'custom' && customGameName
-                  ? isTa
-                    ? 'சாட் & வாய்ஸ்ல விளையாடலாம் — ரூல்ஸ் சொன்னா போதும்!'
-                    : 'Playing live in chat & voice — teach Anbu the rules anytime!'
-                  : isTa
-                  ? '3-2-1 சைகை, கலாட்டா & 2-பிளேயர் கேம்ஸ்'
+                  ? 'Playing live in chat & voice — teach Anbu the rules anytime!'
                   : 'Live banter, 3-2-1 gestures & 2-player games together'}
               </p>
             </div>
@@ -1825,7 +1815,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label={isTa ? 'கேம் டைம் மூடு' : 'Close Game Time'}
+            aria-label="Close Game Time"
             className="p-1.5 rounded-lg text-sanctuary-mist/75 hover:text-sanctuary-light hover:bg-white/10 transition cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
@@ -1846,14 +1836,14 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                 <div className="flex items-center justify-between gap-1">
                   <Icon className="w-3.5 h-3.5 text-sanctuary-dew shrink-0" />
                   <span className="text-[9.5px] sm:text-[10px] font-medium text-sanctuary-mist/75 truncate">
-                    {g.tag[lang]}
+                    {g.tag.en}
                   </span>
                 </div>
                 <p className="text-[11px] sm:text-xs font-bold text-sanctuary-light mt-0.5 sm:mt-1 truncate">
-                  {g.name[lang]}
+                  {g.name.en}
                 </p>
                 <p className="hidden sm:block text-[10px] text-sanctuary-mist/75 truncate">
-                  {g.description[lang]}
+                  {g.description.en}
                 </p>
               </button>
             );
@@ -1866,11 +1856,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
             type="text"
             value={customInput}
             onChange={(e) => setCustomInput(e.target.value)}
-            placeholder={
-              isTa
-                ? 'வேறு கேம் பேர் சொல்லு (ஹேண்ட் கிரிக்கெட், அட்லஸ்...)'
-                : 'Or name any game (Hand Cricket, Atlas, 20 Questions...)'
-            }
+            placeholder="Or name any game (Hand Cricket, Atlas, 20 Questions...)"
             className="flex-1 min-w-0 rounded-xl bg-black/25 border border-sanctuary-mist/25 px-2.5 sm:px-3 py-2 text-xs text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
           />
           <button
@@ -1879,7 +1865,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
             className="inline-flex items-center gap-1 rounded-xl sivam-primary-btn text-sanctuary-deep px-3 sm:px-3.5 py-2 text-xs font-bold hover:opacity-95 transition disabled:opacity-40 cursor-pointer shrink-0 whitespace-nowrap"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{isTa ? 'ஆடு' : 'Play'}</span>
+            <span>Play</span>
           </button>
         </form>
       </div>
@@ -1892,30 +1878,26 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
     rpsScore.you >= 3 ? 'you' : rpsScore.anbu >= 3 ? 'anbu' : null;
 
   return (
-    <div
-      className={`pointer-events-auto max-w-xl w-full max-h-[56dvh] sm:max-h-[62vh] overflow-y-auto overscroll-contain rounded-2xl bg-[#132C35]/95 backdrop-blur-md border border-sanctuary-mist/25 px-3 py-2.5 sm:px-4 sm:py-3 text-sanctuary-light shadow-2xl space-y-2 sm:space-y-2.5 ${
-        isTa ? 'font-tamil' : ''
-      }`}
-    >
+    <div className="pointer-events-auto max-w-xl w-full max-h-[56dvh] sm:max-h-[62vh] overflow-y-auto overscroll-contain rounded-2xl bg-[#132C35]/95 backdrop-blur-md border border-sanctuary-mist/25 px-3 py-2.5 sm:px-4 sm:py-3 text-sanctuary-light shadow-2xl space-y-2 sm:space-y-2.5">
       {/* Shared Top Bar */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={() => onSelectGame(null)}
-            title={isTa ? 'கேம் மாற்று' : 'Switch game'}
-            aria-label={isTa ? 'கேம் பட்டியலுக்குத் திரும்பு' : 'Back to games'}
+            title="Switch game"
+            aria-label="Back to games"
             className="p-1.5 rounded-lg bg-white/8 hover:bg-white/16 text-sanctuary-mist hover:text-sanctuary-light transition cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
           </button>
           <div className="min-w-0 flex items-center gap-1.5 text-xs">
             <span className="font-bold text-sanctuary-light truncate">
-              {activeMeta ? activeMeta.name[lang] : isTa ? 'கேம் டைம்' : 'Game Time'}
+              {activeMeta ? activeMeta.name.en : 'Game Time'}
             </span>
             <span className="text-sanctuary-mist/55 hidden xs:inline" aria-hidden="true">·</span>
             <span className="text-[11px] text-sanctuary-dew/90 whitespace-nowrap shrink-0 hidden sm:inline">
-              {isTa ? 'நீ vs அன்பு' : 'You vs Anbu'}
+              You vs Anbu
             </span>
           </div>
         </div>
@@ -1936,7 +1918,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label={isTa ? 'கேம் டைம் மூடு' : 'Exit Game Time'}
+            aria-label="Exit Game Time"
             className="p-1.5 rounded-lg text-sanctuary-mist/75 hover:text-sanctuary-light hover:bg-white/10 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -1948,15 +1930,9 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
       <div className="rounded-xl bg-black/28 border border-sanctuary-mist/18 px-2.5 sm:px-3 py-1.5 sm:py-2 flex items-start gap-1.5 sm:gap-2">
         <span className="text-[10.5px] sm:text-[11px] font-bold text-sanctuary-dew whitespace-nowrap shrink-0 pt-0.5">
           {anbuMoodTag === 'thinking'
-            ? isTa
-              ? 'அன்பு · ம்ம்ம்...'
-              : 'Anbu · Mmm...'
+            ? 'Anbu · Mmm...'
             : anbuMoodTag === 'countdown'
-            ? isTa
-              ? 'அன்பு · லைவ்'
-              : 'Anbu · Live'
-            : isTa
-            ? 'அன்பு:'
+            ? 'Anbu · Live'
             : 'Anbu:'}
         </span>
         <p className="text-[11.5px] sm:text-xs text-sanctuary-light/95 leading-snug flex-1 min-w-0">
@@ -1970,15 +1946,15 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
           <div className="flex items-center justify-between text-[11px] sm:text-xs text-sanctuary-mist px-0.5">
             <div className="flex items-center gap-1.5 sm:gap-2 tabular-nums">
               <span>
-                {isTa ? 'நீ' : 'You'} <strong className="text-emerald-200">{rpsScore.you}</strong>
+                You <strong className="text-emerald-200">{rpsScore.you}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                {isTa ? 'சமம்' : 'Ties'} <strong className="text-sanctuary-light">{rpsScore.draws}</strong>
+                Ties <strong className="text-sanctuary-light">{rpsScore.draws}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                {isTa ? 'அன்பு' : 'Anbu'} <strong className="text-sanctuary-dew">{rpsScore.anbu}</strong>
+                Anbu <strong className="text-sanctuary-dew">{rpsScore.anbu}</strong>
               </span>
             </div>
             <button
@@ -1986,7 +1962,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
               onClick={resetRpsMatch}
               className="text-[11px] font-semibold text-sanctuary-mist/80 hover:text-sanctuary-dew transition cursor-pointer whitespace-nowrap"
             >
-              {isTa ? 'ரீசெட்' : 'Reset'}
+              Reset
             </button>
           </div>
 
@@ -1994,13 +1970,11 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
             <div className="rounded-xl bg-black/30 border border-sanctuary-dew/35 px-3 py-2 sm:px-4 sm:py-3 flex items-center justify-between gap-2">
               <div className="text-left min-w-0">
                 <p className="text-[10px] text-sanctuary-mist/80 truncate">
-                  {isTa ? 'உன் தேர்வு' : 'Your hand'}
+                  Your hand
                 </p>
                 <p className="text-xs sm:text-sm font-bold text-emerald-200 truncate">
                   {rpsPendingUserMove
-                    ? `${RPS_META[rpsPendingUserMove].emoji} ${RPS_META[rpsPendingUserMove].label[lang]}`
-                    : isTa
-                    ? 'ரெடி'
+                    ? `${RPS_META[rpsPendingUserMove].emoji} ${RPS_META[rpsPendingUserMove].label.en}`
                     : 'Ready'}
                 </p>
               </div>
@@ -2009,22 +1983,22 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                   {rpsCountNum}
                 </p>
                 <p className="text-[9.5px] sm:text-[10px] text-sanctuary-mist/80">
-                  {isTa ? 'மேலே அன்புவைப் பார்!' : 'Watch Anbu above!'}
+                  Watch Anbu above!
                 </p>
               </div>
               <div className="text-right min-w-0">
-                <p className="text-[10px] text-sanctuary-mist/80">{isTa ? 'அன்பு' : 'Anbu'}</p>
+                <p className="text-[10px] text-sanctuary-mist/80">Anbu</p>
                 <p className="text-xs sm:text-sm font-bold text-sanctuary-dew truncate">
-                  ✊ {isTa ? 'தயார்...' : 'Pumping...'}
+                  ✊ Pumping...
                 </p>
               </div>
             </div>
           ) : rpsLast ? (
             <div className="rounded-xl bg-black/28 border border-sanctuary-mist/20 px-2.5 sm:px-3.5 py-2 flex items-center justify-between gap-2">
               <div className="text-left min-w-0">
-                <p className="text-[10px] text-sanctuary-mist/75">{isTa ? 'நீ போட்டது' : 'You threw'}</p>
+                <p className="text-[10px] text-sanctuary-mist/75">You threw</p>
                 <p className="text-xs sm:text-sm font-bold text-emerald-200 truncate">
-                  {RPS_META[rpsLast.you].emoji} {RPS_META[rpsLast.you].label[lang]}
+                  {RPS_META[rpsLast.you].emoji} {RPS_META[rpsLast.you].label.en}
                 </p>
               </div>
               <div className="text-center shrink-0">
@@ -2038,36 +2012,24 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                   }`}
                 >
                   {rpsLast.result === 'win'
-                    ? isTa
-                      ? 'நீ ஜெயிச்ச!'
-                      : 'You Win!'
+                    ? 'You Win!'
                     : rpsLast.result === 'lose'
-                    ? isTa
-                      ? 'அன்பு ஜெயிச்சான்!'
-                      : 'Anbu Wins!'
-                    : isTa
-                    ? 'சமம்!'
+                    ? 'Anbu Wins!'
                     : 'Tie!'}
                 </p>
                 {rpsMatchWinner && (
                   <p className="text-[10px] font-semibold text-sanctuary-dew flex items-center justify-center gap-1 mt-0.5">
                     <Trophy className="w-3 h-3" />
                     <span>
-                      {rpsMatchWinner === 'you'
-                        ? isTa
-                          ? 'சாம்பியன் நீ!'
-                          : 'Match Champ!'
-                        : isTa
-                        ? 'கப் அன்புக்கு!'
-                        : 'Anbu takes the cup!'}
+                      {rpsMatchWinner === 'you' ? 'Match Champ!' : 'Anbu takes the cup!'}
                     </span>
                   </p>
                 )}
               </div>
               <div className="text-right min-w-0">
-                <p className="text-[10px] text-sanctuary-mist/75">{isTa ? 'அன்பு போட்டது' : 'Anbu threw'}</p>
+                <p className="text-[10px] text-sanctuary-mist/75">Anbu threw</p>
                 <p className="text-xs sm:text-sm font-bold text-sanctuary-dew truncate">
-                  {RPS_META[rpsLast.anbu].emoji} {RPS_META[rpsLast.anbu].label[lang]}
+                  {RPS_META[rpsLast.anbu].emoji} {RPS_META[rpsLast.anbu].label.en}
                 </p>
               </div>
             </div>
@@ -2095,7 +2057,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     <span className="text-base leading-none">{meta.emoji}</span>
                   )}
                   <span className="text-[11px] sm:text-xs font-bold whitespace-nowrap">
-                    {meta.label[lang]}
+                    {meta.label.en}
                   </span>
                 </button>
               );
@@ -2139,29 +2101,23 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
           <div className="flex-1 min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-sanctuary-mist tabular-nums">
               <span>
-                {isTa ? 'நீ (X)' : 'You (X)'} <strong className="text-emerald-200">{xoScore.you}</strong>
+                You (X) <strong className="text-emerald-200">{xoScore.you}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                {isTa ? 'சமம்' : 'Draws'} <strong className="text-sanctuary-light">{xoScore.draws}</strong>
+                Draws <strong className="text-sanctuary-light">{xoScore.draws}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                {isTa ? 'அன்பு (O)' : 'Anbu (O)'} <strong className="text-sanctuary-dew">{xoScore.anbu}</strong>
+                Anbu (O) <strong className="text-sanctuary-dew">{xoScore.anbu}</strong>
               </span>
             </div>
 
             <p className="text-[11px] text-sanctuary-mist/85 leading-snug">
               {xoThinking
-                ? isTa
-                  ? 'அன்பு போர்டை யோசிச்சுப் பார்க்கிறான்...'
-                  : 'Anbu is studying the board...'
+                ? 'Anbu is studying the board...'
                 : xoCheck.winner
-                ? isTa
-                  ? 'ரவுண்ட் முடிஞ்சுது — மறுபடியும் ஆடுவோமா?'
-                  : 'Round finished — ready for a rematch?'
-                : isTa
-                ? 'உன் டர்ன் — காலி கட்டத்தைத் தட்டு.'
+                ? 'Round finished — ready for a rematch?'
                 : 'Your move — tap any open square.'}
             </p>
 
@@ -2171,15 +2127,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-white/12 hover:bg-white/20 border border-sanctuary-mist/25 px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-semibold text-sanctuary-light transition cursor-pointer whitespace-nowrap"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>
-                {xoCheck.winner
-                  ? isTa
-                    ? 'மீண்டும் ஆடு'
-                    : 'Play Again'
-                  : isTa
-                  ? 'புது போர்டு'
-                  : 'Reset Board'}
-              </span>
+              <span>{xoCheck.winner ? 'Play Again' : 'Reset Board'}</span>
             </button>
           </div>
         </div>
@@ -2188,22 +2136,22 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
       {/* GAME 3: DUMB CHARADES */}
       {selectedGame === 'charades' && (() => {
         const item = CHARADES_DECK[charadesIdx % CHARADES_DECK.length];
-        const clues = isTa ? item.cluesTa : item.clues;
+        const clues = item.clues;
         return (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px] text-sanctuary-mist">
               <span className="font-semibold text-sanctuary-dew">
-                {isTa ? item.categoryTa : item.category}
+                {item.category}
               </span>
               <span className="tabular-nums">
-                {isTa ? 'மதிப்பெண்' : 'Score'} <strong className="text-sanctuary-light">{charadesScore}</strong>
+                Score <strong className="text-sanctuary-light">{charadesScore}</strong>
               </span>
             </div>
 
             <div className="rounded-xl bg-black/25 border border-sanctuary-mist/20 px-2.5 sm:px-3 py-2 space-y-1">
               {charadesActing ? (
                 <p className="text-xs text-sanctuary-mist italic">
-                  {isTa ? 'அன்பு நடிக்கத் தயாராகுறான்...' : 'Anbu is getting into character...'}
+                  Anbu is getting into character...
                 </p>
               ) : (
                 clues.slice(0, charadesHintLevel + 1).map((clue, idx) => (
@@ -2228,7 +2176,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                   value={charadesGuess}
                   onChange={(e) => setCharadesGuess(e.target.value)}
                   disabled={charadesActing}
-                  placeholder={isTa ? 'தமிழ் / English-ல பதிலை டைப் பண்ணு...' : 'Type your guess...'}
+                  placeholder="Type your guess..."
                   className="flex-1 min-w-0 rounded-xl bg-black/25 border border-sanctuary-mist/25 px-2.5 sm:px-3 py-2 text-xs text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
                 />
                 <button
@@ -2246,7 +2194,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-2.5 py-2 text-[11px] font-semibold text-sanctuary-dew cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <Lightbulb className="w-3 h-3" />
-                    <span>{isTa ? 'க்ளூ' : 'Hint'}</span>
+                    <span>Hint</span>
                   </button>
                 ) : (
                   <button
@@ -2264,7 +2212,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     }}
                     className="rounded-xl bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-2.5 py-2 text-[11px] font-semibold text-sanctuary-mist cursor-pointer shrink-0 whitespace-nowrap"
                   >
-                    {isTa ? 'பதில்' : 'Reveal'}
+                    Reveal
                   </button>
                 )}
               </form>
@@ -2276,20 +2224,16 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-xl sivam-primary-btn text-sanctuary-deep px-3 py-1.5 sm:px-3.5 sm:py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>{isTa ? 'அடுத்த படம்' : 'Next Charades'}</span>
+                  <span>Next Charades</span>
                 </button>
                 <button
                   type="button"
                   onClick={() =>
-                    onStartCustomChatGame(
-                      isTa
-                        ? 'சைகை விளையாட்டு (நான் க்ளூ தருவேன், அன்பு கண்டுபிடிக்கணும்!)'
-                        : 'Dumb Charades (I will act & give clues, Anbu guesses!)'
-                    )
+                    onStartCustomChatGame('Dumb Charades (I will act & give clues, Anbu guesses!)')
                   }
                   className="rounded-xl bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-3 py-1.5 sm:py-2 text-[11px] font-semibold text-sanctuary-light cursor-pointer whitespace-nowrap"
                 >
-                  {isTa ? 'இப்போ என் டர்ன்!' : 'My turn to act!'}
+                  My turn to act!
                 </button>
               </div>
             )}
@@ -2300,15 +2244,15 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
       {/* GAME 4: GUESS THE MOVIE */}
       {selectedGame === 'guess_movie' && (() => {
         const item = MOVIE_QUIZ_DECK[movieIdx % MOVIE_QUIZ_DECK.length];
-        const clues = isTa ? item.cluesTa : item.clues;
+        const clues = item.clues;
         return (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px] text-sanctuary-mist">
               <span className="font-semibold text-sanctuary-dew">
-                {isTa ? `${item.industryTa} சினிமா` : `${item.industry} Cinema`}
+                {item.industry} Cinema
               </span>
               <span className="tabular-nums">
-                {isTa ? 'மதிப்பெண்' : 'Score'} <strong className="text-sanctuary-light">{movieScore}</strong>
+                Score <strong className="text-sanctuary-light">{movieScore}</strong>
               </span>
             </div>
 
@@ -2316,7 +2260,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
               {clues.slice(0, movieClueIdx + 1).map((clue, idx) => (
                 <p key={idx} className="text-[11.5px] sm:text-xs text-sanctuary-light/95 leading-snug">
                   <span className="font-bold text-sanctuary-dew">
-                    {isTa ? `க்ளூ ${idx + 1}:` : `Clue ${idx + 1}:`}
+                    Clue {idx + 1}:
                   </span>{' '}
                   {clue}
                 </p>
@@ -2329,7 +2273,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                   type="text"
                   value={movieGuess}
                   onChange={(e) => setMovieGuess(e.target.value)}
-                  placeholder={isTa ? 'படத்தின் பெயரைச் சொல்லு...' : 'Guess the movie name...'}
+                  placeholder="Guess the movie name..."
                   className="flex-1 min-w-0 rounded-xl bg-black/25 border border-sanctuary-mist/25 px-2.5 sm:px-3 py-2 text-xs text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
                 />
                 <button
@@ -2346,7 +2290,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     className="inline-flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-2.5 py-2 text-[11px] font-semibold text-sanctuary-dew cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <Lightbulb className="w-3 h-3" />
-                    <span>{isTa ? 'அடுத்த க்ளூ' : 'Clue'}</span>
+                    <span>Clue</span>
                   </button>
                 ) : (
                   <button
@@ -2364,7 +2308,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     }}
                     className="rounded-xl bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-2.5 py-2 text-[11px] font-semibold text-sanctuary-mist cursor-pointer shrink-0 whitespace-nowrap"
                   >
-                    {isTa ? 'பதில்' : 'Reveal'}
+                    Reveal
                   </button>
                 )}
               </form>
@@ -2375,14 +2319,14 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl sivam-primary-btn text-sanctuary-deep px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
                 <Clapperboard className="w-3.5 h-3.5" />
-                <span>{isTa ? 'அடுத்த படம்' : 'Next Movie'}</span>
+                <span>Next Movie</span>
               </button>
             )}
           </div>
         );
       })()}
 
-      {/* GAME 5: FIND A WORD (Tamil Antadhi / Word Chain + Scramble) */}
+      {/* GAME 5: FIND A WORD (Word Chain + Scramble) */}
       {selectedGame === 'find_word' && (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -2404,7 +2348,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     : 'text-sanctuary-mist hover:text-sanctuary-light'
                 }`}
               >
-                {isTa ? 'சொல் அந்தாதி' : 'Word Chain'}
+                Word Chain
               </button>
               <button
                 type="button"
@@ -2423,13 +2367,11 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     : 'text-sanctuary-mist hover:text-sanctuary-light'
                 }`}
               >
-                {isTa ? 'எழுத்து சேர்' : 'Unscramble'}
+                Unscramble
               </button>
             </div>
             <span className="text-[11px] text-sanctuary-mist tabular-nums">
-              {wordMode === 'chain'
-                ? `${isTa ? 'தொடர்' : 'Rally'} ${chainHistory.length}`
-                : `${isTa ? 'வெற்றி' : 'Solved'} ${scrambleScore}`}
+              {wordMode === 'chain' ? `Rally ${chainHistory.length}` : `Solved ${scrambleScore}`}
             </span>
           </div>
 
@@ -2453,7 +2395,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                 {chainThinking && (
                   <>
                     <span className="text-sanctuary-mist/45" aria-hidden="true">→</span>
-                    <span className="text-sanctuary-dew/80 italic">{isTa ? 'ம்ம்ம்...' : 'mmm...'}</span>
+                    <span className="text-sanctuary-dew/80 italic">mmm...</span>
                   </>
                 )}
               </div>
@@ -2463,11 +2405,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                   value={chainInput}
                   disabled={chainThinking}
                   onChange={(e) => setChainInput(e.target.value)}
-                  placeholder={
-                    isTa
-                      ? `"${requiredChainStart}" எழுத்தில் தொடங்கும் தமிழ் வார்த்தை...`
-                      : `Word starting with "${requiredChainStart}"...`
-                  }
+                  placeholder={`Word starting with "${requiredChainStart}"...`}
                   className="flex-1 min-w-0 rounded-xl bg-black/25 border border-sanctuary-mist/25 px-2.5 sm:px-3 py-2 text-xs text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
                 />
                 <button
@@ -2492,7 +2430,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     {scrambledLetters}
                   </p>
                   <p className="text-[11px] text-sanctuary-mist/85">
-                    {isTa ? 'குறிப்பு:' : 'Hint:'} {hintText}
+                    Hint: {hintText}
                   </p>
                 </div>
                 {!scrambleRevealed ? (
@@ -2501,7 +2439,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                       type="text"
                       value={scrambleInput}
                       onChange={(e) => setScrambleInput(e.target.value)}
-                      placeholder={isTa ? 'சரியான தமிழ் வார்த்தை...' : 'Unscramble the word...'}
+                      placeholder="Unscramble the word..."
                       className="flex-1 min-w-0 rounded-xl bg-black/25 border border-sanctuary-mist/25 px-2.5 sm:px-3 py-2 text-xs text-sanctuary-light placeholder:text-sanctuary-mist/55 focus:outline-none focus:border-sanctuary-dew/60"
                     />
                     <button
@@ -2525,7 +2463,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                       }}
                       className="rounded-xl bg-white/10 hover:bg-white/18 border border-sanctuary-mist/20 px-2.5 py-2 text-[11px] font-semibold text-sanctuary-mist cursor-pointer shrink-0 whitespace-nowrap"
                     >
-                      {isTa ? 'பதில்' : 'Reveal'}
+                      Reveal
                     </button>
                   </form>
                 ) : (
@@ -2535,7 +2473,7 @@ export const GameTimeCard: React.FC<GameTimeCardProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-xl sivam-primary-btn text-sanctuary-deep px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
                   >
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>{isTa ? 'அடுத்த வார்த்தை' : 'Next Word'}</span>
+                    <span>Next Word</span>
                   </button>
                 )}
               </>

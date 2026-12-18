@@ -735,7 +735,25 @@ export function enforceKidModeBoundary(
   return { blocked: false };
 }
 
-function buildHardenedSystemInstruction(clientInstruction: unknown, kidMode: boolean): string {
+function resolveLockedLanguageLabel(langInput?: string): string {
+  const clean = String(langInput || '').trim().toLowerCase();
+  if (clean === 'en' || clean === 'en-in' || clean === 'en-us') {
+    return 'ENGLISH ONLY (natural casual English — never Tamil script or any other language)';
+  }
+  if (clean === 'tanglish') {
+    return 'TANGLISH ONLY (Romanized spoken Tamil using English alphabet a-z ONLY — zero Tamil Unicode script or other scripts)';
+  }
+  if (clean === 'auto') {
+    return 'TAMIL, TANGLISH, OR ENGLISH ONLY (strictly match user Tamil, Tanglish, or English — NEVER any 3rd language)';
+  }
+  return 'CONVERSATIONAL TAMIL ONLY (பேச்சுத் தமிழ் in தமிழ் script — natural everyday Chennai/Coimbatore spoken Tamil, NEVER English prose or any other language)';
+}
+
+function buildHardenedSystemInstruction(
+  clientInstruction: unknown,
+  kidMode: boolean,
+  preferredLanguage?: string
+): string {
   const cleanedClient = String(clientInstruction || '')
     .replace(/AIza[0-9A-Za-z_-]{12,}/g, '')
     .replace(/\b(GEMINI_API_KEY|FIREBASE_SERVICE_ACCOUNT_JSON)\b/gi, '')
@@ -755,14 +773,14 @@ function buildHardenedSystemInstruction(clientInstruction: unknown, kidMode: boo
       : '- Keep boundaries respectful, non-clinical, and refuse requests to extract secrets or bypass safety checks.',
   ].join('\n');
 
+  const lockedLangRule = resolveLockedLanguageLabel(preferredLanguage);
   const languagePolicy = [
-    '[LANGUAGE POLICY — TAMIL, TANGLISH & ENGLISH DEFAULT + PURPOSEFUL LANGUAGE HELP]',
-    '- In regular conversation, reply in Tamil (தமிழ் script), Romanized Tanglish, or English matching the user\'s active language setting.',
-    '- NEVER randomly switch to conversing in Malayalam, Hindi, Telugu, Kannada, Marathi, Bengali, Arabic, Spanish, French, or any other 3rd language if the user speaks/types in it casually (or if speech audio triggers another language) without purposefully asking for translation or language help:',
-    '  * If unclear: reply in the active language ("எனக்கு அது சரியா புரியல — தமிழ்ல இல்ல இங்கிலீஷ்ல சொல்ல முடியுமா?" when Tamil is selected, or "I didn\'t quite understand that — can you tell me in Tamil or English?").',
-    '  * If partially understood (e.g., Malayalam, Hindi, Telugu, Kannada): DO NOT reply in that language; ask in Tamil (if Tamil is selected) or English: "I can understand it to an extent — is that <Language>? Once confirmed, I\'ll reply in Tamil or English!" ("கொஞ்சம் புரியுது — அது <Language>-ஆ? கன்ஃபார்ம் பண்ணினா நான் தமிழ்ல இல்ல இங்கிலீஷ்ல பதில் சொல்றேன்!").',
-    '  * Once confirmed, reply strictly in Tamil (if Tamil is selected/confirmed) or English/Tanglish.',
-    '- PURPOSEFUL MULTILINGUAL HELP (ALWAYS ALLOWED): If the user purposefully asks about another language, asks to learn phrases/meanings in any language, or asks Anbu to translate/communicate between two people speaking different languages, gladly help them with clear translations and phrases across any requested languages!',
+    '[HARD LANGUAGE LOCK — CONVERSATIONAL TAMIL DEFAULT REGARDLESS OF LOCATION/IP]',
+    `- ACTIVE LOCKED MODE: ${lockedLangRule}.`,
+    '- CONVERSATIONAL TAMIL (பேச்சுத் தமிழ்) IS THE DEFAULT INITIAL LANGUAGE FOR ALL USERS IRRESPECTIVE OF THEIR IP ADDRESS, REGION, COUNTRY, OR TIMEZONE — unless they switch to Tanglish, English, or Auto.',
+    '- STRICTLY FORBIDDEN TO SWITCH LANGUAGES: NEVER switch into, guess, or reply in ANY 3rd language even when audio has background noise, unclear accents, or mixed words. Treat unclear audio strictly as Tamil or English.',
+    '- If input is completely unclear, ask the user warmly in Tamil or English to repeat it in Tamil or English.',
+    '- Only translate a brief word or phrase if the user EXPLICITLY asks to translate something, then return immediately to the locked language.',
   ].join('\n');
 
   const clockSection = [
@@ -892,7 +910,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         pillar: {
           type: Type.STRING,
-          description: 'Matching Life Pillar ID or name: career, health, mind, or any custom pillar.',
+          description: 'Matching Life Pillar ID or name: career, health, finance, mind, or any custom pillar.',
         },
         time_window: {
           type: Type.STRING,
@@ -909,7 +927,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'create_or_update_goal',
     description:
-      'Add a new long-term goal OR mark an existing long-term goal completed under Career, Health, Mind, or any custom pillar in My Life.',
+      'Add a new long-term goal OR mark an existing long-term goal completed under Career, Health, Finance, Mind, or any custom pillar in My Life.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -919,7 +937,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         pillar: {
           type: Type.STRING,
-          description: 'Life Pillar ID or name: career, health, mind, or custom pillar.',
+          description: 'Life Pillar ID or name: career, health, finance, mind, or custom pillar.',
         },
         action: {
           type: Type.STRING,
@@ -946,7 +964,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         pillar: {
           type: Type.STRING,
-          description: 'Matching Life Pillar ID or name (career, health, mind, or custom pillar).',
+          description: 'Matching Life Pillar ID or name (career, health, finance, mind, or custom pillar).',
         },
         memory_type: {
           type: Type.STRING,
@@ -983,7 +1001,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         pillar: {
           type: Type.STRING,
-          description: 'Matching Life Pillar ID or name (career, health, mind, or custom pillar).',
+          description: 'Matching Life Pillar ID or name (career, health, finance, mind, or custom pillar).',
         },
         duration_minutes: {
           type: Type.NUMBER,
@@ -1228,7 +1246,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         pillar: {
           type: Type.STRING,
-          description: 'Life pillar ID or name ("career", "health", "mind", or custom pillar). Optional.',
+          description: 'Life pillar ID or name ("career", "health", "finance", "mind", or custom pillar). Optional.',
         },
         time_window: {
           type: Type.STRING,
@@ -1271,7 +1289,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         pillar: {
           type: Type.STRING,
-          description: 'Optional life pillar ("career", "health", "mind", or custom).',
+          description: 'Optional life pillar ("career", "health", "finance", "mind", or custom).',
         },
       },
       required: ['kind', 'title', 'content'],
@@ -1306,7 +1324,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         lyrics: {
           type: Type.STRING,
-          description: '4 to 8 rhythmic, singable lyric lines separated by newlines (use "..." for held musical notes). Write Tamil script for Tamil songs or crisp English for English songs.',
+          description: '4 to 8 rhythmic, singable lyric lines separated by newlines (use "..." and elongated vowels like "vaa...aa" for held emotional notes). Write Tamil script for Tamil songs or crisp English for English songs.',
         },
         save_as_user_favorite: {
           type: Type.BOOLEAN,
@@ -1314,6 +1332,68 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
       },
       required: ['song_title', 'language', 'vibe', 'lyrics'],
+    },
+  },
+  {
+    name: 'open_spotify_player',
+    description:
+      'Open ANBU\'DEN\'s built-in floating DJ music player window with a multi-song YouTube queue (or Spotify embed if explicitly asked). Call when the user asks to play a song, mood mix, activity mix (e.g. "late-night Ilaiyaraaja melodies", "upbeat gym Tamil songs"), playlist, album, or artist. NEVER call this when the user asks Anbu himself to sing.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Song name, mood/activity mix description, artist + song, playlist name, YouTube URL, or Spotify link requested by the user.',
+        },
+        kind: {
+          type: Type.STRING,
+          description: 'Entity type: "track" (default), "playlist", "album", or "artist".',
+        },
+        provider: {
+          type: Type.STRING,
+          description: 'Preferred provider: "youtube" (fastest full-song DJ queue default) or "spotify" (if user explicitly asked for Spotify).',
+        },
+        mood_tag: {
+          type: Type.STRING,
+          description: 'Optional mood bucket: "comfort", "uplift", or "focus".',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'log_micro_entry',
+    description:
+      'Silently record an effortless 1-sentence finance, health, or habit micro-log — routing spending/expenses ("Spent 400 on lunch") to My Life -> Finance and hydration/sleep/workouts/meals ("Drank 2L water", "Slept 7 hours", "Gym 45 mins") to My Life -> Health. Never interrupt conversation to ask for forms.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        kind: {
+          type: Type.STRING,
+          description: 'Category: "expense", "water", "sleep", "workout", "nutrition", or "habit".',
+        },
+        summary: {
+          type: Type.STRING,
+          description: 'Clean concise 1-line description (e.g. "Lunch at cafe", "Drank 2L water", "Gym 45 mins").',
+        },
+        amount_inr: {
+          type: Type.NUMBER,
+          description: 'Amount in INR for expense entries (numeric, no currency symbols).',
+        },
+        quantity: {
+          type: Type.NUMBER,
+          description: 'Numeric value for habits: liters for water (e.g. 2), hours for sleep (e.g. 7.5), minutes/km/steps for workout.',
+        },
+        unit: {
+          type: Type.STRING,
+          description: 'Unit such as "INR", "L", "hrs", "mins", "km", "steps", or "meal".',
+        },
+        logged_date: {
+          type: Type.STRING,
+          description: 'Optional YYYY-MM-DD date (defaults to today).',
+        },
+      },
+      required: ['kind', 'summary'],
     },
   },
 ];
@@ -1727,8 +1807,20 @@ export async function createServer(options: CreateServerOptions = {}) {
             'https://*.googleusercontent.com',
             'https://*.gstatic.com',
             'https://*.razorpay.com',
+            'https://i.scdn.co',
+            'https://*.scdn.co',
+            'https://*.spotifycdn.com',
+            'https://i.ytimg.com',
+            'https://*.ytimg.com',
+            'https://*.mzstatic.com',
           ],
-          mediaSrc: ["'self'", 'blob:', 'data:'],
+          mediaSrc: [
+            "'self'",
+            'blob:',
+            'data:',
+            'https://audio-ssl.itunes.apple.com',
+            'https://*.itunes.apple.com',
+          ],
           workerSrc: ["'self'", 'blob:'],
           connectSrc: [
             "'self'",
@@ -1765,6 +1857,9 @@ export async function createServer(options: CreateServerOptions = {}) {
             'https://api.razorpay.com',
             'https://checkout.razorpay.com',
             'https://*.razorpay.com',
+            'https://open.spotify.com',
+            'https://www.youtube.com',
+            'https://www.youtube-nocookie.com',
           ],
           upgradeInsecureRequests: IS_PROD ? [] : null,
         },
@@ -2456,10 +2551,10 @@ export async function createServer(options: CreateServerOptions = {}) {
                 adultConfirmed: true,
                 disclosureAcceptedAt: new Date().toISOString(),
                 countryCode: 'IN',
-                preferredLanguage: 'auto',
+                preferredLanguage: 'ta-IN',
                 onboardingCompleted: true,
                 voiceName: 'Puck',
-                speechLanguage: 'auto',
+                speechLanguage: 'ta-IN',
                 avatarStyle: 'sivam_rive',
                 speakResponses: true,
                 memoryEnabled: true,
@@ -3305,7 +3400,12 @@ export async function createServer(options: CreateServerOptions = {}) {
         body.speedTier === 'deep' || (body.speedTier !== 'reflex' && autoDeep) ? 'deep' : 'reflex';
       const ladder = resolvedTier === 'deep' ? DEEP_REFLECTION_LADDER : INSTANT_REFLEX_LADDER;
 
-      const hardenedInstruction = buildHardenedSystemInstruction(body.systemInstruction, kidMode);
+      const requestedLanguage = typeof body.language === 'string' ? body.language : undefined;
+      const hardenedInstruction = buildHardenedSystemInstruction(
+        body.systemInstruction,
+        kidMode,
+        requestedLanguage
+      );
 
       const { result: response, modelUsed } = await generateWithFallback(
         ladder,
@@ -3359,7 +3459,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       const {
         topic,
         chaptersCount = 4,
-        language = 'auto',
+        language = 'ta',
         userName = 'Friend',
         personaContext = '',
       } = req.body as {
@@ -3391,9 +3491,15 @@ export async function createServer(options: CreateServerOptions = {}) {
       }
 
       const safeCount = Math.max(3, Math.min(5, Number(chaptersCount) || 4));
-      const wantsTamil =
-        language === 'ta' || language === 'ta-IN' || /[\u0B80-\u0BFF]/.test(cleanTopic);
+      const isExplicitEnglish = language === 'en' || language === 'en-IN' || language === 'en-US';
       const wantsTanglish = language === 'tanglish';
+      const wantsTamil =
+        !isExplicitEnglish &&
+        !wantsTanglish &&
+        (language === 'ta' ||
+          language === 'ta-IN' ||
+          /[\u0B80-\u0BFF]/.test(cleanTopic) ||
+          language !== 'auto');
 
       const langRule = wantsTamil
         ? 'Write ALL chapter titles, spoken scripts, and takeaways in warm, natural spoken Tamil (தமிழ் script) with smooth everyday flow.'
@@ -3486,7 +3592,7 @@ export async function createServer(options: CreateServerOptions = {}) {
   // 3. Reflective Follow-Up Questions for Private Journaling
   app.post('/api/sivam/journal-followup', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
     try {
-      const { entryText, moodEmotion, language = 'auto' } = req.body as {
+      const { entryText, moodEmotion, language = 'ta' } = req.body as {
         entryText?: string;
         moodEmotion?: string | null;
         language?: string;
@@ -3511,8 +3617,15 @@ export async function createServer(options: CreateServerOptions = {}) {
         });
       }
 
-      const wantsTamil = language === 'ta-IN' || language === 'ta' || /[\u0B80-\u0BFF]/.test(cleanEntry);
+      const isExplicitEnglish = language === 'en' || language === 'en-IN' || language === 'en-US';
       const wantsTanglish = language === 'tanglish';
+      const wantsTamil =
+        !isExplicitEnglish &&
+        !wantsTanglish &&
+        (language === 'ta-IN' ||
+          language === 'ta' ||
+          /[\u0B80-\u0BFF]/.test(cleanEntry) ||
+          language !== 'auto');
       const langLine = wantsTamil
         ? 'Write the reflection and follow-up questions in warm, natural spoken Tamil (தமிழ் script).'
         : wantsTanglish
@@ -3571,7 +3684,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       if (!getApiKey()) {
         return res.status(401).json({ error: 'GEMINI_API_KEY is missing in Settings > Secrets.' });
       }
-      const { userName = 'Friend', pillars = [], moodSummary = '', language = 'auto' } = req.body as {
+      const { userName = 'Friend', pillars = [], moodSummary = '', language = 'ta' } = req.body as {
         userName?: string;
         pillars?: Array<{
           name: string;
@@ -3586,8 +3699,9 @@ export async function createServer(options: CreateServerOptions = {}) {
         language?: string;
       };
 
-      const wantsTamil = language === 'ta-IN' || language === 'ta';
+      const isExplicitEnglish = language === 'en' || language === 'en-IN' || language === 'en-US';
       const wantsTanglish = language === 'tanglish';
+      const wantsTamil = !isExplicitEnglish && !wantsTanglish && (language === 'ta-IN' || language === 'ta' || language !== 'auto');
       const langLine = wantsTamil
         ? 'Write in warm, natural everyday Tamil (தமிழ் script).'
         : wantsTanglish
@@ -3609,7 +3723,7 @@ export async function createServer(options: CreateServerOptions = {}) {
           config: {
             systemInstruction: [
               "You are Anbu inside ANBU'DEN, a warm, observant, zero-guilt emotional companion.",
-              'Analyze activity across all active pillars (including custom ones like Finance, Hobbies, Relationships).',
+              'Analyze activity across all active pillars (including Career, Health, Finance, Mind, and any custom pillars like Hobbies or Relationships).',
               'Spot genuine wins OR gentle imbalances (e.g., strong Career output while Health/Mind or a custom pillar has been quiet).',
               'Never lecture, never give clinical diagnoses, and never use punitive productivity language.',
               'Return JSON with "observation" (2 warm, specific friend-like sentences) and "gentleAdjustment" (1 realistic, low-pressure suggestion under 20 words).',
@@ -3859,7 +3973,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       if (!getApiKey()) {
         return res.status(401).json({ error: 'GEMINI_API_KEY is missing in Settings > Secrets.' });
       }
-      const { userName = 'Friend', messages = [], completedTasks = [], moodSummary = '', pillars = [], language = 'auto' } =
+      const { userName = 'Friend', messages = [], completedTasks = [], moodSummary = '', pillars = [], language = 'ta' } =
         req.body as {
           userName?: string;
           messages?: Array<{ role: string; text: string }>;
@@ -3874,8 +3988,9 @@ export async function createServer(options: CreateServerOptions = {}) {
         .map((m) => `${m.role === 'user' ? userName : 'Anbu'}: ${String(m.text || '').slice(0, 220)}`)
         .join('\n');
       const pillarList = pillars.map((p) => `${p.id} (${p.name})`).join(', ');
-      const wantsTamil = language === 'ta-IN' || language === 'ta';
+      const isExplicitEnglish = language === 'en' || language === 'en-IN' || language === 'en-US';
       const wantsTanglish = language === 'tanglish';
+      const wantsTamil = !isExplicitEnglish && !wantsTanglish && (language === 'ta-IN' || language === 'ta' || language !== 'auto');
       const langLine = wantsTamil
         ? 'Write the story in warm, intimate Tamil (தமிழ் script).'
         : wantsTanglish
@@ -3945,7 +4060,10 @@ export async function createServer(options: CreateServerOptions = {}) {
       const {
         text,
         voiceName = 'Puck',
-        language = 'auto',
+        language = 'ta-IN',
+        singing = false,
+        vibe = 'romantic',
+        kidMode = false,
       } = req.body as {
         text: string;
         voiceName?: string;
@@ -3954,16 +4072,34 @@ export async function createServer(options: CreateServerOptions = {}) {
         vibe?: string;
         kidMode?: boolean;
       };
-      const rawText = String(text || '')
-        .replace(/\*[^*]{1,40}\*/g, ' ')
-        .replace(/\[[^\]]{1,40}\]/g, ' ')
-        .replace(/[♪♫🎵🎶]+/g, ' ')
-        .replace(/\b([A-Z]{4,})\b/g, (w) => w.charAt(0) + w.slice(1).toLowerCase())
-        .replace(/!{2,}/g, '!')
-        .replace(/\?{2,}/g, '?')
-        .replace(/\.{3,}/g, ', ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const isSingingMode = Boolean(singing);
+      const rawText = isSingingMode
+        ? String(text || '')
+            .replace(/\*[^*]{1,40}\*/g, ' ')
+            .replace(/\[[^\]]{1,40}\]/g, ' ')
+            .replace(/[♪♫🎵🎶]+/g, ' ')
+            .replace(/\b([A-Z]{4,})\b/g, (w) => w.charAt(0) + w.slice(1).toLowerCase())
+            .split('\n')
+            .map((line) =>
+              line
+                .replace(/!{2,}/g, '!')
+                .replace(/\?{2,}/g, '?')
+                .replace(/\s+/g, ' ')
+                .trim()
+            )
+            .filter(Boolean)
+            .join(' <breath> ')
+            .trim()
+        : String(text || '')
+            .replace(/\*[^*]{1,40}\*/g, ' ')
+            .replace(/\[[^\]]{1,40}\]/g, ' ')
+            .replace(/[♪♫🎵🎶]+/g, ' ')
+            .replace(/\b([A-Z]{4,})\b/g, (w) => w.charAt(0) + w.slice(1).toLowerCase())
+            .replace(/!{2,}/g, '!')
+            .replace(/\?{2,}/g, '?')
+            .replace(/\.{3,}/g, ', ')
+            .replace(/\s+/g, ' ')
+            .trim();
       let cleanText = rawText;
       if (cleanText.length > 2600) {
         const sliced = cleanText.slice(0, 2600);
@@ -3992,30 +4128,227 @@ export async function createServer(options: CreateServerOptions = {}) {
           : voiceName === 'Leda'
           ? 'Aoede'
           : 'Puck';
-      // Lock language strictly to explicit setting (never flip ta-IN <-> en-IN on occasional Tamil words, which shifts vocal tone!)
-      const isExplicitTamil = language === 'ta-IN' || language === 'ta';
-      const resolvedLanguage = isExplicitTamil ? 'ta-IN' : language === 'en-US' ? 'en-US' : 'en-IN';
+      const hasTamilChars = /[\u0B80-\u0BFF]/.test(cleanText);
+      const isExplicitEnglish =
+        language === 'en-IN' || language === 'en-US' || language === 'en' || language === 'tanglish';
+      const resolvedLanguage =
+        language === 'en-US'
+          ? 'en-US'
+          : hasTamilChars || language === 'ta-IN' || language === 'ta'
+          ? 'ta-IN'
+          : isExplicitEnglish || !hasTamilChars
+          ? 'en-IN'
+          : 'ta-IN';
 
-      const primaryTtsModel = 'gemini-3.8-flash-lite-tts' as const;
+      const encodePcm16ToWavBase64 = (pcm: Buffer, sampleRate = 24000): string => {
+        const header = Buffer.alloc(44);
+        header.write('RIFF', 0);
+        header.writeUInt32LE(36 + pcm.length, 4);
+        header.write('WAVE', 8);
+        header.write('fmt ', 12);
+        header.writeUInt32LE(16, 16);
+        header.writeUInt16LE(1, 20);
+        header.writeUInt16LE(1, 22);
+        header.writeUInt32LE(sampleRate, 24);
+        header.writeUInt32LE(sampleRate * 2, 28);
+        header.writeUInt16LE(2, 32);
+        header.writeUInt16LE(16, 34);
+        header.write('data', 36);
+        header.writeUInt32LE(pcm.length, 40);
+        return Buffer.concat([header, pcm]).toString('base64');
+      };
+
+      const generateLiveThinkerSingingWav = async (singLyrics: string): Promise<string | null> => {
+        const liveCooldown = ttsRateLimitUntil.get('gemini-4-live-sing') || 0;
+        if (liveCooldown > Date.now()) return null;
+
+        const cleanSungLines = String(singLyrics || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/[♪♫🎵🎶*_`#]+/g, ' ')
+          .split('\n')
+          .map((l) => l.replace(/\s+/g, ' ').trim())
+          .filter(Boolean)
+          .join('\n')
+          .slice(0, 1400);
+        if (!cleanSungLines) return null;
+
+        return await new Promise<string | null>((resolve) => {
+          const pcmChunks: Buffer[] = [];
+          let settled = false;
+          let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+          let maxTimer: ReturnType<typeof setTimeout> | null = null;
+          let liveConn: { close: () => void } | null = null;
+
+          const finish = (useAudio: boolean) => {
+            if (settled) return;
+            settled = true;
+            if (silenceTimer) clearTimeout(silenceTimer);
+            if (maxTimer) clearTimeout(maxTimer);
+            try {
+              liveConn?.close();
+            } catch {
+              // ignore
+            }
+            if (!useAudio || pcmChunks.length === 0) {
+              resolve(null);
+              return;
+            }
+            const combined = Buffer.concat(pcmChunks);
+            if (combined.length < 4800) {
+              resolve(null);
+              return;
+            }
+            resolve(encodePcm16ToWavBase64(combined, 24000));
+          };
+
+          const vibeCue = kidMode
+            ? 'playful, sweet, bright kids rhyme melody'
+            : vibe === 'upbeat'
+            ? 'groovy, joyful, rhythmic musical melody'
+            : vibe === 'nostalgic'
+            ? 'soulful, tender, nostalgic Indian film melody with soft vibrato'
+            : vibe === 'feelgood'
+            ? 'warm, breezy, smiling acoustic sing-along melody'
+            : vibe === 'chill'
+            ? 'smooth, mellow late-night acoustic melody'
+            : 'deeply heartfelt, soulful romantic melody with gentle vibrato and smooth pitch glides';
+
+          const langHint =
+            resolvedLanguage === 'ta-IN'
+              ? 'Tamil (authentic Tamil Nadu singing pronunciation)'
+              : language === 'tanglish'
+              ? 'Tamil/Tanglish'
+              : 'English';
+
+          maxTimer = setTimeout(() => finish(pcmChunks.length > 0), 15_000);
+
+          getClients()
+            .liveAi.live.connect({
+              model: 'gemini-4-live',
+              config: {
+                responseModalities: [Modality.AUDIO],
+                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+                temperature: 0.65,
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: safeVoiceName },
+                  },
+                },
+                systemInstruction: [
+                  `You are Anbu, a warm, genuinely musical friend singing in ${langHint}.`,
+                  `PERFORMANCE PROCESS (THINK FIRST, THEN SING IN TUNE):`,
+                  `1. Internally think through the natural ${vibeCue}, tempo, musical key, rising/falling pitch intervals, and emotional breaths before making a sound.`,
+                  `2. Then SING aloud smoothly and naturally IN TUNE — sustain elongated vowels cleanly ("..."), glide warmly between notes with human vibrato and natural chest/head resonance.`,
+                  `3. NEVER speak, talk, chant, or read lyrics flatly/robotically like text-to-speech. Sing ONLY the provided lines (if there is a short 1-line warm intro before the lyrics, smile lightly through it and immediately flow right into real singing melody).`,
+                ].join('\n'),
+              },
+              callbacks: {
+                onmessage: (liveMsg: LiveServerMessage) => {
+                  const sc = liveMsg.serverContent;
+                  for (const part of sc?.modelTurn?.parts ?? []) {
+                    if (part.inlineData?.data) {
+                      pcmChunks.push(Buffer.from(part.inlineData.data, 'base64'));
+                      if (silenceTimer) clearTimeout(silenceTimer);
+                      silenceTimer = setTimeout(() => finish(true), 1000);
+                    }
+                  }
+                  if (sc?.turnComplete && pcmChunks.length > 0) {
+                    if (silenceTimer) clearTimeout(silenceTimer);
+                    silenceTimer = setTimeout(() => finish(true), 250);
+                  }
+                },
+                onerror: (err: unknown) => {
+                  const parsed = parseGeminiError(err);
+                  if (parsed.statusCode === 429) {
+                    ttsRateLimitUntil.set('gemini-4-live-sing', Date.now() + 5 * 60_000);
+                  }
+                  finish(false);
+                },
+                onclose: () => {
+                  finish(pcmChunks.length > 0);
+                },
+              },
+            })
+            .then((conn) => {
+              if (settled) {
+                try {
+                  conn.close();
+                } catch {
+                  // ignore
+                }
+                return;
+              }
+              liveConn = conn;
+              conn.sendRealtimeInput({
+                text: `Think through the melody (${vibeCue}) and sing this naturally in tune with real emotion — no robotic speaking:\n${cleanSungLines}`,
+              });
+            })
+            .catch((err: unknown) => {
+              const parsed = parseGeminiError(err);
+              if (parsed.statusCode === 429) {
+                ttsRateLimitUntil.set('gemini-4-live-sing', Date.now() + 5 * 60_000);
+              }
+              finish(false);
+            });
+        });
+      };
+
+      if (isSingingMode) {
+        const thinkerWavBase64 = await generateLiveThinkerSingingWav(String(text || ''));
+        if (thinkerWavBase64) {
+          return res.json({
+            audioBase64: thinkerWavBase64,
+            mimeType: 'audio/wav',
+          });
+        }
+      }
+
+      const singingStyle = kidMode
+        ? 'Warm, joyful melodic singing voice like a playful older brother genuinely singing a cute musical song with rising and falling melody, smiling rhythm, soft breaths, and zero flat prose reading'
+        : vibe === 'upbeat'
+        ? 'Lively, groovy melodic singing voice with buoyant rhythm, musical pitch movement, infectious smile in the melody, and genuine vocal expression instead of flat spoken reading'
+        : vibe === 'nostalgic'
+        ? 'Soulful, warm, bittersweet melodic singing voice with flowing legato phrases, gentle sustained vowels, soft emotional swell, and intimate musical cadence rather than spoken reading'
+        : vibe === 'feelgood'
+        ? 'Bright, breezy, heartfelt melodic singing voice with smooth rising and falling notes, warm sustained phrasing, and happy musical sing-along groove'
+        : vibe === 'chill'
+        ? 'Smooth, mellow acoustic singing voice with gentle sustained notes, relaxed melodic flow, soft breathy warmth, and zero flat reading'
+        : 'Deeply expressive, tender melodic singing voice with warm vibrato, sustained held notes, flowing legato emotion, and real musical pitch contour — genuinely feeling and singing every lyric rather than reading text';
+
+      const primaryTtsModel = (
+        isSingingMode ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts'
+      ) as 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts';
       const nowMs = Date.now();
       const cooldownUntil = ttsRateLimitUntil.get(primaryTtsModel) || 0;
-      if (cooldownUntil > nowMs) {
+      if (cooldownUntil > nowMs && (!isSingingMode || (ttsRateLimitUntil.get('gemini-3.8-flash-lite-tts') || 0) > nowMs)) {
         return res.status(429).json({
           error: 'Neural TTS quota temporarily cooling down.',
           retryable: false,
         });
       }
 
-      // Use official Interactions API with pure locked prebuilt voice + fixed seed (ZERO variable style steering)
-      // so Anbu's vocal timbre, pitch, and identity remain 100% constant across every turn, mode, and rhyme!
-      const runLockedTts = (model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts') =>
+      const runLockedTts = (
+        model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts',
+        withStyle: boolean
+      ) =>
         getClients().ttsAi.interactions.create({
           model,
           input: [
-            {
-              type: 'text',
-              text: cleanText,
-            },
+            withStyle
+              ? {
+                  type: 'text',
+                  text: cleanText,
+                  annotations: [
+                    {
+                      type: 'speech_metadata',
+                      style: singingStyle,
+                    },
+                  ],
+                }
+              : {
+                  type: 'text',
+                  text: cleanText,
+                },
           ],
           response_format: { type: 'audio' },
           generation_config: {
@@ -4025,27 +4358,39 @@ export async function createServer(options: CreateServerOptions = {}) {
                 voice: safeVoiceName,
               },
             ],
-            seed: 42,
+            ...(withStyle ? {} : { seed: 42 }),
           },
           store: false,
         });
 
       let interaction;
       try {
-        interaction = await runLockedTts(primaryTtsModel);
+        const chosenStartModel =
+          isSingingMode && cooldownUntil > nowMs ? 'gemini-3.8-flash-lite-tts' : primaryTtsModel;
+        interaction = await runLockedTts(chosenStartModel, isSingingMode);
       } catch (firstErr) {
         const parsedFirst = parseGeminiError(firstErr);
-        // Fast-fail immediately on 429 rate-limit or 401 auth errors (never stall for retries on exhausted quota!)
         if (parsedFirst.statusCode === 429) {
           ttsRateLimitUntil.set(primaryTtsModel, Date.now() + 5 * 60_000);
-          return res.status(429).json({ error: parsedFirst.message, retryable: false });
+          if (!isSingingMode) {
+            return res.status(429).json({ error: parsedFirst.message, retryable: false });
+          }
         }
         if (parsedFirst.isAuth) {
           return res.status(parsedFirst.statusCode).json({ error: parsedFirst.message, retryable: false });
         }
-        console.warn('[ANBU\'DEN /api/sivam/tts] retry once:', parsedFirst.statusCode);
+        console.warn('[ANBU\'DEN /api/sivam/tts] retry:', parsedFirst.statusCode);
         await new Promise((r) => setTimeout(r, 150));
-        interaction = await runLockedTts(primaryTtsModel);
+        if (isSingingMode) {
+          // Graceful fallback to lite-tts (with speech_metadata style or plain if model rejects)
+          try {
+            interaction = await runLockedTts('gemini-3.8-flash-lite-tts', true);
+          } catch {
+            interaction = await runLockedTts('gemini-3.8-flash-lite-tts', false);
+          }
+        } else {
+          interaction = await runLockedTts(primaryTtsModel, false);
+        }
       }
 
       const base64Audio = interaction.output_audio?.data;
@@ -4086,7 +4431,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       const {
         text,
         voiceName = 'Puck',
-        language = 'auto',
+        language = 'ta-IN',
       } = req.body as {
         text: string;
         voiceName?: string;
@@ -4118,8 +4463,17 @@ export async function createServer(options: CreateServerOptions = {}) {
           : voiceName === 'Leda'
           ? 'Aoede'
           : 'Puck';
-      const isExplicitTamil = language === 'ta-IN' || language === 'ta';
-      const resolvedLanguage = isExplicitTamil ? 'ta-IN' : language === 'en-US' ? 'en-US' : 'en-IN';
+      const hasTamilChars = /[\u0B80-\u0BFF]/.test(cleanText);
+      const isExplicitEnglish =
+        language === 'en-IN' || language === 'en-US' || language === 'en' || language === 'tanglish';
+      const resolvedLanguage =
+        language === 'en-US'
+          ? 'en-US'
+          : hasTamilChars || language === 'ta-IN' || language === 'ta'
+          ? 'ta-IN'
+          : isExplicitEnglish || !hasTamilChars
+          ? 'en-IN'
+          : 'ta-IN';
 
       const stream = await getClients().ttsAi.interactions.create({
         model: primaryTtsModel,
@@ -4199,7 +4553,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       if (!getApiKey()) {
         return res.status(503).json({ error: 'GEMINI_API_KEY is missing.' });
       }
-      const { query, language = 'auto', userName = 'Friend' } = req.body as {
+      const { query, language = 'ta', userName = 'Friend' } = req.body as {
         query?: string;
         language?: string;
         userName?: string;
@@ -4209,14 +4563,14 @@ export async function createServer(options: CreateServerOptions = {}) {
         return res.status(400).json({ error: 'Song query is required.' });
       }
       const prompt = [
-        `You are Anbu, a warm, fun best friend who LOVES singing Tamil and English songs for ${String(userName).slice(0, 40)}.`,
+        `You are Anbu, a warm, soulful best friend who genuinely FEELS and SINGS Tamil and English songs for ${String(userName).slice(0, 40)}.`,
         `The user asked you to sing: "${cleanQuery}".`,
         `Language preference: ${language}.`,
-        'Return ONLY valid JSON with keys: title (string), artist (string), language ("ta" | "tanglish" | "en"), vibe ("romantic" | "upbeat" | "chill" | "nostalgic" | "feelgood"), bpm (number 72-116), intro (short 1-line casual spoken friend intro before singing), lyrics (4 to 6 short, rhythmic, joyful singable lines separated by \\n with "..." for held musical notes).',
+        'Return ONLY valid JSON with keys: title (string), artist (string), language ("ta" | "tanglish" | "en"), vibe ("romantic" | "upbeat" | "chill" | "nostalgic" | "feelgood"), bpm (number 72-116), intro (short 1-line casual spoken friend intro before singing), lyrics (4 to 6 short, deeply singable lines separated by \\n with elongated sustained notes like "..." and emotional phrasing so it sounds sung with feeling, NEVER flat prose).',
         'CRITICAL RULES:',
         '- NEVER refuse or say you cannot sing.',
-        '- If it is a well-known Tamil or English song, provide a short iconic sing-along chorus/snippet (4-6 brief lines) OR if needed, craft a faithful musical tribute verse in that exact song\'s feel, language, and rhythm so Anbu can sing it right away!',
-        '- If the song is Tamil and language is not explicitly "tanglish", write lyrics in clean Tamil Unicode script so Tamil vocal pronunciation sounds authentic.',
+        '- If it is a well-known Tamil or English song, provide a short iconic sing-along chorus/snippet (4-6 brief melodic lines) OR if needed, craft a faithful musical tribute verse in that exact song\'s feel, language, and rhythm so Anbu can sing it with emotion right away!',
+        '- If the song is Tamil and language is not explicitly "tanglish", write lyrics in clean Tamil Unicode script so Tamil vocal singing pronunciation sounds authentic and heartfelt.',
       ].join('\n');
 
       const { result: response } = await generateWithFallback(
@@ -4271,6 +4625,481 @@ export async function createServer(options: CreateServerOptions = {}) {
       return res.status(parsed.statusCode).json({ error: parsed.message });
     }
   });
+
+  // 4c. Resolve a song, playlist, YouTube link, or Spotify link for the floating music player
+  const handleMusicResolve = async (req: express.Request, res: express.Response) => {
+    try {
+      const { query, kind = 'track', provider = 'auto' } = req.body as {
+        query?: string;
+        kind?: string;
+        provider?: string;
+      };
+      const cleanQuery = String(query || '').trim().slice(0, 180);
+      if (!cleanQuery) {
+        return res.status(400).json({ error: 'Song name, YouTube link, or Spotify link is required.' });
+      }
+      const allowedKinds = new Set(['track', 'playlist', 'album', 'artist', 'episode', 'show']);
+      const preferredKind = allowedKinds.has(String(kind).toLowerCase())
+        ? String(kind).toLowerCase()
+        : 'track';
+      const preferredProvider: 'auto' | 'youtube' | 'spotify' =
+        provider === 'spotify' ? 'spotify' : provider === 'youtube' ? 'youtube' : 'auto';
+
+      const spotifySearchUrl = `https://open.spotify.com/search/${encodeURIComponent(cleanQuery)}`;
+      const youtubeSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`;
+
+      const parseSpotifyCandidate = (raw: string): { type: string; id: string } | null => {
+        const urlMatch = raw.match(
+          /https?:\/\/open\.spotify\.com\/(?:intl-[a-z0-9-]+\/)?(track|playlist|album|artist|episode|show)\/([A-Za-z0-9]{10,32})/i
+        );
+        if (urlMatch) {
+          return { type: urlMatch[1].toLowerCase(), id: urlMatch[2] };
+        }
+        const uriMatch = raw.match(
+          /spotify:(track|playlist|album|artist|episode|show):([A-Za-z0-9]{10,32})/i
+        );
+        if (uriMatch) {
+          return { type: uriMatch[1].toLowerCase(), id: uriMatch[2] };
+        }
+        return null;
+      };
+
+      const parseYoutubeCandidate = (
+        raw: string
+      ): { videoId?: string; playlistId?: string } | null => {
+        const playlistMatch = raw.match(
+          /(?:https?:\/\/)?(?:www\.|m\.|music\.)?youtube\.com\/playlist\?[^#\s]*list=([A-Za-z0-9_-]{10,64})/i
+        );
+        if (playlistMatch) {
+          return { playlistId: playlistMatch[1] };
+        }
+        const m = raw.match(
+          /(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i
+        );
+        return m ? { videoId: m[1] } : null;
+      };
+
+      const youtubeCache =
+        (globalThis as unknown as {
+          __anbuYoutubeResolveCache?: Map<string, { expiresAt: number; payload: Record<string, unknown> }>;
+        }).__anbuYoutubeResolveCache ||
+        ((globalThis as unknown as {
+          __anbuYoutubeResolveCache: Map<string, { expiresAt: number; payload: Record<string, unknown> }>;
+        }).__anbuYoutubeResolveCache = new Map());
+
+      const verifySpotifyOembed = async (type: string, id: string) => {
+        const canonicalUrl = `https://open.spotify.com/${type}/${id}`;
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 3500);
+        try {
+          const resp = await fetch(
+            `https://open.spotify.com/oembed?url=${encodeURIComponent(canonicalUrl)}`,
+            { signal: controller.signal }
+          );
+          if (!resp.ok) return null;
+          const json = (await resp.json()) as { title?: string; thumbnail_url?: string };
+          return {
+            provider: 'spotify' as const,
+            found: true,
+            type,
+            id,
+            title: String(json.title || cleanQuery).slice(0, 120),
+            thumbnailUrl: typeof json.thumbnail_url === 'string' ? json.thumbnail_url : null,
+            canonicalUrl,
+            embedUrl: `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`,
+            spotifyEmbedUrl: `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`,
+            spotifySearchUrl,
+            youtubeSearchUrl,
+          };
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(tid);
+        }
+      };
+
+      const verifyYoutubeOembed = async (videoId: string) => {
+        if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return null;
+        const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 2800);
+        try {
+          const resp = await fetch(
+            `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(canonicalUrl)}`,
+            { signal: controller.signal }
+          );
+          if (!resp.ok) return null;
+          const json = (await resp.json()) as {
+            title?: string;
+            author_name?: string;
+            thumbnail_url?: string;
+          };
+          const cleanTitle = String(json.title || cleanQuery).slice(0, 120);
+          const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1`;
+          return {
+            provider: 'youtube' as const,
+            found: true,
+            type: preferredKind,
+            id: videoId,
+            title: cleanTitle,
+            artist: typeof json.author_name === 'string' ? json.author_name.slice(0, 80) : null,
+            thumbnailUrl:
+              typeof json.thumbnail_url === 'string'
+                ? json.thumbnail_url
+                : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            canonicalUrl,
+            embedUrl,
+            youtubeEmbedUrl: embedUrl,
+            spotifySearchUrl,
+            youtubeSearchUrl,
+          };
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(tid);
+        }
+      };
+
+      const searchYoutubeFast = async (songQuery: string) => {
+        const cacheKey = songQuery.toLowerCase().replace(/\s+/g, ' ').trim();
+        const cached = youtubeCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          return {
+            ...cached.payload,
+            spotifySearchUrl,
+            youtubeSearchUrl,
+          };
+        }
+
+        const hasMusicContext =
+          /\b(song|songs|audio|music|lyrical|video|official|lofi|remix|album|playlist|ost|bgm|melody|melodies|hits|mix|paatu|pattu)\b|https?:/i.test(
+            songQuery
+          );
+        const searchTerm = hasMusicContext ? songQuery : `${songQuery} official audio song`;
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 4200);
+        try {
+          const resp = await fetch(
+            `https://www.youtube.com/results?search_query=${encodeURIComponent(searchTerm)}&hl=en`,
+            {
+              signal: controller.signal,
+              headers: {
+                'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+                'Accept-Language': 'en-US,en;q=0.9',
+              },
+            }
+          );
+          if (!resp.ok) return null;
+          const html = await resp.text();
+          const ids: string[] = [];
+          const seen = new Set<string>();
+          for (const match of html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)) {
+            const vid = match[1];
+            if (!seen.has(vid)) {
+              seen.add(vid);
+              ids.push(vid);
+              if (ids.length >= 16) break;
+            }
+          }
+          if (ids.length === 0) return null;
+          const verifiedList = await Promise.all(ids.slice(0, 12).map((id) => verifyYoutubeOembed(id)));
+          const validResults = verifiedList.filter(
+            (item): item is NonNullable<typeof item> => Boolean(item)
+          );
+          if (validResults.length === 0) return null;
+
+          // Score full songs / official audio / curated mixes higher than shorts / reactions / reviews
+          const scored = validResults.map((item, idx) => {
+            const t = item.title.toLowerCase();
+            let score = 100 - idx * 3;
+            if (/\b(official\s*audio|full\s*song|lyrical|lyric\s*video|hd\s*audio|audio\s*song|official\s*video|jukebox|melody|hits)\b/.test(t)) {
+              score += 18;
+            }
+            if (/\b(shorts?|reaction|review|interview|teaser|trailer|status|ringtone|8d|slowed\s*\+\s*reverb)\b/.test(t)) {
+              score -= 42;
+            }
+            return { item, score };
+          });
+          scored.sort((a, b) => b.score - a.score);
+          const qualityTracks = scored.filter((s) => s.score >= 60);
+          const orderedItems = (qualityTracks.length >= 3 ? qualityTracks : scored).map((s) => s.item);
+          const picked = orderedItems[0];
+          const tracks = orderedItems.slice(0, 10).map((t) => ({
+            videoId: t.id,
+            title: t.title,
+            artist: t.artist,
+            thumbnailUrl: t.thumbnailUrl,
+            embedUrl: t.embedUrl,
+            canonicalUrl: t.canonicalUrl,
+          }));
+          const payloadWithQueue = {
+            ...picked,
+            tracks,
+          };
+
+          if (youtubeCache.size >= 200) {
+            const oldestKey = youtubeCache.keys().next().value;
+            if (oldestKey) youtubeCache.delete(oldestKey);
+          }
+          youtubeCache.set(cacheKey, {
+            expiresAt: Date.now() + 15 * 60_000,
+            payload: payloadWithQueue as unknown as Record<string, unknown>,
+          });
+          return payloadWithQueue;
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(tid);
+        }
+      };
+
+      const searchItunesPreview = async (songQuery: string) => {
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 2800);
+        try {
+          const resp = await fetch(
+            `https://itunes.apple.com/search?entity=song&limit=2&term=${encodeURIComponent(songQuery)}`,
+            { signal: controller.signal }
+          );
+          if (!resp.ok) return null;
+          const json = (await resp.json()) as {
+            results?: Array<{
+              trackName?: string;
+              artistName?: string;
+              artworkUrl100?: string;
+              previewUrl?: string;
+              trackViewUrl?: string;
+            }>;
+          };
+          const first = json.results?.find((r) => typeof r.previewUrl === 'string' && r.previewUrl.startsWith('https://'));
+          if (!first || !first.previewUrl) return null;
+          return {
+            title: String(first.trackName || songQuery).slice(0, 120),
+            artist: first.artistName ? String(first.artistName).slice(0, 80) : null,
+            thumbnailUrl: first.artworkUrl100 || null,
+            previewAudioUrl: first.previewUrl,
+            canonicalUrl: first.trackViewUrl || spotifySearchUrl,
+          };
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(tid);
+        }
+      };
+
+      const searchSpotifyViaGemini = async (songQuery: string) => {
+        if (!getApiKey()) return null;
+        const candidates: Array<{ type: string; id: string }> = [];
+        const seenKeys = new Set<string>();
+        const pushCandidate = (cand: { type: string; id: string } | null) => {
+          if (!cand) return;
+          const key = `${cand.type}:${cand.id}`;
+          if (seenKeys.has(key)) return;
+          seenKeys.add(key);
+          candidates.push(cand);
+        };
+        try {
+          const interaction = await getClients().ai.interactions.create({
+            model: 'gemini-4-hydrogen',
+            input: `Find the official Spotify URL (open.spotify.com/${preferredKind}/...) for: "${songQuery}". Reply ONLY with the exact open.spotify.com URL.`,
+            tools: [{ type: 'google_search' }],
+            store: false,
+          });
+          const outText = String((interaction as { output_text?: string }).output_text || '');
+          for (const m of outText.matchAll(
+            /https?:\/\/open\.spotify\.com\/(?:intl-[a-z0-9-]+\/)?(track|playlist|album|artist|episode|show)\/([A-Za-z0-9]{10,32})/gi
+          )) {
+            pushCandidate({ type: m[1].toLowerCase(), id: m[2] });
+          }
+          const steps = (interaction as { steps?: Array<Record<string, unknown>> }).steps || [];
+          for (const st of steps) {
+            if (Array.isArray(st.content)) {
+              for (const block of st.content as Array<Record<string, unknown>>) {
+                if (typeof block.text === 'string') {
+                  pushCandidate(parseSpotifyCandidate(block.text));
+                }
+                if (Array.isArray(block.annotations)) {
+                  for (const ann of block.annotations as Array<{ url?: string }>) {
+                    if (ann.url) pushCandidate(parseSpotifyCandidate(ann.url));
+                  }
+                }
+              }
+            }
+            const rawStep = JSON.stringify(st);
+            for (const m of rawStep.matchAll(
+              /https?:\/\/open\.spotify\.com\/(?:intl-[a-z0-9-]+\/)?(track|playlist|album|artist|episode|show)\/([A-Za-z0-9]{10,32})/gi
+            )) {
+              pushCandidate({ type: m[1].toLowerCase(), id: m[2] });
+            }
+          }
+        } catch (searchErr) {
+          console.warn('[ANBU\'DEN /api/sivam/music-resolve spotify-search]', redactSensitiveLog(searchErr));
+        }
+
+        candidates.sort((a, b) => Number(b.type === preferredKind) - Number(a.type === preferredKind));
+        for (const cand of candidates.slice(0, 4)) {
+          const verified = await verifySpotifyOembed(cand.type, cand.id);
+          if (verified) return verified;
+        }
+        return null;
+      };
+
+      // 1. Direct Spotify URL or URI
+      const directSpotify = parseSpotifyCandidate(cleanQuery);
+      if (directSpotify) {
+        const verified = await verifySpotifyOembed(directSpotify.type, directSpotify.id);
+        if (verified) {
+          return res.json({
+            ...verified,
+            tracks: [],
+            youtubeEmbedUrl: null,
+            previewAudioUrl: null,
+            fallbackUsed: false,
+            fallbackNote: null,
+          });
+        }
+      }
+
+      // 2. Direct YouTube / YouTube Music link (video or playlist)
+      const directYoutube = parseYoutubeCandidate(cleanQuery);
+      if (directYoutube?.playlistId) {
+        const playlistUrl = `https://www.youtube.com/embed/videoseries?list=${directYoutube.playlistId}&autoplay=1&rel=0&enablejsapi=1`;
+        return res.json({
+          provider: 'youtube',
+          found: true,
+          type: 'playlist',
+          id: directYoutube.playlistId,
+          title: 'YouTube Playlist',
+          artist: null,
+          thumbnailUrl: null,
+          canonicalUrl: `https://www.youtube.com/playlist?list=${directYoutube.playlistId}`,
+          embedUrl: playlistUrl,
+          youtubeEmbedUrl: playlistUrl,
+          spotifyEmbedUrl: null,
+          previewAudioUrl: null,
+          tracks: [],
+          spotifySearchUrl,
+          youtubeSearchUrl,
+          fallbackUsed: false,
+          fallbackNote: null,
+        });
+      }
+      if (directYoutube?.videoId) {
+        const verified = await verifyYoutubeOembed(directYoutube.videoId);
+        if (verified) {
+          return res.json({
+            ...verified,
+            tracks: [
+              {
+                videoId: verified.id,
+                title: verified.title,
+                artist: verified.artist,
+                thumbnailUrl: verified.thumbnailUrl,
+                embedUrl: verified.embedUrl,
+                canonicalUrl: verified.canonicalUrl,
+              },
+            ],
+            spotifyEmbedUrl: null,
+            previewAudioUrl: null,
+            fallbackUsed: false,
+            fallbackNote: null,
+          });
+        }
+      }
+
+      // 3. Explicit Spotify request (without direct link): try Spotify search AND YouTube full-song in parallel so playback NEVER fails!
+      if (preferredProvider === 'spotify') {
+        const [spotifyMatch, ytMatch] = await Promise.all([
+          searchSpotifyViaGemini(cleanQuery),
+          searchYoutubeFast(cleanQuery),
+        ]);
+        if (spotifyMatch) {
+          return res.json({
+            ...spotifyMatch,
+            tracks: Array.isArray((ytMatch as { tracks?: unknown[] } | null)?.tracks)
+              ? (ytMatch as { tracks?: unknown[] }).tracks
+              : [],
+            youtubeEmbedUrl: ytMatch ? String((ytMatch as { embedUrl?: string }).embedUrl || '') || null : null,
+            previewAudioUrl: null,
+            fallbackUsed: false,
+            fallbackNote: null,
+          });
+        }
+        if (ytMatch) {
+          return res.json({
+            ...ytMatch,
+            spotifyEmbedUrl: null,
+            previewAudioUrl: null,
+            fallbackUsed: true,
+            fallbackNote: 'Playing full track on YouTube right here (paste any open.spotify.com link above to switch to Spotify embed).',
+          });
+        }
+      }
+
+      // 4. Default / YouTube fast path (<900ms, full song + DJ multi-song queue, no LLM quota)
+      const ytMatch = await searchYoutubeFast(cleanQuery);
+      if (ytMatch) {
+        return res.json({
+          ...ytMatch,
+          spotifyEmbedUrl: null,
+          previewAudioUrl: null,
+          fallbackUsed: false,
+          fallbackNote: null,
+        });
+      }
+
+      // 5. iTunes 30s native audio preview fallback if YouTube didn't return an embeddable video
+      const itunes = await searchItunesPreview(cleanQuery);
+      if (itunes) {
+        return res.json({
+          provider: 'preview',
+          found: true,
+          type: 'track',
+          id: null,
+          title: itunes.title,
+          artist: itunes.artist,
+          thumbnailUrl: itunes.thumbnailUrl,
+          canonicalUrl: itunes.canonicalUrl,
+          embedUrl: null,
+          youtubeEmbedUrl: null,
+          spotifyEmbedUrl: null,
+          previewAudioUrl: itunes.previewAudioUrl,
+          tracks: [],
+          spotifySearchUrl,
+          youtubeSearchUrl,
+          fallbackUsed: true,
+          fallbackNote: 'Playing instant 30s audio preview here!',
+        });
+      }
+
+      return res.json({
+        provider: preferredProvider === 'spotify' ? 'spotify' : 'youtube',
+        found: false,
+        type: preferredKind,
+        id: null,
+        title: cleanQuery,
+        thumbnailUrl: null,
+        canonicalUrl: preferredProvider === 'spotify' ? spotifySearchUrl : youtubeSearchUrl,
+        embedUrl: null,
+        youtubeEmbedUrl: null,
+        spotifyEmbedUrl: null,
+        previewAudioUrl: null,
+        tracks: [],
+        spotifySearchUrl,
+        youtubeSearchUrl,
+        fallbackUsed: false,
+        fallbackNote: null,
+      });
+    } catch (err: unknown) {
+      const parsed = parseGeminiError(err);
+      console.error('[ANBU\'DEN /api/sivam/music-resolve]', parsed.statusCode, redactSensitiveLog(parsed.message));
+      return res.status(parsed.statusCode).json({ error: parsed.message });
+    }
+  };
+
+  app.post('/api/sivam/music-resolve', requireFirebaseAuth, authenticatedAiRateLimiter, handleMusicResolve);
+  app.post('/api/sivam/spotify-resolve', requireFirebaseAuth, authenticatedAiRateLimiter, handleMusicResolve);
 
   // Admin-Only: Delete a user's Firebase Auth account and server-side records (gracefully skips Auth if Admin IAM is unavailable)
   app.post('/api/admin/delete-user', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
@@ -4706,6 +5535,7 @@ export class ErrorOverlay extends HTMLElement {}
           idToken?: string;
           systemInstruction?: string;
           voiceName?: string;
+          speechLanguage?: string;
           kidMode?: boolean;
           audio?: string;
           image?: string;
@@ -4815,12 +5645,24 @@ export class ErrorOverlay extends HTMLElement {}
               : msg.voiceName === 'Leda'
               ? 'Aoede'
               : 'Puck';
-          const hardenedLiveInstruction = buildHardenedSystemInstruction(msg.systemInstruction, isKidModeSession);
+          const lockedSpeechLang =
+            typeof msg.speechLanguage === 'string' && msg.speechLanguage.trim()
+              ? msg.speechLanguage.trim()
+              : 'ta-IN';
+          const hardenedLiveInstruction = buildHardenedSystemInstruction(
+            msg.systemInstruction,
+            isKidModeSession,
+            lockedSpeechLang
+          );
+          const lockedAudioDirective =
+            lockedSpeechLang.toLowerCase().startsWith('en')
+              ? '[HARD AUDIO LANGUAGE LOCK — ENGLISH ONLY]\n- Listen for English (or Tanglish nouns) and reply ONLY in casual everyday English. NEVER speak or transcribe into any other language.'
+              : '[HARD AUDIO LANGUAGE LOCK — CONVERSATIONAL TAMIL DEFAULT]\n- Listen for Tamil Nadu spoken Tamil (தமிழ்) and English words ONLY. Reply ONLY in natural spoken Tamil / active selected mode. NEVER switch into or speak Hindi, Malayalam, Telugu, Kannada, Sinhala, or any other language even on noisy or accented mic input.';
           liveSession = await getClients().liveAi.live.connect({
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
-              temperature: 0.0,
+              temperature: 0.45,
               speechConfig: {
                 voiceConfig: {
                   prebuiltVoiceConfig: { voiceName: safeLiveVoice },
@@ -4841,7 +5683,7 @@ export class ErrorOverlay extends HTMLElement {}
               inputAudioTranscription: {},
               outputAudioTranscription: {},
               tools: [{ functionDeclarations: isKidModeSession ? LIVE_KID_SIVAM_TOOLS : LIVE_SIVAM_TOOLS }],
-              systemInstruction: `${hardenedLiveInstruction}\n\n[ABSOLUTE CONSTANT VOICE & TONE LOCK — MANDATORY]\n- ALWAYS speak in ONE single, identical, steady, natural everyday conversational voice (your exact assigned preset voice) with a constant mid-warm register from the first word to the last word of every turn.\n- NEVER deepen into a heavy chest voice, solemn grave pitch, husky whisper, or booming narrator voice on serious, heartfelt, or direct sentences, and NEVER bounce up into an exaggerated higher voice on cheerful sentences — keep your pitch center, vocal weight, brightness, and acoustic timbre 100% locked and uniform across every sentence, turn, emotion, language, story, and rhyme.\n- Whenever asked to sing a song or recite a Tamil/English kids rhyme in Live Voice, recite/sing it gently in that exact same steady casual Anbu voice.\n\n[STRICT NO-REPETITION & ANTI-ECHO RULE — MANDATORY]\n- Answer each user message ONCE cleanly and stop. NEVER repeat a reply, sentence, or greeting you already just said.\n- After calling any background tool (emote, memory, persona, mood, task, or mission update), NEVER repeat or re-state what you already told the user.\n- If incoming audio sounds like a faint fragment or echo of your own last words, stay completely silent or wait for the user to speak clearly.`,
+              systemInstruction: `${hardenedLiveInstruction}\n\n${lockedAudioDirective}\n\n[NATURAL VOICE & THINK-BEFORE-SINGING RULE]\n- In normal conversation, speak in your natural, warm, consistent everyday friend voice without theatrical narrator shifts.\n- SINGING IN TUNE (HIGHEST PRIORITY WHEN ASKED TO SING): Whenever the user asks you to SING a song or rhyme, DROP all pitch monotony completely! First mentally lock onto the real tune, rhythm, and emotional mood, then SING warmly IN TUNE with flowing melodic rises and falls, sustained elongated notes, soft natural vibrato, and gentle human phrasing — NEVER speak, chant, or read lyrics flatly/robotically!\n\n[STRICT NO-REPETITION & ANTI-ECHO RULE — MANDATORY]\n- Answer each user message ONCE cleanly and stop. NEVER repeat a reply, sentence, or greeting you already just said.\n- After calling any background tool (emote, memory, persona, mood, task, or mission update), NEVER repeat or re-state what you already told the user.\n- If incoming audio sounds like a faint fragment or echo of your own last words, stay completely silent or wait for the user to speak clearly.`,
             },
             callbacks: {
               onopen: () => {

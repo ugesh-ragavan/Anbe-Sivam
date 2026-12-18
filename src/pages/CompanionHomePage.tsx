@@ -140,6 +140,8 @@ export interface CompanionHomePageProps {
   onNextFavoriteSong?: () => void;
   onToggleFavoriteSong?: (title: string) => void;
   onPickSong?: (song: AnbuSong | { title: string; language: 'ta' | 'en' | 'tanglish' }) => void;
+  onOpenYouTubeMusicPlayer?: () => void;
+  onPlayFullSongOnYouTube?: (title: string) => void;
   onTriggerEmote?: (emote: AvatarEmoteType) => void;
   onSpeakShortReaction?: (line: string) => void;
   onGamePresenceChange?: (presence: GamePresenceUpdate) => void;
@@ -181,7 +183,10 @@ export interface CompanionHomePageProps {
   onRequireUpgrade?: (reason?: string) => void;
 }
 
-function getBestFriendGreeting(displayName: string): { headline: string; subtitle: string } {
+function getBestFriendGreeting(
+  displayName: string,
+  _convMode: ConversationLanguageMode = 'ta'
+): { headline: string; subtitle: string } {
   const hour = getIstHour();
   if (hour < 12) {
     return {
@@ -302,6 +307,8 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   onNextFavoriteSong,
   onToggleFavoriteSong,
   onPickSong,
+  onOpenYouTubeMusicPlayer,
+  onPlayFullSongOnYouTube,
   onTriggerEmote,
   onSpeakShortReaction,
   onGamePresenceChange,
@@ -371,16 +378,14 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
   const kidName = (kidMode?.childName || '').trim();
   const activeConversationMode: ConversationLanguageMode =
     db.settings.conversationMode ||
-    (db.settings.speechLanguage === 'ta-IN'
-      ? 'ta'
-      : db.settings.speechLanguage === 'en-IN' || db.settings.speechLanguage === 'en-US'
+    (db.settings.speechLanguage === 'en-IN' || db.settings.speechLanguage === 'en-US'
       ? 'en'
-      : 'auto');
+      : 'ta');
   const dictateLang: 'en-IN' | 'ta-IN' =
     activeConversationMode === 'ta' ? 'ta-IN' : 'en-IN';
 
   const handleCycleConversationLanguage = () => {
-    const order: ConversationLanguageMode[] = ['auto', 'en', 'ta', 'tanglish'];
+    const order: ConversationLanguageMode[] = ['ta', 'tanglish', 'en', 'auto'];
     const idx = order.indexOf(activeConversationMode);
     const next = order[(idx + 1) % order.length];
     onChangeConversationMode?.(next);
@@ -605,11 +610,11 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         subtitle:
           'Ready for rhymes, fun stories, and silly adventures with Anbu? Tap a button or just talk to me!',
       }
-    : getBestFriendGreeting(displayName);
+    : getBestFriendGreeting(displayName, activeConversationMode);
   const activeQuickPulses = isKidMode ? KID_QUICK_PULSES : ANBU_QUICK_PULSES;
   const voiceDisplayLang =
     activeConversationMode === 'ta'
-      ? 'தமிழ்'
+      ? 'Tamil'
       : activeConversationMode === 'tanglish'
       ? 'Tanglish'
       : activeConversationMode === 'en'
@@ -665,6 +670,9 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
   const getQuickPulseIcon = (label: string) => {
     const lower = label.toLowerCase();
+    if (lower.includes('youtube') || lower.includes('music')) {
+      return <Play className="w-3.5 h-3.5 text-rose-300 shrink-0 fill-current" />;
+    }
     if (lower.includes('sing') || lower.includes('rhyme')) {
       return <Music2 className="w-3.5 h-3.5 text-sanctuary-dew/90 shrink-0" />;
     }
@@ -740,6 +748,14 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         return {
           text: `Logged check-in: ${act.taskTitle}`,
           destination: 'journal',
+        };
+      case 'micro_log':
+        return {
+          text:
+            act.pillar === 'finance'
+              ? `Logged to Finance: “${act.taskTitle}”`
+              : `Logged to Health: “${act.taskTitle}”`,
+          destination: 'life',
         };
       default:
         return {
@@ -1007,16 +1023,27 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               </div>
             )}
 
+            {!isKidMode && !isPendingApproval && onOpenYouTubeMusicPlayer && (
+              <button
+                type="button"
+                onClick={onOpenYouTubeMusicPlayer}
+                title="Open YouTube Music floating player (full songs)"
+                aria-label="Open YouTube Music floating player"
+                className="inline-flex items-center gap-1 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 px-2 py-1 text-[11px] font-semibold text-rose-200 transition cursor-pointer"
+              >
+                <Music2 className="w-3 h-3" />
+                <span>Music</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleCycleConversationLanguage}
-              title="Switch Anbu conversation & voice language (Auto / English / தமிழ் / Tanglish)"
-              className={`inline-flex items-center rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-dew transition cursor-pointer whitespace-nowrap ${
-                activeConversationMode === 'ta' ? 'font-tamil' : ''
-              }`}
+              title="Switch Anbu conversation & voice language (Auto / English / Tamil / Tanglish)"
+              className="inline-flex items-center rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-2.5 py-1 text-[11px] font-semibold text-sanctuary-dew transition cursor-pointer whitespace-nowrap"
             >
               {activeConversationMode === 'ta'
-                ? 'தமிழ்'
+                ? 'Tamil'
                 : activeConversationMode === 'tanglish'
                 ? 'Tanglish'
                 : activeConversationMode === 'en'
@@ -1027,6 +1054,18 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
 
           {/* Desktop / Tablet controls */}
           <div className="hidden sm:flex items-center gap-2 shrink-0">
+            {!isKidMode && !isPendingApproval && onOpenYouTubeMusicPlayer && (
+              <button
+                type="button"
+                onClick={onOpenYouTubeMusicPlayer}
+                title="Open snappy YouTube Music floating player (full songs)"
+                aria-label="Open YouTube Music floating player"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 px-2.5 py-1 text-xs font-semibold text-rose-100 transition cursor-pointer"
+              >
+                <Music2 className="w-3.5 h-3.5 text-rose-300" />
+                <span>Music</span>
+              </button>
+            )}
             {!isKidMode && onChangeFeelingPreset && (
               <div className="flex items-center gap-1.5 rounded-xl bg-black/20 hover:bg-black/30 border border-sanctuary-mist/20 px-2.5 py-1 text-xs text-sanctuary-mist/90 transition">
                 <label htmlFor="anbu-quick-vibe-select" className="text-[11px] text-sanctuary-mist/75">
@@ -1371,6 +1410,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                   onNextFav={onNextFavoriteSong}
                   onToggleUserFavorite={onToggleFavoriteSong}
                   onPickSong={onPickSong}
+                  onPlayFullSongOnYouTube={onPlayFullSongOnYouTube}
                 />
               </div>
             ) : activeLecture && onToggleLecturePause && onSelectLectureChapter && onStopLecture ? (
@@ -1499,7 +1539,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 <p className="text-[11px] text-sanctuary-muted truncate">
                   {isKidMode
                     ? 'Kid-safe companion · Rhymes, stories & gentle fun'
-                    : 'Agentic AI best friend · English, தமிழ் & Tanglish'}
+                    : 'Agentic AI best friend · English, Tamil & Tanglish'}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1833,11 +1873,11 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
           <button
             type="button"
             onClick={handleCycleConversationLanguage}
-            title="Switch Anbu conversation & voice language (Auto / English / தமிழ் / Tanglish)"
+            title="Switch Anbu conversation & voice language (Auto / English / Tamil / Tanglish)"
             className="hidden sm:inline-flex items-center justify-center rounded-xl bg-black/20 hover:bg-white/12 border border-sanctuary-mist/20 px-3 py-2.5 text-xs font-semibold text-sanctuary-dew transition cursor-pointer shrink-0 whitespace-nowrap"
           >
             {activeConversationMode === 'ta'
-              ? 'தமிழ்'
+              ? 'Tamil'
               : activeConversationMode === 'tanglish'
               ? 'Tanglish'
               : activeConversationMode === 'en'

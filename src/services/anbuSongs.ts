@@ -467,13 +467,14 @@ export class AnbuSongAccompaniment {
       }
       const master = ctx.createGain();
       const filter = ctx.createBiquadFilter();
+      // Warm low-pass filter so pad chords feel like a soft acoustic studio room behind Anbu's voice
       filter.type = 'lowpass';
-      filter.frequency.value = 1850;
-      filter.Q.value = 0.7;
+      filter.frequency.value = 680;
+      filter.Q.value = 0.5;
 
-      // Soft, warm level so Anbu's singing voice is always crystal clear in front
+      // Subtle, warm presence so Anbu's natural singing voice always shines cleanly in front
       master.gain.setValueAtTime(0.001, ctx.currentTime);
-      master.gain.linearRampToValueAtTime(0.16, ctx.currentTime + 0.55);
+      master.gain.linearRampToValueAtTime(0.075, ctx.currentTime + 0.75);
 
       filter.connect(master);
       master.connect(ctx.destination);
@@ -485,83 +486,40 @@ export class AnbuSongAccompaniment {
       const spec = VIBE_MUSIC_SPECS[vibe] || VIBE_MUSIC_SPECS.romantic;
       const effectiveBpm = Math.max(66, Math.min(126, bpm || spec.defaultBpm));
       const beatSec = 60 / effectiveBpm;
-      const stepMs = Math.round((beatSec / 2) * 1000); // Eighth-note musical grid
-      let step = 0;
+      const barMs = Math.round(beatSec * 4 * 1000);
+      let barIdx = 0;
 
-      const playTone = (
-        freq: number,
-        startOffset: number,
-        duration: number,
-        gainPeak: number,
-        type: OscillatorType
-      ) => {
+      const playWarmPadVoice = (freq: number, startOffset: number, duration: number, gainPeak: number) => {
         if (!this.ctx || !this.running) return;
         const now = this.ctx.currentTime + startOffset;
-        const osc = this.ctx.createOscillator();
-        const g = this.ctx.createGain();
-        osc.type = type;
-        osc.frequency.setValueAtTime(freq, now);
-        g.gain.setValueAtTime(0.0001, now);
-        g.gain.linearRampToValueAtTime(gainPeak, now + 0.045);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-        osc.connect(g);
-        g.connect(filter);
-        osc.start(now);
-        osc.stop(now + duration + 0.04);
+        // Pair two gently detuned sine oscillators for warm organic chorus instead of rigid single-wave beeps
+        for (const detuneCents of [-4.5, 4.5]) {
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          osc.detune.setValueAtTime(detuneCents, now);
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(gainPeak * 0.5, now + Math.min(0.45, duration * 0.25));
+          g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+          osc.connect(g);
+          g.connect(filter);
+          osc.start(now);
+          osc.stop(now + duration + 0.08);
+        }
       };
 
-      const playSoftPerc = () => {
-        if (!this.ctx || !this.running) return;
-        const now = this.ctx.currentTime;
-        const osc = this.ctx.createOscillator();
-        const g = this.ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(118, now);
-        osc.frequency.exponentialRampToValueAtTime(48, now + 0.11);
-        g.gain.setValueAtTime(0.0001, now);
-        g.gain.linearRampToValueAtTime(0.18, now + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
-        osc.connect(g);
-        g.connect(filter);
-        osc.start(now);
-        osc.stop(now + 0.16);
-      };
-
-      const tick = () => {
+      const tickBar = () => {
         if (!this.running || !this.ctx) return;
-        const barIdx = Math.floor(step / 8) % spec.chords.length;
-        const stepInBar = step % 8;
-        const chord = spec.chords[barIdx];
-
-        // On beat 1 of each bar, play warm sustained chord pad
-        if (stepInBar === 0) {
-          chord.forEach((hz, idx) => {
-            playTone(hz, idx * 0.035, beatSec * 3.8, 0.14 / Math.sqrt(chord.length), 'sine');
-          });
-        }
-
-        // Gentle acoustic arpeggio pluck on every 2nd eighth-note
-        if (stepInBar % 2 === 0) {
-          const arpNote = chord[(stepInBar / 2) % chord.length] * 2;
-          playTone(arpNote, 0, beatSec * 1.15, 0.085, spec.wave);
-        }
-
-        // Soft flute/bell counter-melody note on beats 1 and 3
-        if (stepInBar === 0 || stepInBar === 4) {
-          const melIdx = (barIdx * 2 + (stepInBar === 4 ? 1 : 0)) % spec.melody.length;
-          playTone(spec.melody[melIdx], 0.02, beatSec * 1.65, 0.065, 'sine');
-        }
-
-        // Subtle warm pulse on upbeat/chill tracks
-        if (spec.addBeat && (stepInBar === 0 || stepInBar === 4)) {
-          playSoftPerc();
-        }
-
-        step++;
+        const chord = spec.chords[barIdx % spec.chords.length];
+        chord.forEach((hz, idx) => {
+          playWarmPadVoice(hz, idx * 0.06, beatSec * 4.3, 0.16 / Math.sqrt(chord.length));
+        });
+        barIdx++;
       };
 
-      tick();
-      this.timer = window.setInterval(tick, stepMs);
+      tickBar();
+      this.timer = window.setInterval(tickBar, barMs);
     } catch {
       this.stop(true);
     }

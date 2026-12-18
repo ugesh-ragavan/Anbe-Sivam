@@ -1,10 +1,13 @@
 import type {
   CheckInSchedule,
+  CompanionSettings,
   DailyAnchor,
   LifePillar,
+  MicroLogEntry,
   PersonaCalibration,
   ResilienceReceipt,
   SivamDatabase,
+  SongMoodAffinity,
   UserPersonaFile,
   UserPersonaSection,
 } from '../types';
@@ -54,6 +57,8 @@ interface SensitiveLocalSlice {
   dailyAnchors: SivamDatabase['dailyAnchors'];
   resilienceReceipts: SivamDatabase['resilienceReceipts'];
   pillarFocuses: SivamDatabase['pillarFocuses'];
+  microLogs: MicroLogEntry[];
+  songAffinities: SongMoodAffinity[];
   messages: SivamDatabase['messages'];
 }
 
@@ -134,7 +139,7 @@ export function hasUserPersonaContent(persona?: UserPersonaFile | null): boolean
   return USER_PERSONA_SECTIONS.some((sec) => persona[sec].length > 0);
 }
 
-function mergeCorePillars(existing?: LifePillar[]): LifePillar[] {
+export function mergeCorePillars(existing?: LifePillar[]): LifePillar[] {
   const list = Array.isArray(existing) ? existing : [];
   const byId = new Map<string, LifePillar>();
   for (const core of DEFAULT_CORE_PILLARS) {
@@ -175,8 +180,9 @@ function buildDefaultWorkspace(): SivamDatabase {
   fallback.profile.adultConfirmed = true;
   fallback.profile.onboardingCompleted = true;
   fallback.settings.themePreference = 'dark';
-  fallback.settings.conversationMode = 'auto';
-  fallback.settings.micLanguage = 'en-IN';
+  fallback.settings.conversationMode = 'ta';
+  fallback.settings.speechLanguage = 'ta-IN';
+  fallback.settings.micLanguage = 'ta-IN';
   fallback.settings.micInputMode = 'auto';
   fallback.settings.voiceRate = 1.0;
   fallback.settings.voicePitch = 1.0;
@@ -189,15 +195,29 @@ function buildDefaultWorkspace(): SivamDatabase {
   fallback.dailyAnchors = DEFAULT_DAILY_ANCHORS;
   fallback.resilienceReceipts = INITIAL_RESILIENCE_RECEIPTS;
   fallback.pillarFocuses = [];
+  fallback.microLogs = [];
+  fallback.songAffinities = [];
   fallback.userPersona = createEmptyUserPersona();
   fallback.vaultMeta = null;
   return fallback;
 }
 
 function normalizeParsedDb(parsed: Partial<SivamDatabase>, fallback: SivamDatabase): SivamDatabase {
-  const mergedSettings = {
+  const parsedConvMode = parsed.settings?.conversationMode;
+  const parsedSpeechLang = parsed.settings?.speechLanguage;
+  const mergedSettings: CompanionSettings = {
     ...fallback.settings,
     ...(parsed.settings || {}),
+    conversationMode:
+      parsedConvMode ||
+      (parsedSpeechLang === 'en-IN' || parsedSpeechLang === 'en-US' ? 'en' : 'ta'),
+    speechLanguage: (
+      parsedSpeechLang === 'en-IN' || parsedSpeechLang === 'en-US' || parsedSpeechLang === 'ta-IN'
+        ? parsedSpeechLang
+        : parsedConvMode === 'auto' || parsedConvMode === 'tanglish'
+        ? 'auto'
+        : 'ta-IN'
+    ) as CompanionSettings['speechLanguage'],
     personaCalibration: {
       ...DEFAULT_PERSONA_CALIBRATION,
       ...(parsed.settings?.personaCalibration || {}),
@@ -284,6 +304,8 @@ function normalizeParsedDb(parsed: Partial<SivamDatabase>, fallback: SivamDataba
     dailyAnchors: anchors,
     resilienceReceipts: receipts,
     pillarFocuses: legacyFocuses,
+    microLogs: Array.isArray(parsed.microLogs) ? parsed.microLogs : [],
+    songAffinities: Array.isArray(parsed.songAffinities) ? parsed.songAffinities : [],
     vaultMeta: parsed.vaultMeta ?? null,
     messages: Array.isArray(parsed.messages) ? parsed.messages.slice(-80) : [],
   };
@@ -313,6 +335,8 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
           memories: [],
           journalEntries: [],
           moodCheckIns: [],
+          microLogs: [],
+          songAffinities: [],
           messages: [],
         },
         fallback
@@ -406,6 +430,8 @@ function buildSanitizedSensitiveSlice(db: SivamDatabase): SensitiveLocalSlice {
     dailyAnchors: Array.isArray(db.dailyAnchors) ? db.dailyAnchors : DEFAULT_DAILY_ANCHORS,
     resilienceReceipts: Array.isArray(db.resilienceReceipts) ? db.resilienceReceipts : [],
     pillarFocuses: Array.isArray(db.pillarFocuses) ? db.pillarFocuses : [],
+    microLogs: Array.isArray(db.microLogs) ? db.microLogs : [],
+    songAffinities: Array.isArray(db.songAffinities) ? db.songAffinities : [],
     messages: Array.isArray(db.messages)
       ? db.messages.slice(-80).map((m) => {
           if (!m.imagePreviewUrl) return m;
@@ -498,6 +524,8 @@ export function clearLocalSivamEntries(current: SivamDatabase): SivamDatabase {
     dailyAnchors: DEFAULT_DAILY_ANCHORS.map((a) => ({ ...a, completedDates: [] })),
     resilienceReceipts: [],
     pillarFocuses: [],
+    microLogs: [],
+    songAffinities: [],
     messages: [],
   };
   saveLocalSivamWorkspace(cleared);

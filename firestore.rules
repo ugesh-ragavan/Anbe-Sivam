@@ -143,6 +143,15 @@ service cloud.firestore {
         && meta.verifier is string && meta.verifier.size() >= 10 && meta.verifier.size() <= 400
         && meta.updatedAt is string && meta.updatedAt.size() <= 60;
     }
+    function isValidPersonaCalibration(cal) {
+      return cal is map
+        && cal.keys().hasAll(['momWarmth', 'friendHype', 'playfulWit', 'chiefDirectness'])
+        && cal.keys().hasOnly(['momWarmth', 'friendHype', 'playfulWit', 'chiefDirectness'])
+        && cal.momWarmth is number && cal.momWarmth >= 0 && cal.momWarmth <= 100
+        && cal.friendHype is number && cal.friendHype >= 0 && cal.friendHype <= 100
+        && cal.playfulWit is number && cal.playfulWit >= 0 && cal.playfulWit <= 100
+        && cal.chiefDirectness is number && cal.chiefDirectness >= 0 && cal.chiefDirectness <= 100;
+    }
 
     // Entity Validation Blueprints (Pillar 2)
     function isValidRegisteredEmail(data) {
@@ -193,7 +202,7 @@ service cloud.firestore {
           'ownerId', 'name', 'email', 'adultConfirmed', 'disclosureAcceptedAt',
           'countryCode', 'preferredLanguage', 'onboardingCompleted', 'voiceName',
           'speechLanguage', 'avatarStyle', 'speakResponses',
-          'memoryEnabled', 'askPermissionBeforeAdvice',
+          'memoryEnabled', 'askPermissionBeforeAdvice', 'personaCalibration',
           'role', 'activated', 'disabled', 'activationCodeUsed', 'vaultMeta',
           'createdAt', 'updatedAt'
         ])
@@ -215,6 +224,7 @@ service cloud.firestore {
         && data.speakResponses is bool
         && data.memoryEnabled is bool
         && data.askPermissionBeforeAdvice is bool
+        && (!('personaCalibration' in data) || data.personaCalibration == null || isValidPersonaCalibration(data.personaCalibration))
         && (!('role' in data) || data.role in ['member', 'admin'])
         && (!('activated' in data) || data.activated is bool)
         && (!('disabled' in data) || data.disabled is bool)
@@ -395,6 +405,22 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidMicroLog(data, userId) {
+      return data.keys().hasAll(['ownerId', 'kind', 'summary', 'loggedDate', 'source', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'kind', 'summary', 'amountInr', 'quantity', 'unit', 'loggedDate', 'source', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.kind in ['expense', 'water', 'sleep', 'workout', 'nutrition', 'habit']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 600
+        && isOptionalNumberOrNull(data, 'amountInr', 0, 10000000)
+        && isOptionalNumberOrNull(data, 'quantity', 0, 10000)
+        && isOptionalStringOrNull(data, 'unit', 24)
+        && data.loggedDate is string && data.loggedDate.size() >= 8 && data.loggedDate.size() <= 16
+        && data.source in ['chat', 'voice', 'manual']
+        && data.createdAt is timestamp;
+    }
+
     // 0A. Unique Registered Email Registry (Blocks duplicate email registration across UIDs without leaking other emails)
     match /registeredEmails/{emailId} {
       allow get: if isVerifiedUser()
@@ -536,7 +562,7 @@ service cloud.firestore {
             && existing().get('disabled', false) == false
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'voiceName', 'speechLanguage', 'avatarStyle', 'speakResponses',
-              'memoryEnabled', 'askPermissionBeforeAdvice', 'countryCode', 'preferredLanguage', 'updatedAt'
+              'memoryEnabled', 'askPermissionBeforeAdvice', 'countryCode', 'preferredLanguage', 'personaCalibration', 'updatedAt'
             ])
           ) ||
           // Action 2B: Owner updates Zero-Knowledge Privacy Vault metadata
@@ -776,6 +802,21 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'context']);
         allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(winId) && isActiveUserDoc(userId))
           || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(winId));
+      }
+
+      // 10B. Effortless Health, Habit & Money Micro-Logs
+      match /microLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(logId) && isActiveUserDoc(userId);
+        allow list: if (isOwner(userId) && resource.data.ownerId == request.auth.uid && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && resource.data.ownerId == userId);
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(logId)
+          && isValidMicroLog(incoming(), userId)
+          && incoming().createdAt == request.time
+          && isActiveUserDoc(userId);
+        allow update: if false;
+        allow delete: if (isOwner(userId) && isValidId(userId) && isValidId(logId) && isActiveUserDoc(userId))
+          || (isAdminTargetUser(userId) && isValidId(userId) && isValidId(logId));
       }
 
       // 11. Server-Managed Subscription & Billing Status (owner can get 'subscription' doc; all writes server-side via firebase-admin)

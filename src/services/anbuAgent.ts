@@ -5,6 +5,8 @@ import type {
   DailyAnchor,
   JournalEntry,
   LifePillar,
+  MicroLogEntry,
+  MicroLogKind,
   PersonaCalibration,
   PillarPulse,
   ResilienceReceipt,
@@ -12,6 +14,7 @@ import type {
   RhythmTask,
   SivamDatabase,
   SivamMoodMode,
+  SongMoodAffinity,
   UserFeelingPreset,
 } from '../types';
 import {
@@ -193,7 +196,12 @@ export const ANBU_QUICK_PULSES: AnbuQuickPulse[] = [
   {
     label: 'Sing a song',
     targetMood: 2,
-    hint: 'Sing Tamil or English favorites — Anbu’s songbook & yours',
+    hint: 'Anbu thinks of the melody & sings Tamil or English songs aloud',
+  },
+  {
+    label: 'Play music on YouTube',
+    targetMood: 2,
+    hint: 'Instant full-song YouTube player right inside Anbu’s floating window',
   },
   {
     label: 'Game time',
@@ -318,12 +326,30 @@ export const TONE_BALANCE_PRESETS: Array<{
   },
 ];
 
-export function detectToneBalancePreset(calibration: PersonaCalibration): ToneBalancePreset {
-  if (calibration.playfulWit <= 25 && calibration.friendHype <= 45) return 'therapist';
-  if (calibration.momWarmth >= 85 && calibration.playfulWit <= 45) return 'nurturing';
-  if (calibration.friendHype >= 90) return 'hype';
-  if (calibration.playfulWit >= 90) return 'witty';
+export function detectToneBalancePreset(
+  calibration?: PersonaCalibration | null
+): ToneBalancePreset {
+  const cal = calibration || DEFAULT_PERSONA_CALIBRATION;
+  if (cal.playfulWit <= 25 && cal.friendHype <= 45) return 'therapist';
+  if (cal.momWarmth >= 85 && cal.playfulWit <= 45) return 'nurturing';
+  if (cal.friendHype >= 90) return 'hype';
+  if (cal.playfulWit >= 90) return 'witty';
   return 'balanced';
+}
+
+export function getMoodModeForTonePreset(preset: ToneBalancePreset): SivamMoodMode {
+  switch (preset) {
+    case 'nurturing':
+    case 'therapist':
+      return 1;
+    case 'hype':
+      return 2;
+    case 'witty':
+      return 3;
+    case 'balanced':
+    default:
+      return 0;
+  }
 }
 
 export const DEFAULT_CHECKIN_SCHEDULE: CheckInSchedule = {
@@ -350,6 +376,15 @@ export function normalizePillarId(raw?: string): string {
   }
   if (cleaned === 'work' || cleaned === 'job' || cleaned === 'study') return 'career';
   if (cleaned === 'body' || cleaned === 'wellness' || cleaned === 'fitness') return 'health';
+  if (
+    cleaned === 'money' ||
+    cleaned === 'spending' ||
+    cleaned === 'budget' ||
+    cleaned === 'financial' ||
+    cleaned === 'expenses'
+  ) {
+    return 'finance';
+  }
   return cleaned;
 }
 
@@ -407,6 +442,28 @@ export const DEFAULT_CORE_PILLARS: LifePillar[] = [
     createdAt: new Date(Date.now() - 1000 * 60 * 60 * 72).toISOString(),
   },
   {
+    id: 'finance',
+    name: 'Finance',
+    intention: 'Calm awareness around daily spending, savings cushion, bills, and money clarity.',
+    focusAreas: ['Daily spending', 'Savings cushion', 'Bills clarity', 'Financial peace'],
+    isCore: true,
+    archived: false,
+    goals: [
+      {
+        id: 'goal-finance-1',
+        title: 'Keep a simple weekly pulse on spending and protect monthly savings',
+        completed: false,
+        steps: [
+          { id: 'st-f1', text: 'Jot down today’s expenses without judgment', done: false },
+          { id: 'st-f2', text: 'Review upcoming bills before the weekend', done: false },
+        ],
+        source: 'manual',
+        createdAt: new Date(Date.now() - 1000 * 60 * 60 * 14).toISOString(),
+      },
+    ],
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 72).toISOString(),
+  },
+  {
     id: 'mind',
     name: 'Mind',
     intention: 'Inner calm, honest self-awareness, emotional decompression, and kind boundaries.',
@@ -445,6 +502,14 @@ export const DEFAULT_DAILY_ANCHORS: DailyAnchor[] = [
     pillar: 'career',
     frequency: 'daily',
     completedDates: [getTodayIsoDate(-1)],
+    createdAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
+  },
+  {
+    id: 'anchor-finance',
+    title: '2-minute calm spend & money check-in',
+    pillar: 'finance',
+    frequency: 'daily',
+    completedDates: [],
     createdAt: new Date(Date.now() - 1000 * 60 * 60 * 48).toISOString(),
   },
   {
@@ -538,7 +603,7 @@ export function buildReminderNudgeCopy(task: RhythmTask, pillarName: string): st
 
 export function buildPersonaPreviewSample(
   calibration: PersonaCalibration,
-  languageMode: ConversationLanguageMode = 'auto',
+  languageMode: ConversationLanguageMode = 'ta',
   userName = ''
 ): { text: string; moodMode: SivamMoodMode; label: string } {
   const name = userName && userName !== 'Friend' ? userName : 'friend';
@@ -560,31 +625,31 @@ export function buildPersonaPreviewSample(
         text: `சொல்லுங்க ${name}, என்ன நடக்குதுன்னு பொறுமையா சொல்லுங்க — நான் முழுசா கேக்குறேன். கட்டாயமா எல்லாம் நல்லாதான் இருக்கும்னு சும்மா சொல்லாம, உங்க மனசை கொஞ்சம் ஆசுவாசப்படுத்திட்டு என்ன பண்ணலாம்னு சேர்ந்து பார்க்கலாம்.`,
       };
     }
-    if (top.mood === 1) {
+    if (preset === 'nurturing') {
       return {
         moodMode: 1,
         label: top.label,
-        text: `வாங்க ${name}, முதல்ல கொஞ்சம் தண்ணீர் குடிச்சிட்டு ரிலாக்ஸ் பண்ணுங்க. அவசரமே இல்ல — நாம பொறுமையா பார்த்துக்கலாம், நான் இங்கே இருக்கேன்!`,
+        text: `வாங்க ${name}, முதல்ல கொஞ்சம் தண்ணீர் குடிச்சிட்டு ரிலாக்ஸ் பண்ணுங்க. சாப்பிட்டீங்களா? அவசரமே இல்ல — நாம பொறுமையா பார்த்துக்கலாம், நான் இங்கே இருக்கேன்!`,
       };
     }
-    if (top.mood === 2) {
+    if (preset === 'hype') {
       return {
         moodMode: 2,
         label: top.label,
         text: `செம ${name}! நீங்க நினைக்கிறதை விட ரொம்ப ஸ்ட்ராங் — இந்த வாரம் நீங்க முடிச்ச சின்ன சின்ன வெற்றிகளே சூப்பர் ப்ரூஃப். கமான், அடுத்த மூவ் போடலாம்!`,
       };
     }
-    if (top.mood === 3) {
+    if (preset === 'witty') {
       return {
         moodMode: 3,
         label: top.label,
-        text: `சரி சரி, அந்த வேலையைப் பார்த்துக்கிட்டே இருந்தா அது தானா முடிஞ்சுடுமா? 3 நிமிஷம் டைமர் வச்சு ஆரம்பிங்க, சிரிச்சிட்டே முடிச்சுடலாம்!`,
+        text: `சரி சரி, அந்த வேலையைப் பார்த்துக்கிட்டே இருந்தா அது தானா முடிஞ்சுடுமா? சும்மா ஐஸ் வைக்காம சொல்றேன் — 3 நிமிஷம் டைமர் வச்சு ஆரம்பிங்க, சிரிச்சிட்டே முடிச்சுடலாம்!`,
       };
     }
     return {
       moodMode: 0,
       label: top.label,
-      text: `ஹாய் ${name}! இன்னைக்கு என்ன பிளான்? முக்கியமான ரெண்டு ஈஸி வெற்றிகளை லாக் பண்ணிட்டு, மீதியை கூலா நாளைக்கு மாத்திடலாம்.`,
+      text: `ஹாய் ${name}! என்ன சீன் இன்னைக்கு? முக்கியமான ரெண்டு ஈஸி வெற்றிகளை முடிச்சிட்டு, மீதியை கூலா நாளைக்கு மாத்திடலாம் — சொல்லு, நேரா விஷயத்துக்கு வருவோம்.`,
     };
   }
 
@@ -596,25 +661,25 @@ export function buildPersonaPreviewSample(
         text: `Hey ${name}, enna nadakkudhu nu slow-aa sollu, naan muzhusa kekkuren. Edhuvum force panni positive-aa pesama, unga mind-a konjam settle pannitu, adutha step-a serndhu paapom.`,
       };
     }
-    if (top.mood === 1) {
+    if (preset === 'nurturing') {
       return {
         moodMode: 1,
         label: top.label,
         text: `Hey ${name}, saptingala? Modhalla konjam thanni kudichitu relax pannunga. Ellathayum innaike mudikkanum nu tension vendaam — porumaiya paathukalam, naan koodave irukken.`,
       };
     }
-    if (top.mood === 2) {
+    if (preset === 'hype') {
       return {
         moodMode: 2,
         label: top.label,
         text: `Semma ${name}! Neenga ninaikuradha vida romba strong-aa panringa — unga Win Wall-la irukkara wins ellam solid proof. Vanga, adutha move-a super-aa podalam!`,
       };
     }
-    if (top.mood === 3) {
+    if (preset === 'witty') {
       return {
         moodMode: 3,
         label: top.label,
-        text: `Seri seri, andha task-a paathukitte irundha adhu thaana mudinjiduma? Oru 3-minute timer pottu start pannunga — sirichitte mudichidalam, naan cheer panren!`,
+        text: `Seri seri, andha task-a paathukitte irundha adhu thaana mudinjiduma? Ice vekkama solren — oru 3-minute timer pottu start pannunga, sirichitte mudichidalam!`,
       };
     }
     return {
@@ -632,21 +697,21 @@ export function buildPersonaPreviewSample(
       text: `Hey ${name}, I’m listening — tell me what’s actually going on. No forced silver linings or rushing to fix it right away; let’s slow the noise down together and sort out what helps next.`,
     };
   }
-  if (top.mood === 1) {
+  if (preset === 'nurturing') {
     return {
       moodMode: 1,
       label: top.label,
-      text: `Hey ${name}, grab a glass of water and drop your shoulders for a second. Have you eaten properly today? No rush on anything — we’ll take it one easy step at a time.`,
+      text: `Hey ${name}, grab a glass of water and drop your shoulders for a second. Have you eaten properly today? No rush on anything — we’ll take it one gentle step at a time.`,
     };
   }
-  if (top.mood === 2) {
+  if (preset === 'hype') {
     return {
       moodMode: 2,
       label: top.label,
       text: `Main-character check-in, ${name}! You’re doing way better than you give yourself credit for — your Win Wall has the receipts, so let’s grab one more fun win today!`,
     };
   }
-  if (top.mood === 3) {
+  if (preset === 'witty') {
     return {
       moodMode: 3,
       label: top.label,
@@ -656,7 +721,7 @@ export function buildPersonaPreviewSample(
   return {
     moodMode: 0,
     label: top.label,
-    text: `Hey ${name}! Ready to roll? Let’s pick 1–2 quick wins that’ll make today feel awesome and park the extra noise for tomorrow.`,
+    text: `Hey ${name}! Ready to roll? Let’s pick 1–2 quick wins that’ll make today feel solid and park the extra noise for tomorrow.`,
   };
 }
 
@@ -876,6 +941,13 @@ export function inferPillarFromText(text: string, pillars?: LifePillar[]): strin
   }
 
   if (
+    /\b(financ|money|bank|budget|save|savings|rent|bill|bills|tax|invest|expense|spent|spend|salary|emi|loan|upi|rupees?|inr)\b/.test(
+      lower
+    )
+  ) {
+    return 'finance';
+  }
+  if (
     /\b(water|hydrat|sleep|walk|gym|run|stretch|eat|lunch|dinner|breakfast|doctor|meds|rest|nap|workout|health|body|energy|yoga)\b/.test(
       lower
     )
@@ -935,7 +1007,7 @@ export function detectSilentTask(userText: string, pillars?: LifePillar[]): Dete
 
 /**
  * Detects Life Pillar goals/habit intentions and personal breakthroughs / resilience wins
- * across Core (Career, Health, Mind) AND any Custom Pillars.
+ * across Core (Career, Health, Finance, Mind) AND any Custom Pillars.
  */
 export function detectAutonomousActions(
   userText: string,
@@ -1086,7 +1158,9 @@ export function buildAnbuPersonaReply(params: {
 }): string {
   const { userText, mood, db, capturedTask, capturedPillar, capturedWin } = params;
   const lower = userText.toLowerCase();
-  const convMode = db.settings.conversationMode || 'auto';
+  const convMode =
+    db.settings.conversationMode ||
+    (db.settings.speechLanguage === 'en-IN' || db.settings.speechLanguage === 'en-US' ? 'en' : 'ta');
   const isTamil = convMode === 'ta' || (convMode === 'auto' && hasTamilScript(userText));
   const isTanglish = convMode === 'tanglish' || (convMode === 'auto' && usesTanglish(userText));
   const name = db.profile.name && db.profile.name !== 'Friend' ? db.profile.name : '';
@@ -1177,7 +1251,20 @@ export function buildAnbuPersonaReply(params: {
       : base;
   }
 
-  if (mood === 1) {
+  const tonePreset = detectToneBalancePreset(db.settings.personaCalibration);
+
+  if (tonePreset === 'therapist' && mood !== 3) {
+    const base = isTamil
+      ? `சொல்லுங்க${name ? ` ${name}` : ''}, என்ன நடக்குதுன்னு பொறுமையா சொல்லுங்க — நான் முழுசா கேக்குறேன். அவசரம் இல்லாம கொஞ்சம் ஆசுவாசப்படுத்திட்டு சேர்ந்து பார்க்கலாம்.`
+      : isTanglish
+      ? `Sollunga${name ? ` ${name}` : ''}, enna nadakkudhu nu slow-aa sollu — naan muzhusa kekkuren. Force pannama konjam settle aayitu adutha step paapom.`
+      : `I’m here and listening${name ? `, ${name}` : ''} — tell me what’s actually sitting on your mind right now. No rushing to slap a silver lining on it; let’s sort through it steadily.`;
+    return capturedTask
+      ? `${base} Also saved "${capturedTask.title}" quietly in your My Life list so it doesn't crowd your head.`
+      : base;
+  }
+
+  if (mood === 1 || (mood === 0 && tonePreset === 'nurturing')) {
     const base = isTamil
       ? `பரவாயில்லை${name ? ` ${name}` : ''}, கொஞ்சம் பிரேக் எடுங்க. முதல்ல ஒரு டம்ளர் தண்ணீர் குடிச்சிட்டு ரிலாக்ஸ் பண்ணுங்க—அவசரமில்லாத வேலைகளை நாளைக்குப் பார்த்துக்கலாம்.`
       : isTanglish
@@ -1214,14 +1301,25 @@ export function buildAnbuPersonaReply(params: {
       : `I've got you — who are we messaging or talking to, and what's the situation? Give me the rough context and the vibe you want (chill, firm, witty, or polite), and I'll write it for you.`;
   }
 
-  if (mood === 3) {
+  if (mood === 3 || (mood === 0 && tonePreset === 'witty')) {
     const base = isTamil
-      ? `சரி, சுத்தி வளைக்காம நேரா சொல்லு — உண்மையா என்ன ஓடுது மனசுல? ஜாலியா பேசணுமா இல்ல நேர்மையான ஒப்பீனியன் வேணுமா?`
+      ? `சரி, சுத்தி வளைக்காம நேரா சொல்லு${name ? ` ${name}` : ''} — உண்மையா என்ன ஓடுது மனசுல? ஜாலியா பேசணுமா இல்ல நேர்மையான ஒப்பீனியன் வேணுமா?`
       : isTanglish
-      ? `Seri, suthi valaikkama straight-aa sollu — unmaiya enna scene? Honest opinion venuma illa summa fun banter-aa?`
-      : `Alright, skip the polite warm-up and give me the real version — what's actually going on? Want my honest critique or are we just messing around?`;
+      ? `Seri${name ? ` ${name}` : ''}, suthi valaikkama straight-aa sollu — unmaiya enna scene? Honest opinion venuma illa summa fun banter-aa?`
+      : `Alright${name ? `, ${name}` : ''}, skip the polite warm-up and give me the real version — what's actually going on? Want my honest critique or are we just messing around?`;
     return capturedTask
       ? `${base} Also tucked "${capturedTask.title}" into your My Life list so you don't have to hold it in your head.`
+      : base;
+  }
+
+  if (tonePreset === 'hype' && mood === 0) {
+    const base = isTamil
+      ? `கமான்${name ? ` ${name}` : ''}! என்ன சீன் இன்னைக்கு — ஒரு செம வின் எடுக்கலாமா இல்ல ஏதாவது பெரிய பிளான் போடலாமா?`
+      : isTanglish
+      ? `Vanga${name ? ` ${name}` : ''}, full energy-la irukkom! Innaiku enna goal-a knock out pannalam — sollu, semmaiya start pannuvom!`
+      : `Let’s go${name ? `, ${name}` : ''}! What are we knocking out today — a quick win, a big idea, or hyping up your momentum?`;
+    return capturedTask
+      ? `${base} Already added "${capturedTask.title}" to My Life — let’s crush it!`
       : base;
   }
 
@@ -1522,5 +1620,269 @@ export function pickMicroSprintTask(db: SivamDatabase): { title: string; pillar:
   return {
     title: 'Clear one tiny nagging task & drink a full glass of water',
     pillar: 'mind',
+  };
+}
+
+export interface DetectedMicroLog {
+  kind: MicroLogKind;
+  summary: string;
+  amountInr: number | null;
+  quantity: number | null;
+  unit: string | null;
+  loggedDate: string;
+}
+
+/**
+ * Effortless 1-sentence Habit & Money Micro-Log parser supporting English, Tanglish, and Tamil.
+ */
+export function detectMicroLogFromText(rawText: string): DetectedMicroLog | null {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (clean.length < 4 || clean.length > 260) return null;
+  // Do not accidentally misclassify direct questions
+  if (/^\s*(how much|what is|can you|why|where|should i|epdi)\b/i.test(clean) && clean.endsWith('?')) {
+    return null;
+  }
+
+  const todayDate = getTodayIsoDate(0);
+  const lower = clean.toLowerCase();
+
+  // 1. Water / Hydration
+  const waterLiters = clean.match(
+    /(?:drank|drink|water|thanni|thanneer|hydrated|தண்ணீர்|குடிச்சேன்)[^.\n]{0,30}?(\d+(?:\.\d+)?)\s*(l|liters?|litres?|ml|glasses?|cups?|லிட்டர்)\b/i
+  ) || clean.match(
+    /(\d+(?:\.\d+)?)\s*(l|liters?|litres?|ml|glasses?|cups?|லிட்டர்)\s*(?:of\s*)?(?:water|thanni|thanneer|தண்ணீர்)/i
+  );
+  if (waterLiters) {
+    const rawNum = Number(waterLiters[1]);
+    const rawUnit = waterLiters[2].toLowerCase();
+    if (Number.isFinite(rawNum) && rawNum > 0 && rawNum <= 5000) {
+      let liters = rawNum;
+      if (rawUnit === 'ml') {
+        liters = Number((rawNum / 1000).toFixed(2));
+      } else if (rawUnit.startsWith('glass') || rawUnit.startsWith('cup')) {
+        liters = Number((rawNum * 0.25).toFixed(2));
+      }
+      liters = Math.min(20, Math.max(0.05, liters));
+      return {
+        kind: 'water',
+        summary: `Drank ${liters}L water`,
+        amountInr: null,
+        quantity: liters,
+        unit: 'L',
+        loggedDate: todayDate,
+      };
+    }
+  }
+
+  // 2. Sleep
+  const sleepMatch =
+    clean.match(
+      /(?:slept|sleep|sleeping|thookam|thoonginen|தூக்கம்|தூங்கினேன்)[^.\n]{0,28}?(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|மணி)/i
+    ) ||
+    clean.match(/(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|மணி)\s*(?:of\s*)?(?:sleep|thookam|தூக்கம்)/i);
+  if (sleepMatch) {
+    const hrs = Number(sleepMatch[1]);
+    if (Number.isFinite(hrs) && hrs > 0 && hrs <= 24) {
+      const rounded = Number(hrs.toFixed(1));
+      return {
+        kind: 'sleep',
+        summary: `Slept ${rounded} hrs`,
+        amountInr: null,
+        quantity: rounded,
+        unit: 'hrs',
+        loggedDate: todayDate,
+      };
+    }
+  }
+
+  // 3. Workout / Steps / Movement
+  const workoutMatch =
+    clean.match(
+      /(?:gym|workout|worked out|exercise|walk(?:ed)?|run|ran|jog(?:ged)?|yoga|cycling|cardio|stretch(?:ed)?|உடற்பயிற்சி|நடந்தேன்|ஜிம்)[^.\n]{0,30}?(\d+(?:\.\d+)?)\s*(mins?|minutes?|hours?|hrs?|h|km|steps?|நிமிஷம்|மணி)/i
+    ) ||
+    clean.match(
+      /(\d+(?:\.\d+)?)\s*(mins?|minutes?|hours?|hrs?|km|steps?|நிமிஷம்)\s*(?:of\s*)?(?:gym|workout|walk|run|jog|yoga|cycling|cardio|exercise|ஜிம்)/i
+    );
+  if (workoutMatch) {
+    const rawNum = Number(workoutMatch[1]);
+    const rawUnit = workoutMatch[2].toLowerCase();
+    if (Number.isFinite(rawNum) && rawNum > 0 && rawNum <= 50000) {
+      let qty = rawNum;
+      let unit = 'mins';
+      if (rawUnit === 'km') {
+        unit = 'km';
+      } else if (rawUnit.startsWith('step')) {
+        unit = 'steps';
+      } else if (rawUnit.startsWith('h') || rawUnit === 'மணி') {
+        qty = Math.round(rawNum * 60);
+        unit = 'mins';
+      } else {
+        qty = Math.round(rawNum);
+      }
+      return {
+        kind: 'workout',
+        summary: clean.slice(0, 100),
+        amountInr: null,
+        quantity: qty,
+        unit,
+        loggedDate: todayDate,
+      };
+    }
+  }
+
+  // 4. Expense / Money Spending
+  const hasExpenseCue =
+    /(?:spent|paid|expense|bought|cost|bill|uber|ola|swiggy|zomato|lunch|dinner|breakfast|coffee|tea|tea-?kadai|grocery|groceries|petrol|auto|metro|rs\.?|inr|rupees?|₹|செலவு|கொடுத்தேன்|வாங்கினேன்|சாப்பாடு)/i.test(
+      lower
+    );
+  const currencyNumMatch =
+    clean.match(/(?:₹|rs\.?|inr)\s*(\d[\d,]*(?:\.\d+)?)/i) ||
+    clean.match(/(\d[\d,]*(?:\.\d+)?)\s*(?:₹|rs\.?|inr|rupees?|ரூபாய்)/i) ||
+    (hasExpenseCue &&
+      clean.match(
+        /(?:spent|paid|cost|bought|expense|செலவு)[^.\n]{0,20}?(\d[\d,]*(?:\.\d+)?)/i
+      ));
+  if (hasExpenseCue && currencyNumMatch) {
+    const parsedAmt = Number(String(currencyNumMatch[1]).replace(/,/g, ''));
+    if (Number.isFinite(parsedAmt) && parsedAmt > 0 && parsedAmt <= 10_000_000) {
+      return {
+        kind: 'expense',
+        summary: clean.slice(0, 110),
+        amountInr: Math.round(parsedAmt),
+        quantity: 1,
+        unit: 'INR',
+        loggedDate: todayDate,
+      };
+    }
+  }
+
+  // 5. Nutrition / Meal micro-log
+  if (
+    /(?:^|\b)(?:i\s+)?(?:had|ate|cooked|made|drank|skipped)\s+(?:a\s+)?(?:healthy|light|home[- ]?cooked|protein|oats|salad|fruits|breakfast|lunch|dinner|no\s+sugar|sugar[- ]?free)/i.test(
+      lower
+    ) ||
+    /\b(?:no\s+sugar\s+today|no\s+junk\s+today|healthy\s+meal|clean\s+eating)\b/i.test(lower)
+  ) {
+    return {
+      kind: 'nutrition',
+      summary: clean.slice(0, 110),
+      amountInr: null,
+      quantity: 1,
+      unit: 'meal',
+      loggedDate: todayDate,
+    };
+  }
+
+  return null;
+}
+
+export interface MicroLogSummary {
+  todaySpentInr: number;
+  weekSpentInr: number;
+  todayWaterL: number;
+  weekWaterL: number;
+  todaySleepHrs: number;
+  avgSleep7d: number;
+  todayWorkoutMins: number;
+  weekWorkoutMins: number;
+  todayCount: number;
+  weekCount: number;
+}
+
+export function summarizeMicroLogs(logs: MicroLogEntry[] = []): MicroLogSummary {
+  const todayIso = getTodayIsoDate(0);
+  const weekIsoSet = new Set(getCurrentWeekDates().map((d) => d.iso));
+
+  let todaySpentInr = 0;
+  let weekSpentInr = 0;
+  let todayWaterL = 0;
+  let weekWaterL = 0;
+  let todaySleepHrs = 0;
+  let weekSleepSum = 0;
+  let weekSleepCount = 0;
+  let todayWorkoutMins = 0;
+  let weekWorkoutMins = 0;
+  let todayCount = 0;
+  let weekCount = 0;
+
+  for (const log of logs) {
+    const date = log.loggedDate || toIstIsoDate(log.createdAt);
+    const inToday = date === todayIso;
+    const inWeek = inToday || weekIsoSet.has(date);
+    if (inToday) todayCount += 1;
+    if (inWeek) weekCount += 1;
+
+    if (log.kind === 'expense') {
+      const amt = Number(log.amountInr || 0);
+      if (inToday) todaySpentInr += amt;
+      if (inWeek) weekSpentInr += amt;
+    } else if (log.kind === 'water') {
+      const qty = Number(log.quantity || 0);
+      if (inToday) todayWaterL += qty;
+      if (inWeek) weekWaterL += qty;
+    } else if (log.kind === 'sleep') {
+      const hrs = Number(log.quantity || 0);
+      if (inToday) todaySleepHrs += hrs;
+      if (inWeek && hrs > 0) {
+        weekSleepSum += hrs;
+        weekSleepCount += 1;
+      }
+    } else if (log.kind === 'workout') {
+      const qty = log.unit === 'km' ? Math.round(Number(log.quantity || 0) * 10) : Number(log.quantity || 0);
+      if (inToday) todayWorkoutMins += qty;
+      if (inWeek) weekWorkoutMins += qty;
+    }
+  }
+
+  return {
+    todaySpentInr: Math.round(todaySpentInr),
+    weekSpentInr: Math.round(weekSpentInr),
+    todayWaterL: Number(todayWaterL.toFixed(2)),
+    weekWaterL: Number(weekWaterL.toFixed(2)),
+    todaySleepHrs: Number(todaySleepHrs.toFixed(1)),
+    avgSleep7d: weekSleepCount > 0 ? Number((weekSleepSum / weekSleepCount).toFixed(1)) : 0,
+    todayWorkoutMins: Math.round(todayWorkoutMins),
+    weekWorkoutMins: Math.round(weekWorkoutMins),
+    todayCount,
+    weekCount,
+  };
+}
+
+export function classifySongVibeBucket(
+  query: string,
+  feelingPreset: UserFeelingPreset = 'auto',
+  moodMode: SivamMoodMode = 0
+): { bucket: SongMoodAffinity['moodBucket']; feelingContext: string } {
+  const lower = String(query || '').toLowerCase();
+  if (
+    feelingPreset === 'heavy' ||
+    feelingPreset === 'tired' ||
+    feelingPreset === 'overthinking' ||
+    moodMode === 1 ||
+    /\b(comfort|calm|melody|melodies|soothing|chill|late[- ]?night|ilaiyaraaja|ilayaraja|rain|lofi|sleep|sad|broken|peace|relax|healing)\b/.test(
+      lower
+    )
+  ) {
+    return {
+      bucket: 'comfort',
+      feelingContext: feelingPreset !== 'auto' ? feelingPreset : 'calm / unwinding',
+    };
+  }
+  if (
+    feelingPreset === 'fired_up' ||
+    feelingPreset === 'hopeful' ||
+    moodMode === 2 ||
+    /\b(gym|workout|upbeat|kuthu|party|dance|hype|energy|energetic|mass|anirudh|celebrat|motivation|running|cardio)\b/.test(
+      lower
+    )
+  ) {
+    return {
+      bucket: 'uplift',
+      feelingContext: feelingPreset !== 'auto' ? feelingPreset : 'upbeat / energized',
+    };
+  }
+  return {
+    bucket: 'focus',
+    feelingContext: feelingPreset !== 'auto' ? feelingPreset : 'everyday listening',
   };
 }

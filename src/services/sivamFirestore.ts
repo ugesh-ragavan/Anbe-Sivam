@@ -27,8 +27,11 @@ import type {
   LifePillar,
   MemoryCategory,
   MemoryItem,
+  MicroLogEntry,
+  MicroLogKind,
   MoodCheckIn,
   MoodEmotion,
+  PersonaCalibration,
   PracticeSessionRecord,
   ResilienceReceipt,
   RhythmFlow,
@@ -41,7 +44,7 @@ import type {
   VaultMetadata,
 } from '../types';
 import { detectDefaultCountryCode } from './crisisController';
-import { resolveEffectiveVoiceName } from './anbuAgent';
+import { DEFAULT_PERSONA_CALIBRATION, resolveEffectiveVoiceName } from './anbuAgent';
 import {
   adminRevokeOtherCodesApi,
   getDefaultFreeBillingSubscription,
@@ -346,12 +349,14 @@ export function createEmptySivamDb(params: {
       adultConfirmed: false,
       disclosureAcceptedAt: null,
       countryCode: defaultCountry,
-      preferredLanguage: 'auto',
+      preferredLanguage: 'ta-IN',
       onboardingCompleted: false,
     },
     settings: {
       voiceName: 'Zephyr',
-      speechLanguage: 'auto',
+      speechLanguage: 'ta-IN',
+      conversationMode: 'ta',
+      micLanguage: 'ta-IN',
       avatarStyle: 'sivam_rive',
       speakResponses: true,
       memoryEnabled: true,
@@ -505,9 +510,11 @@ export async function loadSivamWorkspaceCloud(params: {
     disclosureAcceptedAt: typeof u.disclosureAcceptedAt === 'string' ? u.disclosureAcceptedAt : null,
     countryCode,
     preferredLanguage:
-      u.preferredLanguage === 'en-US' || u.preferredLanguage === 'en-IN' || u.preferredLanguage === 'ta-IN'
+      u.preferredLanguage === 'en-US' ||
+      u.preferredLanguage === 'en-IN' ||
+      u.preferredLanguage === 'ta-IN'
         ? u.preferredLanguage
-        : 'auto',
+        : 'ta-IN',
     onboardingCompleted: Boolean(u.onboardingCompleted),
     role,
     activated,
@@ -548,21 +555,92 @@ export async function loadSivamWorkspaceCloud(params: {
       : 'sivam_rive';
   })();
 
+  const resolvedSpeechLanguage: CompanionSettings['speechLanguage'] =
+    u.speechLanguage === 'ta-IN' || u.speechLanguage === 'en-IN' || u.speechLanguage === 'en-US'
+      ? u.speechLanguage
+      : (() => {
+          let localMode: string | null = null;
+          try {
+            localMode = window.localStorage.getItem('sivam_preferred_conv_mode_v1');
+          } catch {
+            // ignore
+          }
+          if (u.speechLanguage === 'auto' && (localMode === 'auto' || localMode === 'tanglish')) {
+            return 'auto';
+          }
+          return 'ta-IN';
+        })();
+
+  const resolvedConvMode: CompanionSettings['conversationMode'] = (() => {
+    if (resolvedSpeechLanguage === 'ta-IN') return 'ta';
+    if (resolvedSpeechLanguage === 'en-IN' || resolvedSpeechLanguage === 'en-US') return 'en';
+    let localMode: string | null = null;
+    try {
+      localMode = window.localStorage.getItem('sivam_preferred_conv_mode_v1');
+    } catch {
+      // ignore
+    }
+    if (localMode === 'tanglish') return 'tanglish';
+    if (localMode === 'auto') return 'auto';
+    return 'ta';
+  })();
+
+  const resolvedPersonaCalibration: PersonaCalibration = (() => {
+    const raw = u.personaCalibration as Partial<PersonaCalibration> | undefined;
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      typeof raw.momWarmth === 'number' &&
+      typeof raw.friendHype === 'number' &&
+      typeof raw.playfulWit === 'number' &&
+      typeof raw.chiefDirectness === 'number'
+    ) {
+      return {
+        momWarmth: Math.max(0, Math.min(100, Math.round(raw.momWarmth))),
+        friendHype: Math.max(0, Math.min(100, Math.round(raw.friendHype))),
+        playfulWit: Math.max(0, Math.min(100, Math.round(raw.playfulWit))),
+        chiefDirectness: Math.max(0, Math.min(100, Math.round(raw.chiefDirectness))),
+      };
+    }
+    try {
+      const localRaw = window.localStorage.getItem('sivam_persona_calibration_v1');
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw) as Partial<PersonaCalibration>;
+        if (
+          typeof parsed.momWarmth === 'number' &&
+          typeof parsed.friendHype === 'number' &&
+          typeof parsed.playfulWit === 'number' &&
+          typeof parsed.chiefDirectness === 'number'
+        ) {
+          return {
+            momWarmth: Math.max(0, Math.min(100, Math.round(parsed.momWarmth))),
+            friendHype: Math.max(0, Math.min(100, Math.round(parsed.friendHype))),
+            playfulWit: Math.max(0, Math.min(100, Math.round(parsed.playfulWit))),
+            chiefDirectness: Math.max(0, Math.min(100, Math.round(parsed.chiefDirectness))),
+          };
+        }
+      }
+    } catch {
+      // ignore storage issues
+    }
+    return { ...DEFAULT_PERSONA_CALIBRATION };
+  })();
+
   const settings: CompanionSettings = {
     voiceName: resolveEffectiveVoiceName(
       clampStr(u.voiceName || 'Puck', 40),
       resolvedAvatarStyle
     ),
-    speechLanguage:
-      u.speechLanguage === 'ta-IN' || u.speechLanguage === 'en-IN' || u.speechLanguage === 'en-US'
-        ? u.speechLanguage
-        : 'auto',
+    speechLanguage: resolvedSpeechLanguage,
+    conversationMode: resolvedConvMode,
+    micLanguage: resolvedConvMode === 'en' || resolvedConvMode === 'tanglish' ? 'en-IN' : 'ta-IN',
     avatarStyle: resolvedAvatarStyle,
     speakResponses: u.speakResponses !== false,
     memoryEnabled: u.memoryEnabled !== false,
     askPermissionBeforeAdvice: u.askPermissionBeforeAdvice !== false,
     reducedMotion: Boolean(u.reducedMotion),
     uiTheme: getStoredSivamThemeId(),
+    personaCalibration: resolvedPersonaCalibration,
     customRivUrl: typeof u.customRivUrl === 'string' ? clampStr(u.customRivUrl, 500) : '',
     customGlbUrl: typeof u.customGlbUrl === 'string' ? clampStr(u.customGlbUrl, 500) : '',
   };
@@ -595,18 +673,29 @@ export async function loadSivamWorkspaceCloud(params: {
     }
   };
 
-  const [memDocs, moodDocs, journalDocs, practiceDocs, msgDocs, pillarDocs, questDocs, winDocs, cloudPersona] =
-    await Promise.all([
-      loadSubcollection('memories', 100),
-      loadSubcollection('moodCheckIns', 150),
-      loadSubcollection('journalEntries', 150),
-      loadSubcollection('practiceSessions', 150),
-      loadSubcollection('messages', MAX_CLOUD_MESSAGES),
-      loadSubcollection('pillars', 40, true),
-      loadSubcollection('quests', 150, true),
-      loadSubcollection('wins', 150, true),
-      loadUserPersonaCloud(uid),
-    ]);
+  const [
+    memDocs,
+    moodDocs,
+    journalDocs,
+    practiceDocs,
+    msgDocs,
+    pillarDocs,
+    questDocs,
+    winDocs,
+    microLogDocs,
+    cloudPersona,
+  ] = await Promise.all([
+    loadSubcollection('memories', 100),
+    loadSubcollection('moodCheckIns', 150),
+    loadSubcollection('journalEntries', 150),
+    loadSubcollection('practiceSessions', 150),
+    loadSubcollection('messages', MAX_CLOUD_MESSAGES),
+    loadSubcollection('pillars', 40, true),
+    loadSubcollection('quests', 150, true),
+    loadSubcollection('wins', 150, true),
+    loadSubcollection('microLogs', 200, true),
+    loadUserPersonaCloud(uid),
+  ]);
 
   const memories: MemoryItem[] = (
     await Promise.all(
@@ -773,6 +862,42 @@ export async function loadSivamWorkspaceCloud(params: {
         ).sort((a, b) => b.date.localeCompare(a.date))
       : undefined;
 
+  const microLogs: MicroLogEntry[] | undefined =
+    microLogDocs.length > 0
+      ? (
+          await Promise.all(
+            microLogDocs.map(async ({ id, data }) => {
+              const kindStr = String(data.kind || 'habit');
+              const kind: MicroLogKind =
+                kindStr === 'expense' ||
+                kindStr === 'water' ||
+                kindStr === 'sleep' ||
+                kindStr === 'workout' ||
+                kindStr === 'nutrition'
+                  ? kindStr
+                  : 'habit';
+              return {
+                id,
+                kind,
+                summary: await unsealText(data.summary, 280, 'Logged item'),
+                amountInr: typeof data.amountInr === 'number' ? data.amountInr : null,
+                quantity: typeof data.quantity === 'number' ? data.quantity : null,
+                unit: typeof data.unit === 'string' ? clampStr(data.unit, 24) : null,
+                loggedDate:
+                  typeof data.loggedDate === 'string' && data.loggedDate
+                    ? clampStr(data.loggedDate, 16)
+                    : tsToIso(data.createdAt).slice(0, 10),
+                source:
+                  data.source === 'chat' || data.source === 'voice'
+                    ? (data.source as 'chat' | 'voice')
+                    : ('manual' as const),
+                createdAt: tsToIso(data.createdAt),
+              };
+            })
+          )
+        ).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      : undefined;
+
   return {
     profile,
     settings,
@@ -785,6 +910,7 @@ export async function loadSivamWorkspaceCloud(params: {
     pillars,
     rhythmTasks,
     resilienceReceipts,
+    microLogs,
     vaultMeta: remoteVaultMeta ?? sivamVault.getMeta(),
     messages,
   };
@@ -819,6 +945,13 @@ export async function updateSettingsCloud(
   const path = `users/${uid}`;
   const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
   if (settings.voiceName !== undefined) payload.voiceName = clampStr(settings.voiceName, 40) || 'Zephyr';
+  if (settings.conversationMode !== undefined) {
+    try {
+      window.localStorage.setItem('sivam_preferred_conv_mode_v1', settings.conversationMode);
+    } catch {
+      // ignore storage access issues
+    }
+  }
   if (settings.speechLanguage !== undefined) payload.speechLanguage = settings.speechLanguage;
   if (settings.avatarStyle !== undefined) {
     try {
@@ -840,6 +973,20 @@ export async function updateSettingsCloud(
   if (settings.memoryEnabled !== undefined) payload.memoryEnabled = Boolean(settings.memoryEnabled);
   if (settings.askPermissionBeforeAdvice !== undefined) {
     payload.askPermissionBeforeAdvice = Boolean(settings.askPermissionBeforeAdvice);
+  }
+  if (settings.personaCalibration !== undefined) {
+    const cleanCal: PersonaCalibration = {
+      momWarmth: Math.max(0, Math.min(100, Math.round(Number(settings.personaCalibration.momWarmth) || 0))),
+      friendHype: Math.max(0, Math.min(100, Math.round(Number(settings.personaCalibration.friendHype) || 0))),
+      playfulWit: Math.max(0, Math.min(100, Math.round(Number(settings.personaCalibration.playfulWit) || 0))),
+      chiefDirectness: Math.max(0, Math.min(100, Math.round(Number(settings.personaCalibration.chiefDirectness) || 0))),
+    };
+    payload.personaCalibration = cleanCal;
+    try {
+      window.localStorage.setItem('sivam_persona_calibration_v1', JSON.stringify(cleanCal));
+    } catch {
+      // ignore storage access issues
+    }
   }
   if (settings.countryCode !== undefined) payload.countryCode = settings.countryCode;
   if (settings.preferredLanguage !== undefined) payload.preferredLanguage = settings.preferredLanguage;
@@ -1184,6 +1331,44 @@ export async function deleteWinCloud(uid: string, winId: string): Promise<void> 
   }
 }
 
+export async function createMicroLogCloud(uid: string, entry: MicroLogEntry): Promise<void> {
+  const docId = safeId(entry.id, 'mlog');
+  try {
+    const sealedSummary = (await sealText(entry.summary || 'Logged item', 260, 600)) || 'Logged item';
+    const payload: Record<string, unknown> = {
+      ownerId: uid,
+      kind: entry.kind,
+      summary: sealedSummary,
+      loggedDate: clampStr(entry.loggedDate || new Date().toISOString().slice(0, 10), 16),
+      source: entry.source === 'chat' || entry.source === 'voice' ? entry.source : 'manual',
+      createdAt: serverTimestamp(),
+    };
+    if (typeof entry.amountInr === 'number' && Number.isFinite(entry.amountInr)) {
+      payload.amountInr = Math.max(0, Math.min(10_000_000, Math.round(entry.amountInr)));
+    }
+    if (typeof entry.quantity === 'number' && Number.isFinite(entry.quantity)) {
+      payload.quantity = Math.max(0, Math.min(10_000, Number(entry.quantity)));
+    }
+    if (typeof entry.unit === 'string' && entry.unit.trim()) {
+      payload.unit = clampStr(entry.unit, 24);
+    }
+    await setDoc(doc(firestoreDb, 'users', uid, 'microLogs', docId), payload);
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'permission-denied') return;
+    console.warn('[SIVAM] createMicroLogCloud warning:', err);
+  }
+}
+
+export async function deleteMicroLogCloud(uid: string, logId: string): Promise<void> {
+  const docId = safeId(logId, 'mlog');
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'microLogs', docId));
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'permission-denied') return;
+    console.warn('[SIVAM] deleteMicroLogCloud warning:', err);
+  }
+}
+
 export async function createPracticeSessionCloud(
   uid: string,
   record: PracticeSessionRecord
@@ -1291,6 +1476,7 @@ export async function deleteAllUserDataCloud(
     'pillars',
     'quests',
     'wins',
+    'microLogs',
   ];
   let deletedCount = 0;
   const errors: string[] = [];

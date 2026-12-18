@@ -21,12 +21,19 @@ import {
   X,
   Crown,
   Lock,
+  Droplets,
+  Moon,
+  Dumbbell,
+  Wallet,
+  Utensils,
 } from 'lucide-react';
 import {
   FREE_TIER_LIMITS,
   type DailyAnchor,
   type JournalEntry,
   type LifePillar,
+  type MicroLogEntry,
+  type MicroLogKind,
   type MoodCheckIn,
   type PillarPulse,
   type ResilienceReceipt,
@@ -35,6 +42,7 @@ import {
 } from '../types';
 import {
   computePillarPulse,
+  detectMicroLogFromText,
   getTodayIsoDate,
   inferCurrentFlowFallback,
   inferFlowFromText,
@@ -42,6 +50,7 @@ import {
   inferScheduledDay,
   normalizePillarId,
   pickQuestCelebration,
+  summarizeMicroLogs,
 } from '../services/anbuAgent';
 import {
   requestOptimizeDay,
@@ -80,11 +89,22 @@ export interface MyLifePageProps {
   onAddAnchor: (input: { title: string; pillar: string; frequency: 'daily' | 'weekly' }) => void;
   onToggleAnchorDate: (anchorId: string, isoDate: string) => void;
   onDeleteAnchor: (anchorId: string) => void;
+  microLogs?: MicroLogEntry[];
+  onLogMicroEntry?: (input: {
+    kind: MicroLogKind;
+    summary: string;
+    amountInr?: number | null;
+    quantity?: number | null;
+    unit?: string | null;
+    loggedDate?: string;
+    source?: 'chat' | 'voice' | 'manual';
+  }) => Promise<MicroLogEntry> | MicroLogEntry | void;
+  onDeleteMicroEntry?: (id: string) => void;
   isPro?: boolean;
   onRequireUpgrade?: (reason?: string) => void;
 }
 
-const CUSTOM_PILLAR_IDEAS = ['Finance', 'Hobbies', 'Relationships', 'Creativity'];
+const CUSTOM_PILLAR_IDEAS = ['Hobbies', 'Relationships', 'Creativity', 'Learning'];
 
 const FLOW_ORDER: Record<RhythmFlow, number> = {
   morning: 0,
@@ -143,10 +163,142 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
   onApproveQueuedTask,
   onToggleAnchorDate,
   onDeleteAnchor,
+  microLogs = [],
+  onLogMicroEntry,
+  onDeleteMicroEntry,
   isPro = false,
   onRequireUpgrade,
 }) => {
   const todayIso = getTodayIsoDate(0);
+  const [microInput, setMicroInput] = useState('');
+  const [financeInput, setFinanceInput] = useState('');
+  const [microFilter, setMicroFilter] = useState<'all' | Exclude<MicroLogKind, 'expense'>>('all');
+
+  const microSummary = useMemo(() => summarizeMicroLogs(microLogs), [microLogs]);
+  const liveParsedMicro = useMemo(() => {
+    const trimmed = microInput.trim();
+    if (!trimmed) return null;
+    return detectMicroLogFromText(trimmed);
+  }, [microInput]);
+
+  const liveParsedFinance = useMemo(() => {
+    const trimmed = financeInput.trim();
+    if (!trimmed) return null;
+    const detected = detectMicroLogFromText(trimmed);
+    if (detected) return detected;
+    const numMatch = trimmed.match(/(\d+(?:,\d{3})*(?:\.\d+)?)/);
+    if (numMatch) {
+      const amount = Math.round(Number(numMatch[1].replace(/,/g, '')));
+      if (Number.isFinite(amount) && amount > 0 && amount <= 10_000_000) {
+        return {
+          kind: 'expense' as const,
+          summary: trimmed.slice(0, 120),
+          amountInr: amount,
+          quantity: 1,
+          unit: 'INR',
+          loggedDate: todayIso,
+        };
+      }
+    }
+    return null;
+  }, [financeInput, todayIso]);
+
+  const sortedMicroLogs = useMemo(
+    () =>
+      [...microLogs].sort((a, b) =>
+        String(b.createdAt || b.loggedDate || '').localeCompare(String(a.createdAt || a.loggedDate || ''))
+      ),
+    [microLogs]
+  );
+
+  const filteredHealthMicroLogs = useMemo(() => {
+    const healthOnly = sortedMicroLogs.filter((entry) => entry.kind !== 'expense');
+    if (microFilter === 'all') return healthOnly.slice(0, 25);
+    return healthOnly.filter((entry) => entry.kind === microFilter).slice(0, 25);
+  }, [sortedMicroLogs, microFilter]);
+
+  const financeMicroLogs = useMemo(
+    () => sortedMicroLogs.filter((entry) => entry.kind === 'expense').slice(0, 25),
+    [sortedMicroLogs]
+  );
+
+  const financeEntryCounts = useMemo(() => {
+    const allExpenses = microLogs.filter((entry) => entry.kind === 'expense');
+    const cutoff = getTodayIsoDate(-6);
+    const todayCount = allExpenses.filter((entry) => entry.loggedDate === todayIso).length;
+    const weekCount = allExpenses.filter((entry) => entry.loggedDate >= cutoff).length;
+    return { todayCount, weekCount };
+  }, [microLogs, todayIso]);
+
+  const healthEntryCounts = useMemo(() => {
+    const allHealth = microLogs.filter((entry) => entry.kind !== 'expense');
+    const cutoff = getTodayIsoDate(-6);
+    const todayCount = allHealth.filter((entry) => entry.loggedDate === todayIso).length;
+    const weekCount = allHealth.filter((entry) => entry.loggedDate >= cutoff).length;
+    return { todayCount, weekCount };
+  }, [microLogs, todayIso]);
+
+  const handleSubmitMicroLog = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = microInput.trim();
+    if (!trimmed || !onLogMicroEntry) return;
+    const detected = detectMicroLogFromText(trimmed);
+    if (detected) {
+      void onLogMicroEntry({
+        kind: detected.kind,
+        summary: detected.summary,
+        amountInr: detected.amountInr,
+        quantity: detected.quantity,
+        unit: detected.unit,
+        loggedDate: detected.loggedDate,
+        source: 'manual',
+      });
+    } else {
+      void onLogMicroEntry({
+        kind: microFilter === 'all' ? 'habit' : microFilter,
+        summary: trimmed.slice(0, 120),
+        amountInr: null,
+        quantity: null,
+        unit: null,
+        loggedDate: todayIso,
+        source: 'manual',
+      });
+    }
+    setMicroInput('');
+  };
+
+  const handleSubmitFinanceLog = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = financeInput.trim();
+    if (!trimmed || !onLogMicroEntry) return;
+    const detected = detectMicroLogFromText(trimmed);
+    if (detected) {
+      void onLogMicroEntry({
+        kind: detected.kind,
+        summary: detected.summary,
+        amountInr: detected.amountInr,
+        quantity: detected.quantity,
+        unit: detected.unit,
+        loggedDate: detected.loggedDate,
+        source: 'manual',
+      });
+    } else {
+      const numMatch = trimmed.match(/(\d+(?:,\d{3})*(?:\.\d+)?)/);
+      const amount = numMatch ? Math.round(Number(numMatch[1].replace(/,/g, ''))) : null;
+      const validAmount =
+        amount && Number.isFinite(amount) && amount > 0 && amount <= 10_000_000 ? amount : null;
+      void onLogMicroEntry({
+        kind: 'expense',
+        summary: trimmed.slice(0, 120),
+        amountInr: validAmount,
+        quantity: validAmount ? 1 : null,
+        unit: validAmount ? 'INR' : null,
+        loggedDate: todayIso,
+        source: 'manual',
+      });
+    }
+    setFinanceInput('');
+  };
 
   const activePillars = useMemo(() => pillars.filter((p) => !p.archived), [pillars]);
   const archivedPillars = useMemo(() => pillars.filter((p) => p.archived), [pillars]);
@@ -1089,7 +1241,7 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
                 required
                 value={newPillarName}
                 onChange={(e) => setNewPillarName(e.target.value)}
-                placeholder="Pillar name (e.g., Hobbies, Finance)"
+                placeholder="Pillar name (e.g., Hobbies, Learning)"
                 className="flex-1 min-w-0 rounded-xl border border-sanctuary-mist bg-white px-3.5 py-2 text-sm text-sanctuary-deep focus:outline-none focus:border-sanctuary-pine"
               />
               <button
@@ -1213,6 +1365,488 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
             </div>
           )}
         </div>
+
+        {/* Compact Health & Finance summary shortcuts when viewing 'All' */}
+        {effectiveSelectedId === 'all' &&
+          (activePillars.some((p) => p.id === 'health') ||
+            activePillars.some((p) => p.id === 'finance')) && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {activePillars.some((p) => p.id === 'health') && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPillarId('health')}
+                  className="w-full min-h-[46px] rounded-2xl bg-white border border-sanctuary-border hover:border-sanctuary-pine px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-left transition cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 text-xs font-bold text-sanctuary-deep">
+                    <Droplets className="w-4 h-4 text-sanctuary-pine shrink-0" />
+                    <span>Health Micro-Logs</span>
+                  </span>
+                  <span className="text-xs font-medium text-sanctuary-muted tabular-nums">
+                    {microSummary.todayWaterL}L water · {microSummary.todaySleepHrs}h sleep ·{' '}
+                    {microSummary.todayWorkoutMins}m move →
+                  </span>
+                </button>
+              )}
+
+              {activePillars.some((p) => p.id === 'finance') && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPillarId('finance')}
+                  className="w-full min-h-[46px] rounded-2xl bg-white border border-sanctuary-border hover:border-sanctuary-pine px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-left transition cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 text-xs font-bold text-sanctuary-deep">
+                    <Wallet className="w-4 h-4 text-sanctuary-amber-dark shrink-0" />
+                    <span>Finance Micro-Logs</span>
+                  </span>
+                  <span className="text-xs font-medium text-sanctuary-muted tabular-nums">
+                    ₹{microSummary.todaySpentInr.toLocaleString('en-IN')} today · ₹
+                    {microSummary.weekSpentInr.toLocaleString('en-IN')} 7d →
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+
+        {/* Effortless Health & Habit Micro-Logs inside the Health tab */}
+        {effectiveSelectedId === 'health' && (
+          <div className="rounded-3xl bg-white border border-sanctuary-border p-5 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-sanctuary-deep">
+                  Health & Habit Micro-Logs
+                </h2>
+                <p className="text-xs text-sanctuary-subtle mt-0.5">
+                  Log hydration, sleep, workouts, or meals in one line — or just tell Anbu in chat or voice anytime.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-sanctuary-pine tabular-nums">
+                {healthEntryCounts.todayCount} today · {healthEntryCounts.weekCount} this week
+              </span>
+            </div>
+
+            {/* 3-Metric Health Pulse Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sanctuary-subtle">
+                  <Droplets className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  <span>Water</span>
+                </div>
+                <p className="mt-1 text-base font-bold text-sanctuary-deep tabular-nums">
+                  {microSummary.todayWaterL}L
+                </p>
+                <p className="text-[11px] text-sanctuary-subtle tabular-nums">
+                  {microSummary.weekWaterL}L · 7d
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sanctuary-subtle">
+                  <Moon className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  <span>Sleep</span>
+                </div>
+                <p className="mt-1 text-base font-bold text-sanctuary-deep tabular-nums">
+                  {microSummary.todaySleepHrs}h
+                </p>
+                <p className="text-[11px] text-sanctuary-subtle tabular-nums">
+                  {microSummary.avgSleep7d}h avg · 7d
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sanctuary-subtle">
+                  <Dumbbell className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                  <span>Movement</span>
+                </div>
+                <p className="mt-1 text-base font-bold text-sanctuary-deep tabular-nums">
+                  {microSummary.todayWorkoutMins}m
+                </p>
+                <p className="text-[11px] text-sanctuary-subtle tabular-nums">
+                  {microSummary.weekWorkoutMins}m · 7d
+                </p>
+              </div>
+            </div>
+
+            {/* 1-Sentence Input + Instant Preview */}
+            <form onSubmit={handleSubmitMicroLog} className="space-y-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="text"
+                  value={microInput}
+                  onChange={(e) => setMicroInput(e.target.value)}
+                  placeholder='Try "Drank 2L water", "Slept 7.5 hrs", "Gym 45 mins"'
+                  className="flex-1 min-w-0 min-h-[44px] rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-sm text-sanctuary-deep placeholder:text-sanctuary-subtle focus:outline-none focus:border-sanctuary-pine"
+                />
+                <button
+                  type="submit"
+                  disabled={!microInput.trim() || !onLogMicroEntry}
+                  className="min-h-[44px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-5 py-2 text-xs font-semibold disabled:opacity-45 transition cursor-pointer shrink-0"
+                >
+                  Log Health
+                </button>
+              </div>
+
+              {liveParsedMicro ? (
+                <p className="text-xs text-sanctuary-pine font-medium px-1 tabular-nums">
+                  Auto-detected: <span className="capitalize font-semibold">{liveParsedMicro.kind}</span>
+                  {liveParsedMicro.amountInr ? ` · ₹${liveParsedMicro.amountInr.toLocaleString('en-IN')}` : ''}
+                  {liveParsedMicro.quantity && liveParsedMicro.kind !== 'expense'
+                    ? ` · ${liveParsedMicro.quantity}${liveParsedMicro.unit || ''}`
+                    : ''}
+                  {' · '}
+                  {liveParsedMicro.summary}
+                  {liveParsedMicro.kind === 'expense' ? ' (will file under Finance)' : ''}
+                </p>
+              ) : null}
+            </form>
+
+            {/* 1-Tap Quick Health Actions */}
+            {onLogMicroEntry && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onLogMicroEntry({
+                      kind: 'water',
+                      summary: 'Drank 0.25L water',
+                      quantity: 0.25,
+                      unit: 'L',
+                      loggedDate: todayIso,
+                      source: 'manual',
+                    })
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer"
+                >
+                  <Droplets className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  <span>+250ml Water</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onLogMicroEntry({
+                      kind: 'sleep',
+                      summary: 'Slept 7.5 hrs',
+                      quantity: 7.5,
+                      unit: 'hrs',
+                      loggedDate: todayIso,
+                      source: 'manual',
+                    })
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer"
+                >
+                  <Moon className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  <span>Sleep 7.5h</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onLogMicroEntry({
+                      kind: 'workout',
+                      summary: 'Workout 30 mins',
+                      quantity: 30,
+                      unit: 'mins',
+                      loggedDate: todayIso,
+                      source: 'manual',
+                    })
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer"
+                >
+                  <Dumbbell className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                  <span>Workout 30m</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onLogMicroEntry({
+                      kind: 'nutrition',
+                      summary: 'Had a clean balanced meal',
+                      quantity: 1,
+                      unit: 'meal',
+                      loggedDate: todayIso,
+                      source: 'manual',
+                    })
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer"
+                >
+                  <Utensils className="w-3.5 h-3.5 text-sanctuary-amber-dark" />
+                  <span>Clean Meal</span>
+                </button>
+              </div>
+            )}
+
+            {/* Health Kind Filter Strip */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar border-t border-[#E7E3D9] pt-3">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'water', label: 'Water' },
+                  { id: 'sleep', label: 'Sleep' },
+                  { id: 'workout', label: 'Workout' },
+                  { id: 'nutrition', label: 'Meals' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setMicroFilter(tab.id)}
+                  className={`min-h-[36px] rounded-xl px-3 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap border ${
+                    microFilter === tab.id
+                      ? 'bg-sanctuary-deep text-sanctuary-light border-sanctuary-deep'
+                      : 'bg-sanctuary-paper text-sanctuary-muted border-sanctuary-border hover:text-sanctuary-deep'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Recent Health Micro-Logs List */}
+            {filteredHealthMicroLogs.length === 0 ? (
+              <p className="text-xs text-sanctuary-subtle py-2">
+                No health entries here yet. Try typing “Drank 2L water” or tapping a quick action above.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#EEF3F2]">
+                {filteredHealthMicroLogs.map((entry) => (
+                  <li key={entry.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-sanctuary-deep truncate">
+                        {entry.summary}
+                      </p>
+                      <p className="text-xs text-sanctuary-subtle tabular-nums mt-0.5">
+                        <span className="capitalize font-medium text-sanctuary-pine">
+                          {entry.kind}
+                        </span>
+                        {typeof entry.quantity === 'number'
+                          ? ` · ${entry.quantity}${entry.unit || ''}`
+                          : ''}
+                        {' · '}
+                        {entry.loggedDate}
+                      </p>
+                    </div>
+                    {onDeleteMicroEntry && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteMicroEntry(entry.id)}
+                        aria-label={`Delete log ${entry.summary}`}
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[#A4B7BC] hover:text-sanctuary-amber-dark hover:bg-sanctuary-paper transition cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* Effortless Finance & Spending Micro-Logs inside the Finance tab */}
+        {effectiveSelectedId === 'finance' && (
+          <div className="rounded-3xl bg-white border border-sanctuary-border p-5 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h2 className="font-serif text-xl font-semibold text-sanctuary-deep">
+                  Finance & Spending Micro-Logs
+                </h2>
+                <p className="text-xs text-sanctuary-subtle mt-0.5">
+                  Log any spend or bill in one casual line — or tell Anbu in chat or voice anytime.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-sanctuary-pine tabular-nums">
+                {financeEntryCounts.todayCount} today · {financeEntryCounts.weekCount} this week
+              </span>
+            </div>
+
+            {/* 3-Metric Finance Pulse Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sanctuary-subtle">
+                  <Wallet className="w-3.5 h-3.5 text-sanctuary-amber-dark" />
+                  <span>Spent Today</span>
+                </div>
+                <p className="mt-1 text-base font-bold text-sanctuary-deep tabular-nums">
+                  ₹{microSummary.todaySpentInr.toLocaleString('en-IN')}
+                </p>
+                <p className="text-[11px] text-sanctuary-subtle tabular-nums">
+                  {financeEntryCounts.todayCount} {financeEntryCounts.todayCount === 1 ? 'entry' : 'entries'}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sanctuary-subtle">
+                  <Wallet className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  <span>Spent 7 Days</span>
+                </div>
+                <p className="mt-1 text-base font-bold text-sanctuary-deep tabular-nums">
+                  ₹{microSummary.weekSpentInr.toLocaleString('en-IN')}
+                </p>
+                <p className="text-[11px] text-sanctuary-subtle tabular-nums">
+                  {financeEntryCounts.weekCount} {financeEntryCounts.weekCount === 1 ? 'entry' : 'entries'}
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-sanctuary-paper border border-sanctuary-border px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sanctuary-subtle">
+                  <Target className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                  <span>Daily Pace (7d)</span>
+                </div>
+                <p className="mt-1 text-base font-bold text-sanctuary-deep tabular-nums">
+                  ₹{Math.round(microSummary.weekSpentInr / 7).toLocaleString('en-IN')}
+                </p>
+                <p className="text-[11px] text-sanctuary-subtle">Avg per day</p>
+              </div>
+            </div>
+
+            {/* 1-Sentence Expense Input + Instant Preview */}
+            <form onSubmit={handleSubmitFinanceLog} className="space-y-2">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="text"
+                  value={financeInput}
+                  onChange={(e) => setFinanceInput(e.target.value)}
+                  placeholder='Try "Spent 400 on lunch", "Paid 1200 electricity bill", "Auto 120"'
+                  className="flex-1 min-w-0 min-h-[44px] rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-sm text-sanctuary-deep placeholder:text-sanctuary-subtle focus:outline-none focus:border-sanctuary-pine"
+                />
+                <button
+                  type="submit"
+                  disabled={!financeInput.trim() || !onLogMicroEntry}
+                  className="min-h-[44px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-5 py-2 text-xs font-semibold disabled:opacity-45 transition cursor-pointer shrink-0"
+                >
+                  Log Spend
+                </button>
+              </div>
+
+              {liveParsedFinance ? (
+                <p className="text-xs text-sanctuary-pine font-medium px-1 tabular-nums">
+                  Auto-detected:{' '}
+                  <span className="capitalize font-semibold">
+                    {liveParsedFinance.kind === 'expense' ? 'Finance' : liveParsedFinance.kind}
+                  </span>
+                  {liveParsedFinance.amountInr
+                    ? ` · ₹${liveParsedFinance.amountInr.toLocaleString('en-IN')}`
+                    : ''}
+                  {' · '}
+                  {liveParsedFinance.summary}
+                </p>
+              ) : null}
+            </form>
+
+            {/* 1-Tap Quick Expense Presets */}
+            {onLogMicroEntry && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onLogMicroEntry({
+                      kind: 'expense',
+                      summary: 'Tea / coffee & snack ₹50',
+                      amountInr: 50,
+                      quantity: 1,
+                      unit: 'INR',
+                      loggedDate: todayIso,
+                      source: 'manual',
+                    })
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer tabular-nums"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-sanctuary-amber-dark" />
+                  <span>Tea / Snack ₹50</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onLogMicroEntry({
+                      kind: 'expense',
+                      summary: 'Quick commute / auto ₹150',
+                      amountInr: 150,
+                      quantity: 1,
+                      unit: 'INR',
+                      loggedDate: todayIso,
+                      source: 'manual',
+                    })
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer tabular-nums"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-sanctuary-pine" />
+                  <span>Commute ₹150</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onLogMicroEntry({
+                      kind: 'expense',
+                      summary: 'Meal / lunch ₹250',
+                      amountInr: 250,
+                      quantity: 1,
+                      unit: 'INR',
+                      loggedDate: todayIso,
+                      source: 'manual',
+                    })
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer tabular-nums"
+                >
+                  <Utensils className="w-3.5 h-3.5 text-sanctuary-amber-dark" />
+                  <span>Meal ₹250</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onLogMicroEntry({
+                      kind: 'expense',
+                      summary: 'Groceries ₹500',
+                      amountInr: 500,
+                      quantity: 1,
+                      unit: 'INR',
+                      loggedDate: todayIso,
+                      source: 'manual',
+                    })
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-3 py-1.5 text-xs font-semibold text-sanctuary-deep transition cursor-pointer tabular-nums"
+                >
+                  <Wallet className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                  <span>Groceries ₹500</span>
+                </button>
+              </div>
+            )}
+
+            {/* Recent Finance Logs List */}
+            {financeMicroLogs.length === 0 ? (
+              <p className="text-xs text-sanctuary-subtle py-2 border-t border-[#E7E3D9]">
+                No spending logged yet. Try typing “Spent 400 on lunch” or tapping a quick preset above.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#EEF3F2] border-t border-[#E7E3D9]">
+                {financeMicroLogs.map((entry) => (
+                  <li key={entry.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-sanctuary-deep truncate">
+                        {entry.summary}
+                      </p>
+                      <p className="text-xs text-sanctuary-subtle tabular-nums mt-0.5">
+                        <span className="font-medium text-sanctuary-amber-dark">Finance</span>
+                        {typeof entry.amountInr === 'number' && entry.amountInr > 0
+                          ? ` · ₹${entry.amountInr.toLocaleString('en-IN')}`
+                          : ''}
+                        {' · '}
+                        {entry.loggedDate}
+                      </p>
+                    </div>
+                    {onDeleteMicroEntry && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteMicroEntry(entry.id)}
+                        aria-label={`Delete log ${entry.summary}`}
+                        className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-[#A4B7BC] hover:text-sanctuary-amber-dark hover:bg-sanctuary-paper transition cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </section>
 
       {/* ── 3. TODAY'S TO-DO LIST WITH PROGRESS BAR & 1-TAP INLINE EDITING ── */}

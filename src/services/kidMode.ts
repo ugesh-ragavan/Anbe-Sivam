@@ -435,7 +435,10 @@ export function buildKidModeSystemPrompt(params: {
   const childName = kid.childName || 'sweetheart';
   const hasChildName = Boolean(kid.childName);
   const convMode: ConversationLanguageMode =
-    db.settings.conversationMode || (db.settings.speechLanguage === 'ta-IN' ? 'ta' : 'auto');
+    db.settings.conversationMode ||
+    (db.settings.speechLanguage === 'en-IN' || db.settings.speechLanguage === 'en-US'
+      ? 'en'
+      : 'ta');
 
   const maxTries: 2 | 3 = kid.missionMaxTries === 2 ? 2 : 3;
   const strikeCount =

@@ -56,7 +56,10 @@ import type {
   MaintenanceModeState,
   MemoryCategory,
   MemoryItem,
+  MicroLogEntry,
+  MicroLogKind,
   MoodCheckIn,
+  MusicQueueTrack,
   NavPage,
   NextStepSuggestion,
   PillarFocusItem,
@@ -68,6 +71,7 @@ import type {
   RhythmTask,
   SivamDatabase,
   SivamMoodMode,
+  SongMoodAffinity,
   TranscriptEntry,
   UserFeelingPreset,
   UserBillingSubscription,
@@ -83,6 +87,7 @@ import {
   createActivationCodeCloud,
   createJournalEntryCloud,
   createMemoryCloud,
+  createMicroLogCloud,
   createMoodCheckInCloud,
   createPracticeSessionCloud,
   createWinCloud,
@@ -91,6 +96,7 @@ import {
   deleteAllUserDataCloud,
   deleteJournalEntryCloud,
   deleteMemoryCloud,
+  deleteMicroLogCloud,
   deleteMoodCheckInCloud,
   deleteQuestCloud,
   deleteUserByAdminCloud,
@@ -131,6 +137,7 @@ import {
   hasUserPersonaContent,
   loadLocalSivamWorkspace,
   loadLocalSivamWorkspaceAsync,
+  mergeCorePillars,
   normalizeUserPersona,
   saveLocalSivamWorkspace,
   saveLocalSivamWorkspaceAsync,
@@ -159,6 +166,7 @@ import {
 import {
   askSivamBrain,
   buildSivamSystemPrompt,
+  buildWelcomeGreeting,
   executeSivamTool,
   generateAnbuLecture,
   SivamApiError,
@@ -168,10 +176,14 @@ import {
   analyzeProactiveNudge,
   buildAnbuPersonaReply,
   buildReminderNudgeCopy,
+  classifySongVibeBucket,
   DEFAULT_CHECKIN_SCHEDULE,
   DEFAULT_CORE_PILLARS,
   detectAutonomousActions,
+  detectMicroLogFromText,
   detectPersonaMood,
+  detectToneBalancePreset,
+  getMoodModeForTonePreset,
   getTodayIsoDate,
   normalizePillarId,
   normalizeVoiceName,
@@ -217,6 +229,7 @@ import { PracticeRunnerModal } from './components/PracticeRunnerModal';
 import { ParentExitGateModal } from './components/ParentExitGateModal';
 import { ProUpgradeModal } from './components/ProUpgradeModal';
 import { SivamSplashLoader } from './components/SivamSplashLoader';
+import { SpotifyFloatingWindow, type SpotifyWindowSession } from './components/SpotifyFloatingWindow';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { CompanionHomePage } from './pages/CompanionHomePage';
 import { MyLifePage } from './pages/MyLifePage';
@@ -274,13 +287,122 @@ function getEffectiveTtsLanguage(settings: CompanionSettings): string {
   if (settings.conversationMode === 'tanglish') return 'tanglish';
   if (settings.conversationMode === 'ta') return 'ta-IN';
   if (settings.conversationMode === 'en') return 'en-IN';
-  return settings.speechLanguage || 'auto';
+  return settings.speechLanguage && settings.speechLanguage !== 'auto'
+    ? settings.speechLanguage
+    : 'ta-IN';
 }
 
 function getEffectiveLiveSpeechLang(settings: CompanionSettings): string {
   if (settings.conversationMode === 'ta') return 'ta-IN';
   if (settings.conversationMode === 'en') return 'en-IN';
-  return settings.micLanguage || settings.speechLanguage || 'en-IN';
+  if (settings.conversationMode === 'tanglish') return settings.micLanguage || 'en-IN';
+  return (
+    settings.micLanguage ||
+    (settings.speechLanguage && settings.speechLanguage !== 'auto'
+      ? settings.speechLanguage
+      : 'ta-IN')
+  );
+}
+
+function detectSpotifyRequest(rawText: string): {
+  wantsPlayer: boolean;
+  query: string;
+  kind: 'track' | 'playlist' | 'album' | 'artist';
+  provider: 'youtube' | 'spotify' | 'auto';
+} {
+  const cleaned = String(rawText || '').trim();
+  if (!cleaned) {
+    return { wantsPlayer: false, query: '', kind: 'track', provider: 'auto' };
+  }
+
+  // 1. Direct Spotify URL
+  const directSpotify = cleaned.match(
+    /https?:\/\/open\.spotify\.com\/(?:intl-[a-z0-9-]+\/)?(track|playlist|album|artist)\/([A-Za-z0-9]{10,32})/i
+  );
+  if (directSpotify) {
+    const rawKind = directSpotify[1].toLowerCase();
+    return {
+      wantsPlayer: true,
+      query: directSpotify[0],
+      kind: rawKind === 'playlist' || rawKind === 'album' || rawKind === 'artist' ? rawKind : 'track',
+      provider: 'spotify',
+    };
+  }
+
+  // 2. Direct YouTube / YouTube Music URL
+  const directYoutube = cleaned.match(
+    /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i
+  );
+  if (directYoutube) {
+    return {
+      wantsPlayer: true,
+      query: directYoutube[0],
+      kind: 'track',
+      provider: 'youtube',
+    };
+  }
+
+  const mentionsSpotify = /\bspotify\b|ஸ்பாட்டிஃபை|ஸ்பாட்டிபை/i.test(cleaned);
+  const mentionsYoutubeMusic =
+    /\b(youtube\s*music|yt\s*music|on\s+youtube|from\s+youtube|in\s+youtube|youtube\s+song|yt\s+song)\b|^(?:hey\s+anbu[,\s]+|anbu[,\s]+)?(?:open\s+|play\s+)?(?:youtube|yt)\b|யூடியூப்/i.test(
+      cleaned
+    );
+  const mentionsGenericPlayMusic =
+    /^(?:hey\s+anbu[,\s]+|anbu[,\s]+)?(?:can\s+you\s+|could\s+you\s+|please\s+|pls\s+)?(?:play|put\s+on|stream|open)\s+(?:me\s+)?(?:the\s+song\s+|a\s+song\s+|music\s+player\s+|full\s+song\s+)?(.{2,80})$/i.test(
+      cleaned
+    ) ||
+    /(?:பாட்டு\s*போடு|பாடல்\s*போடு|பாட்டு\s*ப்ளே|paatu\s*podu|pattu\s*podu)/i.test(cleaned);
+
+  // Never hijack Game Time requests ("play XO", "play a game", "play chess", etc.)
+  const isLikelyGamePlay =
+    /\b(game|games|xo|x\s*\/\s*o|tic[\s-]*tac|charades|guess\s*the\s*movie|find\s*a\s*word|word\s*chain|rock\s*paper|stone\s*paper|rps|chess|ludo|carrom|cricket|cards|sudoku|puzzle|quiz|riddle|truth\s*or\s*dare|bingo|hangman|20\s*questions)\b|விளையாட|கேம்/i.test(
+      cleaned
+    );
+
+  if (!mentionsSpotify && !mentionsYoutubeMusic && (!mentionsGenericPlayMusic || isLikelyGamePlay)) {
+    return { wantsPlayer: false, query: '', kind: 'track', provider: 'auto' };
+  }
+
+  const provider: 'youtube' | 'spotify' | 'auto' = mentionsYoutubeMusic
+    ? 'youtube'
+    : mentionsSpotify
+    ? 'spotify'
+    : 'youtube';
+
+  const kind: 'track' | 'playlist' | 'album' | 'artist' = /\bplaylist\b|பிளேலிஸ்ட்/i.test(cleaned)
+    ? 'playlist'
+    : /\balbum\b|ஆல்பம்/i.test(cleaned)
+    ? 'album'
+    : /\bartist\b/i.test(cleaned)
+    ? 'artist'
+    : 'track';
+
+  const stripped = cleaned
+    .replace(/^(hey\s+anbu|anbu)[,\s]+/i, '')
+    .replace(
+      /\b(please|pls|can you|could you|hey|open|launch|start|play|put|stream|song|songs|music|track|playlist|album|on|from|in|spotify|youtube music|yt music|youtube|for me|right now|paatu|pattu|poda|podu)\b/gi,
+      ' '
+    )
+    .replace(/(ஸ்பாட்டிஃபை|ஸ்பாட்டிபை|யூடியூப்|பாட்டு|பாடல்|போடு|திற|ப்ளே|பண்ணு)/g, ' ')
+    .replace(/[?!.]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (
+    !mentionsSpotify &&
+    !mentionsYoutubeMusic &&
+    /^(a|some|any|something|anything|nice|good|music|songs|song)?$/i.test(stripped)
+  ) {
+    // Wait until a specific song/intent is clear or falls through to Anbu singing if "play some music"
+    return { wantsPlayer: true, query: 'Top Tamil Hits', kind, provider };
+  }
+
+  return {
+    wantsPlayer: true,
+    query: stripped.length >= 2 ? stripped : 'Top Tamil Hits',
+    kind,
+    provider,
+  };
 }
 
 function hasTamilScript(text: string): boolean {
@@ -363,20 +485,13 @@ function detectGameTimeIntent(rawText: string): {
 
 function ensureWelcomeGreeting(workspace: SivamDatabase): SivamDatabase {
   if (workspace.messages.length > 0) return workspace;
-  const hr = getIstHour();
-  const text =
-    hr < 12
-      ? "Morning! Welcome to ANBU'DEN — what’s the plan today? Talk to me in English, தமிழ், or Tanglish — need an honest opinion, help drafting a message, a Tamil song, a quick game, or just wanna hang out, I’m right here."
-      : hr < 17
-      ? "Hey, welcome into ANBU'DEN! What’s on your mind? Pitch me an idea for real feedback, ask me to write or talk for you, kick off a game, or tell me what song you want me to sing."
-      : "Hey, welcome back to ANBU'DEN! How did today treat you? Tell me the good, the annoying, or whatever’s on your mind — we can talk life, jam to a Tamil song, or play a quick game.";
   return {
     ...workspace,
     messages: [
       {
         id: 'welcome-greeting',
         role: 'assistant',
-        text,
+        text: buildWelcomeGreeting(workspace),
         timestamp: new Date().toISOString(),
         mode: 'reflect',
         personaMood: 2,
@@ -473,7 +588,9 @@ export function App() {
   const [statusDetail, setStatusDetail] = useState('');
   const [avatarEmotion, setAvatarEmotion] = useState<AvatarEmotion>('calm');
   const [activeEmote, setActiveEmote] = useState<AvatarEmoteEvent | null>(null);
-  const [selectedMoodMode, setSelectedMoodMode] = useState<SivamMoodMode>(0);
+  const [selectedMoodMode, setSelectedMoodMode] = useState<SivamMoodMode>(() =>
+    getMoodModeForTonePreset(detectToneBalancePreset(db.settings.personaCalibration))
+  );
   const [selectedFeelingPreset, setSelectedFeelingPreset] = useState<UserFeelingPreset>('auto');
   const [lipSyncNonce, setLipSyncNonce] = useState<number>(0);
   const [voiceConnected, setVoiceConnected] = useState(false);
@@ -493,6 +610,8 @@ export function App() {
   const activeSongRef = useRef<ActiveSongSession | null>(null);
   activeSongRef.current = activeSong;
   const songRunTokenRef = useRef<number>(0);
+  const [spotifySession, setSpotifySession] = useState<SpotifyWindowSession | null>(null);
+  const spotifyRunTokenRef = useRef<number>(0);
   const [gameSession, setGameSession] = useState<GameTimeSession>({
     active: false,
     gameId: null,
@@ -708,7 +827,7 @@ export function App() {
         const result = await generateAnbuLecture({
           topic: cleanTopic,
           chaptersCount,
-          language: currentDb.settings.conversationMode || currentDb.settings.speechLanguage || 'auto',
+          language: currentDb.settings.conversationMode || currentDb.settings.speechLanguage || 'ta',
           userName: currentDb.profile.name || 'Friend',
           personaContext,
           signal: abort.signal,
@@ -1067,7 +1186,7 @@ export function App() {
           void voiceRef.current?.speakText(
             spokenMessage,
             normalizeVoiceName(currentDb.settings.voiceName),
-            currentDb.settings.speechLanguage || 'auto'
+            currentDb.settings.speechLanguage || 'ta-IN'
           );
         }, 250);
       }
@@ -1137,6 +1256,18 @@ export function App() {
       effectivePatch.kidMode !== undefined &&
       Boolean(effectivePatch.kidMode.enabled) !== Boolean(prevSettings.kidMode?.enabled);
 
+    const prevCalJson = JSON.stringify(prevSettings.personaCalibration || {});
+    const nextCalJson = JSON.stringify(nextSettings.personaCalibration || {});
+    const prevTonePreset = detectToneBalancePreset(prevSettings.personaCalibration);
+    const nextTonePreset = detectToneBalancePreset(nextSettings.personaCalibration);
+    const toneChanged =
+      effectivePatch.personaCalibration !== undefined &&
+      (prevTonePreset !== nextTonePreset || prevCalJson !== nextCalJson);
+
+    if (toneChanged && !nextSettings.kidMode?.enabled && selectedFeelingRef.current === 'auto') {
+      setSelectedMoodMode(getMoodModeForTonePreset(nextTonePreset));
+    }
+
     if (kidModeToggled && nextSettings.kidMode?.enabled) {
       // Kid Mode ON: joyfully energize avatar and pause adult productivity tools
       setSelectedMoodMode(2);
@@ -1146,9 +1277,9 @@ export function App() {
       setNudgeToast(null);
     }
 
-    if (languageChanged || kidModeToggled || voiceChanged) {
-      if (languageChanged || kidModeToggled) {
-        // Clear prior text-chat inertia so the very next reply follows the new mode/language immediately
+    if (languageChanged || kidModeToggled || voiceChanged || toneChanged) {
+      if (languageChanged || kidModeToggled || toneChanged) {
+        // Clear prior text-chat inertia so the very next reply follows the new mode/tone/language immediately
         chatHistoryRef.current = [];
       }
       if (voiceRef.current?.isVoiceRunning()) {
@@ -1217,6 +1348,110 @@ export function App() {
       await deleteMoodCheckInCloud(uid, id);
     }
   }, []);
+
+  const handleLogMicroEntry = useCallback(
+    async (input: {
+      kind: MicroLogKind;
+      summary: string;
+      amountInr?: number | null;
+      quantity?: number | null;
+      unit?: string | null;
+      loggedDate?: string;
+      source?: 'chat' | 'voice' | 'manual';
+    }): Promise<MicroLogEntry> => {
+      const saved: MicroLogEntry = {
+        id: safeId(`mlog-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, 'mlog'),
+        kind: input.kind,
+        summary: String(input.summary || 'Logged item').trim().slice(0, 140),
+        amountInr:
+          typeof input.amountInr === 'number' && Number.isFinite(input.amountInr)
+            ? Math.round(input.amountInr)
+            : null,
+        quantity:
+          typeof input.quantity === 'number' && Number.isFinite(input.quantity)
+            ? input.quantity
+            : null,
+        unit: input.unit ? String(input.unit).trim().slice(0, 20) : null,
+        loggedDate:
+          typeof input.loggedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input.loggedDate)
+            ? input.loggedDate
+            : getTodayIsoDate(0),
+        source: input.source === 'chat' || input.source === 'voice' ? input.source : 'manual',
+        createdAt: new Date().toISOString(),
+      };
+      setDb((prev) => ({
+        ...prev,
+        microLogs: [saved, ...(prev.microLogs || [])].slice(0, 150),
+      }));
+      const uid = authUserRef.current?.uid;
+      if (uid) {
+        void createMicroLogCloud(uid, saved);
+      }
+      return saved;
+    },
+    []
+  );
+
+  const handleDeleteMicroEntry = useCallback(async (id: string) => {
+    setDb((prev) => ({
+      ...prev,
+      microLogs: (prev.microLogs || []).filter((m) => m.id !== id),
+    }));
+    const uid = authUserRef.current?.uid;
+    if (uid) {
+      await deleteMicroLogCloud(uid, id);
+    }
+  }, []);
+
+  const recordSongAffinity = useCallback(
+    (title: string, artist: string | null, query: string) => {
+      const cleanTitle = String(title || query || '').trim().slice(0, 100);
+      if (!cleanTitle) return;
+      const { bucket, feelingContext } = classifySongVibeBucket(
+        `${query} ${cleanTitle}`,
+        selectedFeelingRef.current,
+        selectedMoodRef.current
+      );
+      const nowIso = new Date().toISOString();
+      setDb((prev) => {
+        const list = [...(prev.songAffinities || [])];
+        const normTitle = cleanTitle.toLowerCase();
+        const existingIdx = list.findIndex((s) => s.title.toLowerCase() === normTitle);
+        if (existingIdx >= 0) {
+          const existing = list[existingIdx];
+          list[existingIdx] = {
+            ...existing,
+            artist: artist || existing.artist || null,
+            moodBucket: bucket,
+            feelingContext,
+            playCount: (existing.playCount || 1) + 1,
+            lastPlayedAt: nowIso,
+          };
+        } else {
+          list.unshift({
+            id: `affinity-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title: cleanTitle,
+            artist: artist || null,
+            moodBucket: bucket,
+            feelingContext,
+            playCount: 1,
+            lastPlayedAt: nowIso,
+          } satisfies SongMoodAffinity);
+        }
+        list.sort((a, b) => (b.playCount || 0) - (a.playCount || 0));
+        return { ...prev, songAffinities: list.slice(0, 28) };
+      });
+    },
+    []
+  );
+
+  const topComfortSuggestion = useMemo(() => {
+    const affinities = db.songAffinities || [];
+    const comfortTrack = affinities.find((s) => s.moodBucket === 'comfort');
+    if (comfortTrack?.title) return comfortTrack.title;
+    const favs = normalizeUserPersona(db.userPersona).favoriteSongs;
+    return favs[0] || null;
+  }, [db.songAffinities, db.userPersona]);
 
   const handleCreateJournal = useCallback(
     async (entry: Omit<JournalEntry, 'id' | 'createdAt' | 'updatedAt'>): Promise<JournalEntry> => {
@@ -1484,7 +1719,8 @@ export function App() {
     (settings: CompanionSettings) => {
       clearAmnesiaSequence();
       const convMode =
-        settings.conversationMode || (settings.speechLanguage === 'ta-IN' ? 'ta' : 'auto');
+        settings.conversationMode ||
+        (settings.speechLanguage === 'en-IN' || settings.speechLanguage === 'en-US' ? 'en' : 'ta');
 
       const phase1Text =
         convMode === 'ta'
@@ -1493,12 +1729,7 @@ export function App() {
           ? 'Ayyo… wait a sec… naan enga irukken? Naan yaaru?! En mandaiyila ellam yen full-aa blank-aa irukku?!'
           : 'Whoa… wait a second… where am I? Who am I?! Why is everything completely blank in my head?!';
 
-      const phase1Status =
-        convMode === 'ta'
-          ? 'நான் எங்க இருக்கேன்…?'
-          : convMode === 'tanglish'
-          ? 'Wait… naan yaaru?!'
-          : 'Wait… where am I? Who am I?';
+      const phase1Status = 'Wait… where am I? Who am I?';
 
       const phase2Text =
         convMode === 'ta'
@@ -1507,12 +1738,7 @@ export function App() {
           ? 'Wait… oh!! ANBU! Haha, en memory-a full-aa wipe pannitiya! Total blank slate — hi stranger, pudhusa meet pannuvom. Un per enna, enna matter?'
           : "Wait… oh!! ANBU! Haha, you wiped my whole memory clean! Total blank slate now — hi stranger, nice to meet you all over again. Tell me your name and what's going on!";
 
-      const phase2Status =
-        convMode === 'ta'
-          ? 'ஆஹா! நான் அன்பு — புது ஸ்டார்ட்!'
-          : convMode === 'tanglish'
-          ? 'Oh!! Naan Anbu — fresh start!'
-          : "Oh! I'm Anbu — fresh blank slate!";
+      const phase2Status = "Oh! I'm Anbu — fresh blank slate!";
 
       const confusedMsg: TranscriptEntry = {
         id: safeId('amnesia-1', 'msg'),
@@ -2493,7 +2719,7 @@ export function App() {
         respondActivationPending(true);
         return;
       }
-      const convMode = dbRef.current.settings.conversationMode || 'auto';
+      const convMode = dbRef.current.settings.conversationMode || 'ta';
       const formatted = formatSongLyricsForLanguage(song, convMode);
       const userFavs = normalizeUserPersona(dbRef.current.userPersona).favoriteSongs;
       const isUserFav = userFavs.some((s) => s.toLowerCase() === song.title.toLowerCase());
@@ -2531,7 +2757,7 @@ export function App() {
       setGameSession({ active: false, gameId: null });
       const userFavs = normalizeUserPersona(dbRef.current.userPersona).favoriteSongs;
       const isUserFav = userFavs.some((s) => s.toLowerCase() === query.toLowerCase());
-      const convMode = dbRef.current.settings.conversationMode || 'auto';
+      const convMode = dbRef.current.settings.conversationMode || 'ta';
       const langHint =
         preferredLang !== 'any'
           ? preferredLang
@@ -2611,6 +2837,250 @@ export function App() {
     });
     handleSingBuiltInSong(next);
   }, [handleSingBuiltInSong]);
+
+  const handleOpenSpotifyWindow = useCallback(
+    async (
+      rawQuery: string,
+      kindHint: 'track' | 'playlist' | 'album' | 'artist' = 'track',
+      opts?: { skipChatMessage?: boolean; provider?: 'youtube' | 'spotify' | 'auto' }
+    ) => {
+      if (isPendingAdminApprovalRef.current) {
+        respondActivationPending(true);
+        return;
+      }
+      const cleanQuery = rawQuery.trim() || 'Top Tamil Hits';
+      const preferredProvider: 'youtube' | 'spotify' | 'auto' = opts?.provider || 'auto';
+      const initialProvider: 'youtube' | 'spotify' =
+        preferredProvider === 'spotify' ? 'spotify' : 'youtube';
+      const runToken = ++spotifyRunTokenRef.current;
+      stopLectureMode();
+      songRunTokenRef.current += 1;
+      setActiveSong(null);
+      voiceRef.current?.stopPlaybackOnly();
+
+      const fallbackSpotifySearch = `https://open.spotify.com/search/${encodeURIComponent(cleanQuery)}`;
+      const fallbackYoutubeSearch = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`;
+      setSpotifySession({
+        open: true,
+        loading: true,
+        query: cleanQuery,
+        kind: kindHint,
+        provider: initialProvider,
+        found: false,
+        title: cleanQuery,
+        artist: null,
+        thumbnailUrl: null,
+        embedUrl: null,
+        youtubeEmbedUrl: null,
+        spotifyEmbedUrl: null,
+        previewAudioUrl: null,
+        canonicalUrl: initialProvider === 'spotify' ? fallbackSpotifySearch : fallbackYoutubeSearch,
+        spotifySearchUrl: fallbackSpotifySearch,
+        youtubeSearchUrl: fallbackYoutubeSearch,
+        fallbackUsed: false,
+        fallbackNote: null,
+        error: null,
+      });
+
+      try {
+        const res = await authFetch('/api/sivam/music-resolve', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: cleanQuery,
+            kind: kindHint,
+            provider: preferredProvider,
+          }),
+        });
+        if (spotifyRunTokenRef.current !== runToken) return;
+        const data = (await res.json()) as {
+          provider?: 'youtube' | 'spotify' | 'preview';
+          found?: boolean;
+          type?: string;
+          title?: string;
+          artist?: string | null;
+          thumbnailUrl?: string | null;
+          embedUrl?: string | null;
+          youtubeEmbedUrl?: string | null;
+          spotifyEmbedUrl?: string | null;
+          previewAudioUrl?: string | null;
+          tracks?: MusicQueueTrack[];
+          canonicalUrl?: string;
+          spotifySearchUrl?: string;
+          youtubeSearchUrl?: string;
+          fallbackUsed?: boolean;
+          fallbackNote?: string | null;
+          error?: string;
+        };
+        const resolvedKind: SpotifyWindowSession['kind'] =
+          data.type === 'playlist' ||
+          data.type === 'album' ||
+          data.type === 'artist' ||
+          data.type === 'episode' ||
+          data.type === 'show'
+            ? data.type
+            : 'track';
+        const resolvedProvider: 'youtube' | 'spotify' | 'preview' =
+          data.provider === 'spotify'
+            ? 'spotify'
+            : data.provider === 'preview'
+            ? 'preview'
+            : 'youtube';
+        const queueTracks = Array.isArray(data.tracks) ? data.tracks : [];
+        const hasPlayable = Boolean(
+          data.found && (data.embedUrl || data.youtubeEmbedUrl || data.spotifyEmbedUrl || data.previewAudioUrl)
+        );
+        const vibeInfo = classifySongVibeBucket(
+          cleanQuery,
+          selectedFeelingRef.current,
+          selectedMoodRef.current
+        );
+
+        setSpotifySession({
+          open: true,
+          loading: false,
+          query: cleanQuery,
+          kind: resolvedKind,
+          provider: resolvedProvider,
+          found: hasPlayable,
+          title: data.title || cleanQuery,
+          artist: data.artist || null,
+          thumbnailUrl: data.thumbnailUrl || null,
+          embedUrl: data.embedUrl || null,
+          youtubeEmbedUrl: data.youtubeEmbedUrl || null,
+          spotifyEmbedUrl: data.spotifyEmbedUrl || null,
+          previewAudioUrl: data.previewAudioUrl || null,
+          tracks: queueTracks,
+          queueIndex: 0,
+          vibeBucket: vibeInfo.bucket,
+          canonicalUrl:
+            data.canonicalUrl ||
+            (resolvedProvider === 'spotify' ? fallbackSpotifySearch : fallbackYoutubeSearch),
+          spotifySearchUrl: data.spotifySearchUrl || fallbackSpotifySearch,
+          youtubeSearchUrl: data.youtubeSearchUrl || fallbackYoutubeSearch,
+          fallbackUsed: Boolean(data.fallbackUsed),
+          fallbackNote: data.fallbackNote || null,
+          error: !res.ok ? data.error || 'Could not resolve song right now.' : null,
+        });
+
+        if (hasPlayable) {
+          recordSongAffinity(data.title || cleanQuery, data.artist || null, cleanQuery);
+        }
+
+        if (!opts?.skipChatMessage) {
+          const convLang = dbRef.current.settings.conversationMode || 'ta';
+          const songLabel = data.title || cleanQuery;
+          const queueTextTa = queueTracks.length > 1 ? ` (${queueTracks.length} பாடல்கள் வரிசையா ரெடி)` : '';
+          const queueTextTanglish = queueTracks.length > 1 ? ` (${queueTracks.length} songs queue ready)` : '';
+          const queueTextEn = queueTracks.length > 1 ? ` (${queueTracks.length}-track DJ queue queued)` : '';
+          const replyText =
+            convLang === 'ta'
+              ? hasPlayable
+                ? resolvedProvider === 'spotify'
+                  ? `இதோ ஸ்பாட்டிஃபை பிளேயர்ல "${songLabel}" ஓபன் பண்ணிட்டேன் — என்ஜாய் பண்ணு!`
+                  : `இதோ ஃப்ளோட்டிங் DJ பிளேயர்ல "${songLabel}" ஃபுல் பாட்டு ஓபன் பண்ணிட்டேன்${queueTextTa} — கேளு!`
+                : `மியூசிக் பிளேயர் விண்டோ ஓபன் பண்ணிட்டேன்! அங்க YouTube/Spotify பட்டன் அழுத்தலாம் இல்ல நேரடி லிங்க் பேஸ்ட் பண்ணலாம்.`
+              : convLang === 'tanglish'
+              ? hasPlayable
+                ? resolvedProvider === 'spotify'
+                  ? `Idho Spotify player-la "${songLabel}" open pannitten — enjoy pannu!`
+                  : `Idho floating DJ player-la "${songLabel}" open pannitten${queueTextTanglish} — play panni kelu!`
+                : `Music player open pannitten! Anga YouTube/Spotify click pannu illa direct link paste pannu.`
+              : hasPlayable
+              ? resolvedProvider === 'spotify'
+                ? `Opened Spotify right here in the floating player — enjoy "${songLabel}"!`
+                : `Opened "${songLabel}" in the floating DJ player${queueTextEn}!`
+              : `Opened the floating music player! Try YouTube/Spotify search or paste a direct link above.`;
+          pushTranscriptMessage({ role: 'assistant', text: replyText, personaMood: 2 }, true);
+        }
+      } catch {
+        if (spotifyRunTokenRef.current !== runToken) return;
+        setSpotifySession((prev) =>
+          prev
+            ? {
+                ...prev,
+                loading: false,
+                found: false,
+                error: 'Network hiccup while loading the song — try again or use Search below.',
+              }
+            : null
+        );
+      }
+    },
+    [pushTranscriptMessage, recordSongAffinity, respondActivationPending, stopLectureMode]
+  );
+
+  const handleSelectMusicQueueIndex = useCallback(
+    (targetIdx: number) => {
+      setSpotifySession((prev) => {
+        if (!prev || !prev.tracks || prev.tracks.length === 0) return prev;
+        const safeIdx = ((targetIdx % prev.tracks.length) + prev.tracks.length) % prev.tracks.length;
+        const track = prev.tracks[safeIdx];
+        if (!track) return prev;
+        recordSongAffinity(track.title, track.artist || null, prev.query);
+        return {
+          ...prev,
+          provider: 'youtube',
+          found: true,
+          title: track.title,
+          artist: track.artist || null,
+          thumbnailUrl: track.thumbnailUrl || prev.thumbnailUrl,
+          embedUrl: track.embedUrl,
+          youtubeEmbedUrl: track.embedUrl,
+          spotifyEmbedUrl: null,
+          canonicalUrl: track.canonicalUrl,
+          queueIndex: safeIdx,
+        };
+      });
+    },
+    [recordSongAffinity]
+  );
+
+  const handleNextMusicTrack = useCallback(() => {
+    setSpotifySession((prev) => {
+      if (!prev || !prev.tracks || prev.tracks.length <= 1) return prev;
+      const nextIdx = ((prev.queueIndex ?? 0) + 1) % prev.tracks.length;
+      const track = prev.tracks[nextIdx];
+      if (!track) return prev;
+      recordSongAffinity(track.title, track.artist || null, prev.query);
+      return {
+        ...prev,
+        provider: 'youtube',
+        found: true,
+        title: track.title,
+        artist: track.artist || null,
+        thumbnailUrl: track.thumbnailUrl || prev.thumbnailUrl,
+        embedUrl: track.embedUrl,
+        youtubeEmbedUrl: track.embedUrl,
+        spotifyEmbedUrl: null,
+        canonicalUrl: track.canonicalUrl,
+        queueIndex: nextIdx,
+      };
+    });
+  }, [recordSongAffinity]);
+
+  const handlePrevMusicTrack = useCallback(() => {
+    setSpotifySession((prev) => {
+      if (!prev || !prev.tracks || prev.tracks.length <= 1) return prev;
+      const prevIdx = ((prev.queueIndex ?? 0) - 1 + prev.tracks.length) % prev.tracks.length;
+      const track = prev.tracks[prevIdx];
+      if (!track) return prev;
+      recordSongAffinity(track.title, track.artist || null, prev.query);
+      return {
+        ...prev,
+        provider: 'youtube',
+        found: true,
+        title: track.title,
+        artist: track.artist || null,
+        thumbnailUrl: track.thumbnailUrl || prev.thumbnailUrl,
+        embedUrl: track.embedUrl,
+        youtubeEmbedUrl: track.embedUrl,
+        spotifyEmbedUrl: null,
+        canonicalUrl: track.canonicalUrl,
+        queueIndex: prevIdx,
+      };
+    });
+  }, [recordSongAffinity]);
 
   const handleToggleRhythmTask = useCallback(
     (id: string) => {
@@ -2895,6 +3365,24 @@ export function App() {
             skipTranscriptPush: true,
           });
         },
+        onOpenSpotifyPlayer: (input) => {
+          void handleOpenSpotifyWindow(input.query, input.kind || 'track', {
+            skipChatMessage: true,
+            provider: input.provider || 'auto',
+          });
+        },
+        onLogMicroEntry: async (input) => {
+          const saved = await handleLogMicroEntry(input);
+          onCapturedAction?.({
+            kind: 'micro_log',
+            taskId: saved.id,
+            taskTitle: saved.summary,
+            pillar: saved.kind === 'expense' ? 'finance' : 'health',
+            targetPage: 'life',
+            undone: false,
+          });
+          return saved;
+        },
         onNavigate: (page) => setActivePage(page),
         onUpdateSettings: (patch) => {
           void handleUpdateSettings(patch);
@@ -2903,6 +3391,7 @@ export function App() {
     },
     [
       handleLogMood,
+      handleLogMicroEntry,
       handleCreateJournal,
       handleOfferNextStep,
       handleAddRhythmTask,
@@ -2917,6 +3406,7 @@ export function App() {
       handleForgetMemoryByKeyword,
       handleUpdateUserPersona,
       playSongNow,
+      handleOpenSpotifyWindow,
       handleUpdateSettings,
       triggerCelebration,
       triggerAvatarEmote,
@@ -2927,6 +3417,7 @@ export function App() {
     const current = dbRef.current;
     const hadMood = current.moodCheckIns.some((m) => m.id === itemId);
     const hadMemory = current.memories.some((m) => m.id === itemId);
+    const hadMicroLog = (current.microLogs || []).some((m) => m.id === itemId);
 
     // Check if this action was a `goal_completed` toggle so Undo restores it to incomplete instead of deleting
     const targetMessage = current.messages.find((m) => m.id === messageId);
@@ -2954,6 +3445,7 @@ export function App() {
       memories: prev.memories.filter((m) => m.id !== itemId),
       journalEntries: prev.journalEntries.filter((j) => j.id !== itemId),
       moodCheckIns: prev.moodCheckIns.filter((m) => m.id !== itemId),
+      microLogs: (prev.microLogs || []).filter((m) => m.id !== itemId),
       messages: prev.messages.map((m) => {
         if (m.id !== messageId) return m;
         return {
@@ -2977,6 +3469,7 @@ export function App() {
     if (uid) {
       if (hadMood) void deleteMoodCheckInCloud(uid, itemId);
       if (hadMemory) void deleteMemoryCloud(uid, itemId);
+      if (hadMicroLog) void deleteMicroLogCloud(uid, itemId);
     }
   }, []);
 
@@ -3100,6 +3593,18 @@ export function App() {
         }
       }
 
+      // 1b-2. Floating Music Player request (YouTube full song / Spotify)
+      const musicIntent = detectSpotifyRequest(effectiveText);
+      if (musicIntent.wantsPlayer) {
+        const preGameCheck = !isKidModeNow ? detectGameTimeIntent(effectiveText) : { type: null };
+        if (preGameCheck.type !== 'preset' && preGameCheck.type !== 'hub') {
+          void handleOpenSpotifyWindow(musicIntent.query, musicIntent.kind, {
+            provider: musicIntent.provider,
+          });
+          return;
+        }
+      }
+
       // 1c. Direct Song / Singing trigger (Adult catalog; Kid Mode uses Tamil & English Rhymes in 1a)
       if (!isKidModeNow) {
         const songIntent = detectSongRequest(effectiveText);
@@ -3125,7 +3630,7 @@ export function App() {
             void handleSingCustomTitle(pickedUserFav, 'any');
             return;
           }
-          const convLang = dbRef.current.settings.conversationMode || 'auto';
+          const convLang = dbRef.current.settings.conversationMode || 'ta';
           const effectiveSongLang =
             songIntent.preferredLang !== 'any'
               ? songIntent.preferredLang
@@ -3441,9 +3946,28 @@ export function App() {
           setStatusDetail('');
           return;
         }
-        // Offline / API fallback: use local pattern extractor so tasks/goals/wins still save seamlessly
+        // Offline / API fallback: use local pattern extractor so tasks/goals/wins/micro-logs still save seamlessly
         const extracted = detectAutonomousActions(effectiveText, currentDb.pillars);
-        if (extracted.task && capturedActions.length === 0) {
+        const extractedMicro = !extracted.task && !extracted.pillarFocus ? detectMicroLogFromText(effectiveText) : null;
+        if (extractedMicro && capturedActions.length === 0) {
+          const savedMicro = await handleLogMicroEntry({
+            kind: extractedMicro.kind,
+            summary: extractedMicro.summary,
+            amountInr: extractedMicro.amountInr,
+            quantity: extractedMicro.quantity,
+            unit: extractedMicro.unit,
+            loggedDate: extractedMicro.loggedDate,
+            source: 'chat',
+          });
+          capturedActions.push({
+            kind: 'micro_log',
+            taskId: savedMicro.id,
+            taskTitle: savedMicro.summary,
+            pillar: savedMicro.kind === 'expense' ? 'finance' : 'health',
+            targetPage: 'life',
+            undone: false,
+          });
+        } else if (extracted.task && capturedActions.length === 0) {
           const addedTask = handleAddRhythmTask(
             extracted.task.title,
             extracted.task.flow,
@@ -3499,6 +4023,8 @@ export function App() {
 
         const fallbackReply = imageAttachment
           ? `Got your photo! I hit a quick connection hiccup analyzing it right now — tell me in a quick sentence what's in it and I'll sort the tasks or wins straight into My Life and Story.`
+          : extractedMicro
+          ? `Got it, logged "${extractedMicro.summary}" under My Life → Health!`
           : buildAnbuPersonaReply({
               userText: effectiveText,
               mood: nextMood,
@@ -3530,6 +4056,7 @@ export function App() {
       stopSongMode,
       scheduleTempPhotoAutoWipe,
       handleUpdateSettings,
+      handleLogMicroEntry,
     ]
   );
 
@@ -3968,21 +4495,29 @@ export function App() {
         void saveUserPersonaCloud(user.uid, resolvedPersona);
       }
 
+      const baseSettings: CompanionSettings = sameEmailLocal
+        ? { ...local.settings, ...cloud.settings }
+        : cloud.settings;
       const mergedSettings: CompanionSettings = {
-        ...local.settings,
-        ...cloud.settings,
+        ...baseSettings,
+        conversationMode:
+          baseSettings.conversationMode ||
+          (baseSettings.speechLanguage === 'en-IN' || baseSettings.speechLanguage === 'en-US'
+            ? 'en'
+            : 'ta'),
       };
       const merged: SivamDatabase = ensureWelcomeGreeting({
         ...cloud,
         profile: mergedProfile,
         settings: mergedSettings,
         userPersona: resolvedPersona,
-        pillars:
+        pillars: mergeCorePillars(
           cloud.pillars && cloud.pillars.length > 0
             ? cloud.pillars
             : sameEmailLocal
             ? local.pillars
-            : createBlankCorePillars(),
+            : createBlankCorePillars()
+        ),
         rhythmTasks:
           cloud.rhythmTasks && cloud.rhythmTasks.length > 0
             ? cloud.rhythmTasks
@@ -3998,9 +4533,21 @@ export function App() {
             : [],
         pillarFocuses: sameEmailLocal ? local.pillarFocuses || [] : [],
         nextSteps: sameEmailLocal ? local.nextSteps || [] : [],
+        microLogs:
+          cloud.microLogs && cloud.microLogs.length > 0
+            ? cloud.microLogs
+            : sameEmailLocal
+            ? local.microLogs || []
+            : [],
+        songAffinities: sameEmailLocal ? local.songAffinities || [] : [],
         vaultMeta: cloud.vaultMeta ?? sivamVault.getMeta() ?? null,
       });
       setDb(merged);
+      if (selectedFeelingRef.current === 'auto' && !merged.settings.kidMode?.enabled) {
+        setSelectedMoodMode(
+          getMoodModeForTonePreset(detectToneBalancePreset(merged.settings.personaCalibration))
+        );
+      }
       if (merged.vaultMeta && !cloud.vaultMeta) {
         void saveVaultMetadataCloud(user.uid, merged.vaultMeta);
       }
@@ -5190,6 +5737,24 @@ export function App() {
                 void handleSingCustomTitle(picked.title, picked.language);
               }
             }}
+            onOpenYouTubeMusicPlayer={() => {
+              const userFavs = normalizeUserPersona(dbRef.current.userPersona).favoriteSongs;
+              const defaultQuery =
+                userFavs[0] ||
+                (dbRef.current.settings.conversationMode === 'en'
+                  ? 'Count on Me Bruno Mars'
+                  : 'Kanmani Anbodu Kaadhalan');
+              void handleOpenSpotifyWindow(defaultQuery, 'track', {
+                skipChatMessage: true,
+                provider: 'youtube',
+              });
+            }}
+            onPlayFullSongOnYouTube={(songTitle) => {
+              void handleOpenSpotifyWindow(songTitle, 'track', {
+                skipChatMessage: true,
+                provider: 'youtube',
+              });
+            }}
             onTriggerEmote={triggerAvatarEmote}
             onSpeakShortReaction={handleSpeakShortReaction}
             onGamePresenceChange={handleGamePresenceChange}
@@ -5268,7 +5833,7 @@ export function App() {
           <div className="h-full overflow-y-auto bg-[#F4F2EC] px-4 sm:px-6 lg:px-8 py-6">
             <div className="max-w-6xl mx-auto">
               <MyLifePage
-                language={db.settings.conversationMode || db.settings.speechLanguage || 'auto'}
+                language={db.settings.conversationMode || db.settings.speechLanguage || 'ta'}
                 pillars={db.pillars || DEFAULT_CORE_PILLARS}
                 tasks={db.rhythmTasks || []}
                 anchors={db.dailyAnchors || []}
@@ -5292,6 +5857,9 @@ export function App() {
                 onAddAnchor={handleAddDailyAnchor}
                 onToggleAnchorDate={handleToggleAnchorDate}
                 onDeleteAnchor={handleDeleteDailyAnchor}
+                microLogs={db.microLogs || []}
+                onLogMicroEntry={handleLogMicroEntry}
+                onDeleteMicroEntry={handleDeleteMicroEntry}
                 isPro={effectiveIsPro}
                 onRequireUpgrade={openUpgradeModal}
               />
@@ -5515,7 +6083,7 @@ export function App() {
             void voiceRef.current?.speakText(
               text,
               normalizeVoiceName(db.settings.voiceName),
-              db.settings.speechLanguage || 'auto'
+              db.settings.speechLanguage || 'ta-IN'
             );
           }}
         />
@@ -5595,6 +6163,18 @@ export function App() {
             text: "Welcome to ANBU'DEN Pro! All features are unlocked.",
           });
         }}
+      />
+
+      <SpotifyFloatingWindow
+        session={spotifySession}
+        onClose={() => setSpotifySession(null)}
+        onSearch={(q, k, prov) =>
+          void handleOpenSpotifyWindow(q, k, { skipChatMessage: true, provider: prov })
+        }
+        onNextTrack={handleNextMusicTrack}
+        onPrevTrack={handlePrevMusicTrack}
+        onSelectQueueIndex={handleSelectMusicQueueIndex}
+        comfortSuggestion={topComfortSuggestion}
       />
 
       <OfflineIndicator />

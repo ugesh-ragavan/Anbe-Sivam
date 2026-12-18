@@ -978,6 +978,7 @@ export class HerbaVoiceEngine {
             idToken: liveAuthToken,
             systemInstruction: options.systemInstruction,
             voiceName: options.voiceName || 'Puck',
+            speechLanguage: options.speechLanguage || 'ta-IN',
             isCustomerIntroMode: options.isCustomerIntroMode,
             kidMode: Boolean(options.kidMode),
           })
@@ -1510,7 +1511,7 @@ export class HerbaVoiceEngine {
     this.nextStartTime = 0;
   }
 
-  private startWebSpeechRecognition(speechLanguage = 'auto'): boolean {
+  private startWebSpeechRecognition(speechLanguage = 'ta-IN'): boolean {
     const win = window as unknown as {
       SpeechRecognition?: new () => {
         continuous: boolean;
@@ -1544,7 +1545,7 @@ export class HerbaVoiceEngine {
     const rec = new SpeechRec();
     rec.continuous = true;
     rec.interimResults = this.kidModeActive;
-    rec.lang = speechLanguage && speechLanguage !== 'auto' ? speechLanguage : 'en-IN';
+    rec.lang = speechLanguage && speechLanguage !== 'auto' ? speechLanguage : 'ta-IN';
 
     let fatalError = false;
     let rapidRestarts = 0;
@@ -2253,16 +2254,20 @@ export class HerbaVoiceEngine {
       intro = '',
       lyrics,
       voiceName = 'Puck',
-      language = 'auto',
+      language = 'ta-IN',
       vibe = 'romantic',
+      bpm,
       rate = 1.0,
       kidMode = false,
       onVocalStart,
     } = params;
     const cleanLyrics = String(lyrics || '')
-      .replace(/[*_~`#]+/g, ' ')
+      .replace(/[*_`#]+/g, ' ')
       .replace(/[♪♫🎵🎶]+/g, ' ')
-      .replace(/\s+/g, ' ')
+      .split('\n')
+      .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n')
       .trim();
     if (!cleanLyrics || this.isSpeakerMuted) return false;
 
@@ -2305,7 +2310,7 @@ export class HerbaVoiceEngine {
     try {
       // Synthesize intro + lyrics inside ONE single consistent Anbu voice request (zero voice switch, zero dual audio)
       const cleanIntro = intro.replace(/[*_~`#♪♫🎵🎶]+/g, ' ').replace(/\s+/g, ' ').trim();
-      const combinedText = cleanIntro ? `${cleanIntro} ... ${cleanLyrics}` : cleanLyrics;
+      const combinedText = cleanIntro ? `${cleanIntro}\n${cleanLyrics}` : cleanLyrics;
       const songAudio = await this.fetchNeuralTtsAudio(combinedText, voiceName, language, token, {
         singing: true,
         vibe,
@@ -2313,6 +2318,9 @@ export class HerbaVoiceEngine {
       });
       if (this.speakToken !== token || this.isSpeakerMuted) return false;
 
+      if (!this.isSpeakerMuted) {
+        this.songAccompaniment.start(vibe, bpm);
+      }
       onVocalStart?.();
 
       if (songAudio) {

@@ -16,6 +16,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Wallet,
   Wand2,
   X,
 } from 'lucide-react';
@@ -95,11 +96,6 @@ const PULSE_STYLES: Record<PillarPulse, { bg: string; text: string; dot: string 
 
 const CUSTOM_PILLAR_PRESETS = [
   {
-    name: 'Finance',
-    intention: 'Calm awareness around savings, spending, and future peace of mind.',
-    focusAreas: 'Monthly budget, Savings cushion, Bills clarity',
-  },
-  {
     name: 'Relationships',
     intention: 'Unrushed presence with people who genuinely nourish my heart.',
     focusAreas: 'Family calls, Close friends, Healthy boundaries',
@@ -115,6 +111,11 @@ const CUSTOM_PILLAR_PRESETS = [
     focusAreas: 'Writing, Design, Side experiments',
   },
   {
+    name: 'Learning',
+    intention: 'Curiosity, steady skill building, and exploring new ideas without pressure.',
+    focusAreas: 'Reading, Courses, Practice projects',
+  },
+  {
     name: 'Spirituality',
     intention: 'Grounding in gratitude, stillness, and deeper meaning.',
     focusAreas: 'Gratitude, Stillness, Nature walks',
@@ -124,6 +125,7 @@ const CUSTOM_PILLAR_PRESETS = [
 function getPillarIcon(pillarId: string) {
   if (pillarId === 'career') return <Briefcase className="w-4 h-4" />;
   if (pillarId === 'health') return <HeartPulse className="w-4 h-4" />;
+  if (pillarId === 'finance') return <Wallet className="w-4 h-4" />;
   if (pillarId === 'mind') return <Sparkles className="w-4 h-4" />;
   return <Layers className="w-4 h-4" />;
 }
@@ -352,8 +354,8 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
             Life Pillars
           </h1>
           <p className="text-sm text-sanctuary-muted mt-1 max-w-2xl">
-            Career, Health, and Mind anchor your foundation—add any personal pillar like Finance,
-            Hobbies, or Relationships and Anbu will weave it into your daily rhythm automatically.
+            Career, Health, Finance, and Mind anchor your foundation—add any personal pillar like
+            Hobbies, Learning, or Relationships and Anbu will weave it into your daily rhythm automatically.
           </p>
         </div>
 
@@ -484,7 +486,7 @@ export const LifePillarsPage: React.FC<LifePillarsPageProps> = ({
                 required
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="e.g., Finance, Hobbies, Relationships"
+                placeholder="e.g., Relationships, Hobbies, Creativity"
                 className="w-full rounded-2xl border border-sanctuary-mist bg-white px-3.5 py-2.5 text-sm text-sanctuary-deep placeholder:text-[#8DA3AA] focus:outline-none focus:border-sanctuary-pine"
               />
             </div>
