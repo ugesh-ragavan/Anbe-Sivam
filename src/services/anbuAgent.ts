@@ -277,7 +277,7 @@ export const DEFAULT_PERSONA_CALIBRATION: PersonaCalibration = {
   chiefDirectness: 85,
 };
 
-export type ToneBalancePreset = 'balanced' | 'nurturing' | 'hype' | 'witty';
+export type ToneBalancePreset = 'balanced' | 'nurturing' | 'therapist' | 'hype' | 'witty';
 
 export const TONE_BALANCE_PRESETS: Array<{
   id: ToneBalancePreset;
@@ -298,6 +298,13 @@ export const TONE_BALANCE_PRESETS: Array<{
     calibration: { momWarmth: 92, friendHype: 60, playfulWit: 35, chiefDirectness: 60 },
   },
   {
+    id: 'therapist',
+    label: 'Therapist',
+    description:
+      '50% friend, 50% grounded therapist — listens deeply, helps you settle naturally, and works through things without forced positivity.',
+    calibration: { momWarmth: 84, friendHype: 30, playfulWit: 15, chiefDirectness: 55 },
+  },
+  {
     id: 'hype',
     label: 'Full Hype',
     description: 'High-energy cheerleader friend — loud wins, fast momentum, zero excuses.',
@@ -312,6 +319,7 @@ export const TONE_BALANCE_PRESETS: Array<{
 ];
 
 export function detectToneBalancePreset(calibration: PersonaCalibration): ToneBalancePreset {
+  if (calibration.playfulWit <= 25 && calibration.friendHype <= 45) return 'therapist';
   if (calibration.momWarmth >= 85 && calibration.playfulWit <= 45) return 'nurturing';
   if (calibration.friendHype >= 90) return 'hype';
   if (calibration.playfulWit >= 90) return 'witty';
@@ -538,12 +546,20 @@ export function buildPersonaPreviewSample(
   const metaMap: Record<ToneBalancePreset, { mood: SivamMoodMode; label: string }> = {
     balanced: { mood: 0, label: 'Balanced Best Friend' },
     nurturing: { mood: 1, label: 'Extra Nurturing Care' },
+    therapist: { mood: 1, label: 'Therapist' },
     hype: { mood: 2, label: 'Extra Hype Crew' },
     witty: { mood: 3, label: 'Playful / Witty Banter' },
   };
   const top = metaMap[preset];
 
   if (languageMode === 'ta') {
+    if (preset === 'therapist') {
+      return {
+        moodMode: 1,
+        label: top.label,
+        text: `சொல்லுங்க ${name}, என்ன நடக்குதுன்னு பொறுமையா சொல்லுங்க — நான் முழுசா கேக்குறேன். கட்டாயமா எல்லாம் நல்லாதான் இருக்கும்னு சும்மா சொல்லாம, உங்க மனசை கொஞ்சம் ஆசுவாசப்படுத்திட்டு என்ன பண்ணலாம்னு சேர்ந்து பார்க்கலாம்.`,
+      };
+    }
     if (top.mood === 1) {
       return {
         moodMode: 1,
@@ -573,6 +589,13 @@ export function buildPersonaPreviewSample(
   }
 
   if (languageMode === 'tanglish') {
+    if (preset === 'therapist') {
+      return {
+        moodMode: 1,
+        label: top.label,
+        text: `Hey ${name}, enna nadakkudhu nu slow-aa sollu, naan muzhusa kekkuren. Edhuvum force panni positive-aa pesama, unga mind-a konjam settle pannitu, adutha step-a serndhu paapom.`,
+      };
+    }
     if (top.mood === 1) {
       return {
         moodMode: 1,
@@ -602,6 +625,13 @@ export function buildPersonaPreviewSample(
   }
 
   // English / Auto
+  if (preset === 'therapist') {
+    return {
+      moodMode: 1,
+      label: top.label,
+      text: `Hey ${name}, I’m listening — tell me what’s actually going on. No forced silver linings or rushing to fix it right away; let’s slow the noise down together and sort out what helps next.`,
+    };
+  }
   if (top.mood === 1) {
     return {
       moodMode: 1,

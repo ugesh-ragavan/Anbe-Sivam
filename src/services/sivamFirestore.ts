@@ -14,7 +14,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { firestoreDb, handleFirestoreError, OperationType } from '../firebase';
+import { auth, firestoreDb, handleFirestoreError, OperationType } from '../firebase';
 import { getStoredSivamThemeId } from './sivamThemes';
 import type {
   ActivationCodeRecord,
@@ -1588,6 +1588,7 @@ function mapActivationCodeDoc(d: { id: string; data: () => Record<string, unknow
 }
 
 export async function listActivationCodesCloud(): Promise<ActivationCodeRecord[]> {
+  if (!auth.currentUser) return [];
   const path = 'activationCodes';
   try {
     const q = query(collection(firestoreDb, 'activationCodes'), limit(100));
@@ -1600,6 +1601,7 @@ export async function listActivationCodesCloud(): Promise<ActivationCodeRecord[]
         return b.createdAt.localeCompare(a.createdAt);
       });
   } catch (err) {
+    if (!auth.currentUser) return [];
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
@@ -1611,9 +1613,11 @@ export async function listActivationCodesCloud(): Promise<ActivationCodeRecord[]
 export async function ensureAnbu03AndRevokeLegacyOnceCloud(
   adminUid: string
 ): Promise<ActivationCodeRecord[]> {
+  if (!auth.currentUser || auth.currentUser.uid !== adminUid) return [];
   const path = 'activationCodes';
   try {
     const snap = await getDocs(query(collection(firestoreDb, 'activationCodes'), limit(100)));
+    if (!auth.currentUser || auth.currentUser.uid !== adminUid) return [];
     const hasAnbu03 = snap.docs.some((d) => d.id.toUpperCase() === TRIAL_3DAY_ACTIVATION_CODE);
     if (!hasAnbu03) {
       const batch = writeBatch(firestoreDb);
@@ -1643,6 +1647,7 @@ export async function ensureAnbu03AndRevokeLegacyOnceCloud(
     }
     return await listActivationCodesCloud();
   } catch (err) {
+    if (!auth.currentUser) return [];
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
@@ -1802,6 +1807,7 @@ export async function deleteActivationCodeCloud(code: string): Promise<void> {
  * Admin-only: lists registered user accounts so the Admin can inspect and enable/disable access.
  */
 export async function listAllUsersCloud(): Promise<AdminUserRecord[]> {
+  if (!auth.currentUser) return [];
   const path = 'users';
   try {
     const q = query(collection(firestoreDb, 'users'), limit(200));
@@ -1831,6 +1837,7 @@ export async function listAllUsersCloud(): Promise<AdminUserRecord[]> {
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   } catch (err) {
+    if (!auth.currentUser) return [];
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }

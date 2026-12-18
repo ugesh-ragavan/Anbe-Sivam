@@ -3743,7 +3743,8 @@ export function App() {
 
   const isCurrentUserAdmin = useCallback(() => {
     const user = authUserRef.current;
-    if (!user || !cloudSyncedRef.current) return false;
+    const current = auth.currentUser;
+    if (!user || !current || current.uid !== user.uid || !cloudSyncedRef.current) return false;
     if (isAdminEmail(user.email)) return true;
     const p = dbRef.current.profile;
     const sameEmail = normalizeEmail(p.email) === normalizeEmail(user.email);
@@ -3753,20 +3754,27 @@ export function App() {
   // Firebase Authentication & Activation Gate Subscription
   const handleRefreshActivationCodes = useCallback(async () => {
     const user = authUserRef.current;
-    if (!user || !isCurrentUserAdmin()) return;
+    if (!user || !auth.currentUser || auth.currentUser.uid !== user.uid || !isCurrentUserAdmin()) {
+      return;
+    }
     setCodesLoading(true);
     try {
       const list = await ensureAnbu03AndRevokeLegacyOnceCloud(user.uid);
       setActivationCodes(list);
     } catch (err) {
-      console.error('[SIVAM] failed to list activation codes', err);
+      if (auth.currentUser) {
+        console.error('[SIVAM] failed to list activation codes', err);
+      }
     } finally {
       setCodesLoading(false);
     }
   }, [isCurrentUserAdmin]);
 
   const handleRefreshUsers = useCallback(async () => {
-    if (!isCurrentUserAdmin()) return;
+    const user = authUserRef.current;
+    if (!user || !auth.currentUser || auth.currentUser.uid !== user.uid || !isCurrentUserAdmin()) {
+      return;
+    }
     setUsersLoading(true);
     try {
       const [list, summaries] = await Promise.all([
@@ -3776,7 +3784,9 @@ export function App() {
       setAdminUsers(list);
       setAdminBillingSummaries(summaries);
     } catch (err) {
-      console.error('[SIVAM] failed to list users', err);
+      if (auth.currentUser) {
+        console.error('[SIVAM] failed to list users', err);
+      }
     } finally {
       setUsersLoading(false);
     }
@@ -4005,14 +4015,18 @@ export function App() {
       const effectiveAdmin =
         primaryAdmin ||
         (mergedProfile.role === 'admin' && Boolean(mergedProfile.activated) && !mergedProfile.disabled);
-      if (effectiveAdmin) {
+      if (effectiveAdmin && auth.currentUser?.uid === user.uid) {
         void Promise.all([
           ensureAnbu03AndRevokeLegacyOnceCloud(user.uid).then((codes) => setActivationCodes(codes)),
           listAllUsersCloud().then((users) => setAdminUsers(users)),
           fetchAdminBillingSummaryApi()
             .then((summaries) => setAdminBillingSummaries(summaries))
             .catch(() => undefined),
-        ]).catch((err) => console.error('[SIVAM] initial admin data load failed', err));
+        ]).catch((err) => {
+          if (auth.currentUser) {
+            console.error('[SIVAM] initial admin data load failed', err);
+          }
+        });
       }
     } catch (err) {
       if (err instanceof DuplicateEmailError) {
@@ -4051,6 +4065,7 @@ export function App() {
   useEffect(() => {
     void ensureLocalAuthPersistence();
     const unsub = onAuthStateChanged(auth, async (user) => {
+      authUserRef.current = user;
       setAuthUser(user);
       if (!user) {
         setCloudLoaded(false);
@@ -4385,6 +4400,7 @@ export function App() {
   };
 
   const handleSignOut = async () => {
+    authUserRef.current = null;
     stopLectureMode();
     setGameSession({ active: false, gameId: null });
     voiceRef.current?.stopAll();
@@ -5351,6 +5367,7 @@ export function App() {
               isAdmin={isUserAdmin}
               currentUid={authUser.uid}
               userEmail={authUser.email || db.profile.email}
+              userPhotoUrl={authUser.photoURL || undefined}
               adminUsers={adminUsers}
               adminBillingSummaries={adminBillingSummaries}
               usersLoading={usersLoading}

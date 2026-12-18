@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BellOff,
   Check,
+  ChevronDown,
   Clock,
   Cloud,
   Copy,
@@ -17,6 +18,7 @@ import {
   Mic,
   Palette,
   PauseCircle,
+  Pencil,
   Play,
   PlayCircle,
   Plus,
@@ -50,7 +52,6 @@ import {
   type PersonaCalibration,
   type SivamDatabase,
   type SivamMoodMode,
-  type TrustedContact,
   type UiThemeId,
   type UserBillingSubscription,
   type UserProfile,
@@ -102,6 +103,7 @@ export interface SivamSettingsPageProps {
   isAdmin?: boolean;
   currentUid?: string;
   userEmail?: string;
+  userPhotoUrl?: string;
   adminUsers?: AdminUserRecord[];
   usersLoading?: boolean;
   onRefreshUsers?: () => Promise<void>;
@@ -171,6 +173,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   isAdmin = false,
   currentUid,
   userEmail,
+  userPhotoUrl,
   adminUsers = [],
   usersLoading = false,
   onRefreshUsers,
@@ -312,15 +315,46 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   };
   const [name, setName] = useState(db.profile.name);
   const [savedName, setSavedName] = useState(false);
+  const [editingProfileName, setEditingProfileName] = useState(false);
+  const [dpLoadError, setDpLoadError] = useState(false);
+
+  type SettingsSectionKey =
+    | 'plan'
+    | 'voice'
+    | 'theme'
+    | 'tone'
+    | 'kid'
+    | 'nudges'
+    | 'admin'
+    | 'safety';
+  const [openSections, setOpenSections] = useState<Record<SettingsSectionKey, boolean>>({
+    plan: false,
+    voice: false,
+    theme: false,
+    tone: false,
+    kid: false,
+    nudges: false,
+    admin: false,
+    safety: false,
+  });
+  const toggleSection = (key: SettingsSectionKey) => {
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  useEffect(() => {
+    setDpLoadError(false);
+  }, [userPhotoUrl]);
+
+  useEffect(() => {
+    if (!editingProfileName) {
+      setName(db.profile.name);
+    }
+  }, [db.profile.name, editingProfileName]);
 
   // Live Tone Preview state
   const [previewMood, setPreviewMood] = useState<SivamMoodMode>(0);
   const [previewNonce, setPreviewNonce] = useState(0);
   const [previewText, setPreviewText] = useState<string | null>(null);
-
-  // Trusted Contact inputs
-  const [contactName, setContactName] = useState('');
-  const [contactPhone, setContactPhone] = useState('');
 
   // Admin Access Control state
   const [adminTab, setAdminTab] = useState<'users' | 'keys' | 'maintenance'>('users');
@@ -376,7 +410,6 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     ...(db.settings.checkInSchedule || {}),
   };
 
-  const trustedContacts: TrustedContact[] = db.settings.trustedContacts || [];
   const convMode: ConversationLanguageMode = db.settings.conversationMode || 'auto';
   const micInputMode: MicInputMode = db.settings.micInputMode || 'auto';
   const selectedVoice = resolveEffectiveVoiceName(
@@ -506,32 +539,9 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault();
     await onUpdateProfile({ name: name.trim() || 'Friend' });
+    setEditingProfileName(false);
     setSavedName(true);
     window.setTimeout(() => setSavedName(false), 2000);
-  };
-
-  const handleAddContact = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!contactName.trim() || !contactPhone.trim() || trustedContacts.length >= 2) return;
-    void onUpdateSettings({
-      trustedContacts: [
-        ...trustedContacts,
-        {
-          id: `contact-${Date.now()}`,
-          name: contactName.trim(),
-          relation: 'Trusted Contact',
-          phone: contactPhone.trim(),
-        },
-      ],
-    });
-    setContactName('');
-    setContactPhone('');
-  };
-
-  const handleRemoveContact = (id: string) => {
-    void onUpdateSettings({
-      trustedContacts: trustedContacts.filter((c) => c.id !== id),
-    });
   };
 
   const handleGenerateCode = async (e: React.FormEvent) => {
@@ -827,19 +837,257 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
     }
   };
 
+  const profileEmail = userEmail || db.profile.email || 'Not set';
+  const isPrimaryBootstrapUser = isAdminEmail(profileEmail);
+  const profileDisplayName = (db.profile.name || 'Friend').trim() || 'Friend';
+  const profileInitials = profileDisplayName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join('') || 'A';
+  const convModeLabel =
+    convMode === 'en'
+      ? 'English'
+      : convMode === 'ta'
+      ? 'Tamil'
+      : convMode === 'tanglish'
+      ? 'Tanglish'
+      : 'Auto-Match';
+  const activeAvatarLabel =
+    AVATAR_OPTIONS.find(
+      (o) =>
+        o.id === (db.settings.avatarStyle === 'sivam_3d' ? 'sivam_rive' : db.settings.avatarStyle)
+    )?.label.replace(/\s*\([^)]*\)/, '') || 'Anbu';
+  const activeToneLabel =
+    TONE_BALANCE_PRESETS.find((p) => p.id === activeTone)?.label || 'Balanced';
+  const planSummaryText = effectiveIsPro
+    ? isPromo3DayTrial
+      ? `${promoTrialDays}-Day Trial · ${effectiveSub.promoCode || TRIAL_3DAY_ACTIVATION_CODE}`
+      : effectiveSub.status === 'trialing'
+      ? '7-Day Free Trial'
+      : isAdminProAccess
+      ? 'Pro · Admin'
+      : 'Pro Active'
+    : `Free · ${remainingFreeMsgs} left today`;
+
   return (
-    <div className="space-y-6 pb-12 max-w-3xl mx-auto">
-      <header>
-        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-sanctuary-deep tracking-tight">
+    <div className="space-y-3 pb-12 max-w-3xl mx-auto">
+      <header className="pb-1">
+        <h1 className="font-serif text-3xl font-semibold text-sanctuary-deep tracking-tight">
           Settings
         </h1>
-        <p className="text-sm text-sanctuary-muted mt-1">
-          Tune Anbu’s voice, vibe, check-ins, and account access so it fits your everyday flow.
+        <p className="text-xs sm:text-sm text-sanctuary-muted mt-0.5">
+          Your profile and calm workspace preferences.
         </p>
       </header>
 
-      {/* ── 0. SUBSCRIPTION & PLAN (FREE VS PRO WITH 3-DAY TRIAL COUNTDOWN) ── */}
-      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
+      {/* ── PROFILE DETAILS (ALWAYS VISIBLE) ── */}
+      <div className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            {/* Display Picture */}
+            <div className="relative h-16 w-16 rounded-2xl overflow-hidden border border-sanctuary-border bg-sanctuary-deep text-sanctuary-light flex items-center justify-center shrink-0 shadow-2xs">
+              {userPhotoUrl && !dpLoadError ? (
+                <img
+                  src={userPhotoUrl}
+                  alt={`${profileDisplayName}'s profile picture`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setDpLoadError(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <span className="text-lg font-bold tracking-wide select-none">
+                  {profileInitials}
+                </span>
+              )}
+            </div>
+
+            {/* Name + Badges */}
+            <div className="min-w-0 flex-1">
+              {editingProfileName ? (
+                <form onSubmit={handleSaveName} className="flex items-center gap-2 max-w-sm">
+                  <input
+                    id="sivam-display-name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    maxLength={60}
+                    placeholder="What should Anbu call you?"
+                    autoFocus
+                    className="flex-1 min-w-0 rounded-xl border border-sanctuary-mist bg-sanctuary-paper px-3 py-1.5 text-sm font-medium text-sanctuary-deep focus:outline-none focus:border-sanctuary-deep"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[34px] rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3 py-1.5 text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setName(db.profile.name);
+                      setEditingProfileName(false);
+                    }}
+                    className="min-h-[34px] rounded-xl border border-sanctuary-border bg-white px-2.5 py-1.5 text-xs font-semibold text-sanctuary-muted hover:text-sanctuary-deep cursor-pointer shrink-0"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-lg font-bold text-sanctuary-deep truncate">
+                    {profileDisplayName}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setName(db.profile.name);
+                      setEditingProfileName(true);
+                    }}
+                    aria-label="Edit display name"
+                    className="inline-flex items-center gap-1 rounded-lg border border-sanctuary-border bg-sanctuary-paper hover:bg-sanctuary-tint px-2 py-0.5 text-[11px] font-semibold text-sanctuary-muted hover:text-sanctuary-deep transition cursor-pointer"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>{savedName ? 'Saved' : 'Edit'}</span>
+                  </button>
+                </div>
+              )}
+
+              <p className="text-xs text-sanctuary-muted truncate mt-0.5">{profileEmail}</p>
+
+              <div className="flex items-center gap-1.5 flex-wrap mt-2">
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                    isPrimaryBootstrapUser || isAdmin
+                      ? 'bg-sanctuary-deep text-sanctuary-light'
+                      : 'bg-sanctuary-paper border border-sanctuary-border text-sanctuary-muted'
+                  }`}
+                >
+                  {isPrimaryBootstrapUser
+                    ? 'Primary Admin'
+                    : isAdmin
+                    ? 'Admin'
+                    : 'Member'}
+                </span>
+                {isPrimaryBootstrapUser && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-sanctuary-paper border border-sanctuary-border text-sanctuary-deep">
+                    Bootstrap
+                  </span>
+                )}
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                    effectiveIsPro
+                      ? 'bg-amber-100 text-amber-900 border border-amber-300/80'
+                      : 'bg-sanctuary-paper border border-sanctuary-border text-sanctuary-muted'
+                  }`}
+                >
+                  {effectiveIsPro ? (isPromo3DayTrial ? `${promoTrialDays}-Day Trial` : 'Pro') : 'Free Plan'}
+                </span>
+                {isSignedIn && (
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-lg ${
+                      db.profile.activated || isAdmin
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    }`}
+                  >
+                    {db.profile.activated || isAdmin ? 'Activated' : 'Pending'}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {isSignedIn ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DFC7BE] bg-[#FDF8F5] hover:bg-[#FAF0EC] px-3.5 py-2 text-xs font-semibold text-[#8E4B37] cursor-pointer self-start sm:self-center shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenOptionalSignIn}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint px-3.5 py-2 text-xs font-semibold text-sanctuary-deep cursor-pointer self-start sm:self-center shrink-0"
+            >
+              <Cloud className="w-3.5 h-3.5 text-sanctuary-pine" />
+              <span>Log In</span>
+            </button>
+          )}
+        </div>
+
+        {/* Other Profile Details */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-sanctuary-divider text-xs">
+          <div className="rounded-xl bg-sanctuary-paper/65 border border-sanctuary-border px-3 py-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-subtle">
+              Region
+            </p>
+            <p className="font-semibold text-sanctuary-deep mt-0.5 truncate">
+              {db.profile.countryCode || 'IN'}
+            </p>
+          </div>
+          <div className="rounded-xl bg-sanctuary-paper/65 border border-sanctuary-border px-3 py-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-subtle">
+              Language
+            </p>
+            <p className="font-semibold text-sanctuary-deep mt-0.5 truncate">
+              {convModeLabel}
+            </p>
+          </div>
+          <div className="rounded-xl bg-sanctuary-paper/65 border border-sanctuary-border px-3 py-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-subtle">
+              Access Key
+            </p>
+            <p className="font-mono font-semibold text-sanctuary-deep mt-0.5 truncate">
+              {db.profile.activationCodeUsed || (isPrimaryBootstrapUser ? 'BOOTSTRAP' : 'NONE')}
+            </p>
+          </div>
+          <div className="rounded-xl bg-sanctuary-paper/65 border border-sanctuary-border px-3 py-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-sanctuary-subtle">
+              Companion
+            </p>
+            <p className="font-semibold text-sanctuary-deep mt-0.5 truncate">
+              {activeAvatarLabel} · {selectedVoice}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ── 0. SUBSCRIPTION & PLAN (DROPDOWN) ── */}
+      <section className="rounded-2xl bg-white border border-sanctuary-border overflow-hidden">
+        <button
+          type="button"
+          onClick={() => toggleSection('plan')}
+          aria-expanded={openSections.plan}
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-sanctuary-paper/60 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${
+                effectiveIsPro
+                  ? 'bg-amber-100 text-amber-800 border border-amber-300/60'
+                  : 'bg-sanctuary-paper text-sanctuary-pine border border-sanctuary-border'
+              }`}
+            >
+              <Crown className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-sanctuary-deep">Plan &amp; Billing</p>
+              <p className="text-xs text-sanctuary-muted truncate">{planSummaryText}</p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-sanctuary-muted shrink-0 transition-transform duration-200 ${
+              openSections.plan ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSections.plan && (
+          <div className="px-5 pb-5 pt-2 border-t border-sanctuary-divider space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <div
@@ -1062,12 +1310,38 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             {billingError}
           </p>
         )}
+          </div>
+        )}
       </section>
 
-      {/* ── 1. LANGUAGE, VOICE & COMPANION ── */}
-      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-5">
-        <h2 className="text-base font-bold text-sanctuary-deep">Language &amp; Voice</h2>
+      {/* ── 1. LANGUAGE, VOICE & COMPANION (DROPDOWN) ── */}
+      <section className="rounded-2xl bg-white border border-sanctuary-border overflow-hidden">
+        <button
+          type="button"
+          onClick={() => toggleSection('voice')}
+          aria-expanded={openSections.voice}
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-sanctuary-paper/60 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-8 w-8 rounded-xl bg-sanctuary-paper border border-sanctuary-border text-sanctuary-pine flex items-center justify-center shrink-0">
+              <Volume2 className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-sanctuary-deep">Language &amp; Voice</p>
+              <p className="text-xs text-sanctuary-muted truncate">
+                {convModeLabel} · {activeAvatarLabel} ({selectedVoice})
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-sanctuary-muted shrink-0 transition-transform duration-200 ${
+              openSections.voice ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
 
+        {openSections.voice && (
+          <div className="px-5 pb-5 pt-3 border-t border-sanctuary-divider space-y-5">
         <div className="grid grid-cols-1 md:grid-cols-[164px_1fr] gap-5 items-center">
           {/* Compact Live Companion Avatar Preview */}
           <div className="rounded-2xl bg-gradient-to-b from-sanctuary-deep to-sanctuary-deep-hover p-2.5 flex items-center justify-center h-[174px] overflow-hidden">
@@ -1212,51 +1486,23 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               </div>
             </div>
 
-            {/* Display Name & Spoken Voice Replies */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
-              <form onSubmit={handleSaveName}>
-                <label
-                  htmlFor="sivam-display-name"
-                  className="block text-xs font-semibold text-sanctuary-muted mb-1"
-                >
-                  Display Name
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="sivam-display-name"
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    maxLength={60}
-                    placeholder="What should Anbu call you?"
-                    className="flex-1 min-w-0 rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-sm text-sanctuary-deep"
-                  />
-                  <button
-                    type="submit"
-                    className="min-h-[38px] rounded-2xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
-                  >
-                    {savedName ? <Check className="w-3.5 h-3.5" /> : 'Save'}
-                  </button>
-                </div>
-              </form>
-
-              <label className="flex items-center gap-3 rounded-2xl border border-sanctuary-divider bg-sanctuary-paper/60 px-3.5 py-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={db.settings.speakResponses}
-                  onChange={(e) =>
-                    onUpdateSettings({ speakResponses: e.target.checked })
-                  }
-                  className="h-4 w-4 accent-sanctuary-pine shrink-0"
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-sanctuary-deep">Spoken Voice Replies</p>
-                  <p className="text-[11px] text-sanctuary-subtle truncate">
-                    Read replies aloud with lip-sync
-                  </p>
-                </div>
-              </label>
-            </div>
+            {/* Spoken Voice Replies */}
+            <label className="flex items-center gap-3 rounded-2xl border border-sanctuary-divider bg-sanctuary-paper/60 px-3.5 py-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={db.settings.speakResponses}
+                onChange={(e) =>
+                  onUpdateSettings({ speakResponses: e.target.checked })
+                }
+                className="h-4 w-4 accent-sanctuary-pine shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-sanctuary-deep">Spoken Voice Replies</p>
+                <p className="text-[11px] text-sanctuary-subtle truncate">
+                  Read replies aloud with lip-sync
+                </p>
+              </div>
+            </label>
           </div>
         </div>
 
@@ -1305,25 +1551,45 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             </button>
           </div>
         </div>
+          </div>
+        )}
       </section>
 
-      {/* ── 2. UI THEME PALETTE SELECTOR (DEFAULT + 9 EXTRA THEMES) ── */}
-      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-sanctuary-deep flex items-center gap-2">
-              <Palette className="w-4 h-4 text-sanctuary-pine" />
-              <span>UI Theme</span>
-            </h2>
-            <p className="text-xs text-sanctuary-muted mt-0.5">
-              Active: <span className="font-semibold text-sanctuary-deep">{activeUiTheme.name}</span> · Choose Coastal Calm or any of the 9 custom color palettes.
-            </p>
+      {/* ── 2. UI THEME PALETTE SELECTOR (DROPDOWN + 50% SMALLER CARDS) ── */}
+      <section className="rounded-2xl bg-white border border-sanctuary-border overflow-hidden">
+        <button
+          type="button"
+          onClick={() => toggleSection('theme')}
+          aria-expanded={openSections.theme}
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-sanctuary-paper/60 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-8 w-8 rounded-xl bg-sanctuary-paper border border-sanctuary-border text-sanctuary-pine flex items-center justify-center shrink-0">
+              <Palette className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-sanctuary-deep">UI Theme</p>
+              <p className="text-xs text-sanctuary-muted truncate">{activeUiTheme.name}</p>
+            </div>
           </div>
+          <ChevronDown
+            className={`w-4 h-4 text-sanctuary-muted shrink-0 transition-transform duration-200 ${
+              openSections.theme ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSections.theme && (
+          <div className="px-5 pb-5 pt-3 border-t border-sanctuary-divider space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-sanctuary-muted">
+            Active: <span className="font-semibold text-sanctuary-deep">{activeUiTheme.name}</span> · Choose Coastal Calm or any of the 9 custom color palettes.
+          </p>
           {activeUiThemeId !== DEFAULT_UI_THEME_ID && (
             <button
               type="button"
               onClick={() => handleSelectUiTheme(DEFAULT_UI_THEME_ID)}
-              className="rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-3 py-1.5 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+              className="rounded-xl border border-sanctuary-mist bg-sanctuary-paper hover:bg-sanctuary-tint text-sanctuary-deep px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
             >
               Reset to Default
             </button>
@@ -1333,7 +1599,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
         <div
           role="radiogroup"
           aria-label="UI Theme"
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3"
+          className="grid grid-cols-3 sm:grid-cols-5 gap-2"
         >
           {SIVAM_THEMES.map((theme) => {
             const selected = activeUiThemeId === theme.id;
@@ -1344,44 +1610,38 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 role="radio"
                 aria-checked={selected}
                 onClick={() => handleSelectUiTheme(theme.id)}
-                className={`group text-left rounded-2xl p-2 transition cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sanctuary-deep ${
+                className={`group text-left rounded-xl p-1.5 transition cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sanctuary-deep ${
                   selected
-                    ? 'bg-sanctuary-tint ring-2 ring-sanctuary-deep shadow-sm'
+                    ? 'bg-sanctuary-tint ring-2 ring-sanctuary-deep shadow-xs'
                     : 'bg-sanctuary-paper/70 hover:bg-sanctuary-tint/70 border border-sanctuary-border'
                 }`}
               >
-                {/* 4-Band Color Swatch Card */}
-                <div className="rounded-xl overflow-hidden shadow-xs border border-black/8">
+                {/* Compact 50%-smaller 4-Band Color Swatch Card */}
+                <div className="rounded-lg overflow-hidden shadow-2xs border border-black/8">
                   <div className="flex flex-col">
                     {theme.swatches.map((hex, idx) => (
                       <span
                         key={`${theme.id}-${idx}`}
-                        className="block h-3.5 w-full"
+                        className="block h-1.5 w-full"
                         style={{ backgroundColor: hex }}
                       />
                     ))}
                   </div>
-                  {/* Bottom Gradient Pill Bar */}
-                  <div className="bg-white/95 px-2.5 py-2 flex items-center justify-center">
+                  <div className="bg-white/95 px-1.5 py-1 flex items-center justify-center">
                     <span
-                      className="block h-3.5 w-full max-w-[74%] rounded-full shadow-inner border border-black/5"
+                      className="block h-1.5 w-full max-w-[70%] rounded-full shadow-inner border border-black/5"
                       style={{ background: theme.pillGradient }}
                     />
                   </div>
                 </div>
 
-                <div className="mt-2 px-0.5 flex items-center justify-between gap-1">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-sanctuary-deep truncate">
-                      {theme.name}
-                    </p>
-                    <p className="text-[10px] text-sanctuary-subtle truncate">
-                      {theme.isDefault ? 'Default' : theme.tagline}
-                    </p>
-                  </div>
+                <div className="mt-1 px-0.5 flex items-center justify-between gap-1">
+                  <p className="text-[11px] font-semibold text-sanctuary-deep truncate leading-tight">
+                    {theme.name}
+                  </p>
                   {selected && (
-                    <span className="h-5 w-5 rounded-full bg-sanctuary-deep text-sanctuary-light flex items-center justify-center shrink-0">
-                      <Check className="w-3 h-3" />
+                    <span className="h-3.5 w-3.5 rounded-full bg-sanctuary-deep text-sanctuary-light flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5" />
                     </span>
                   )}
                 </div>
@@ -1389,17 +1649,40 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             );
           })}
         </div>
+          </div>
+        )}
       </section>
 
-      {/* ── 3. TONE BALANCE (4-OPTION STYLE SELECTOR) ── */}
-      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-sanctuary-deep">Tone Balance</h2>
-            <p className="text-xs text-sanctuary-muted mt-0.5">
-              Pick Anbu’s everyday energy — it naturally adapts to your mood.
-            </p>
+      {/* ── 3. TONE BALANCE (DROPDOWN) ── */}
+      <section className="rounded-2xl bg-white border border-sanctuary-border overflow-hidden">
+        <button
+          type="button"
+          onClick={() => toggleSection('tone')}
+          aria-expanded={openSections.tone}
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-sanctuary-paper/60 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-8 w-8 rounded-xl bg-sanctuary-paper border border-sanctuary-border text-sanctuary-pine flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-sanctuary-deep">Tone Balance</p>
+              <p className="text-xs text-sanctuary-muted truncate">{activeToneLabel}</p>
+            </div>
           </div>
+          <ChevronDown
+            className={`w-4 h-4 text-sanctuary-muted shrink-0 transition-transform duration-200 ${
+              openSections.tone ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSections.tone && (
+          <div className="px-5 pb-5 pt-3 border-t border-sanctuary-divider space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-xs text-sanctuary-muted">
+            Pick Anbu’s everyday energy — it naturally adapts to your mood.
+          </p>
           <button
             type="button"
             onClick={handlePreviewTone}
@@ -1418,7 +1701,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 key={preset.id}
                 type="button"
                 onClick={() => handleSelectTone(preset.id)}
-                className={`text-left rounded-2xl border p-4 transition cursor-pointer ${
+                className={`text-left rounded-2xl border p-4 transition cursor-pointer sm:last:col-span-2 ${
                   selected
                     ? 'border-sanctuary-deep bg-sanctuary-tint'
                     : 'border-sanctuary-border bg-sanctuary-paper/50 hover:bg-sanctuary-paper'
@@ -1441,10 +1724,55 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             “{previewText}”
           </p>
         )}
+          </div>
+        )}
       </section>
 
-      {/* ── 3B. KID MODE (PLAYFUL CHILD COMPANION + PARENT MISSION HELPER) ── */}
-      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-5">
+      {/* ── 3B. KID MODE (DROPDOWN) ── */}
+      <section className="rounded-2xl bg-white border border-sanctuary-border overflow-hidden">
+        <button
+          type="button"
+          onClick={() => toggleSection('kid')}
+          aria-expanded={openSections.kid}
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-sanctuary-paper/60 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition ${
+                effectiveIsPro && kidMode.enabled
+                  ? 'bg-amber-100 text-amber-800 border border-amber-300/60'
+                  : 'bg-sanctuary-paper border border-sanctuary-border text-sanctuary-pine'
+              }`}
+            >
+              <Smile className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <p className="text-sm font-bold text-sanctuary-deep">Kid Mode</p>
+                {!effectiveIsPro && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-900">
+                    Pro
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-sanctuary-muted truncate">
+                {effectiveIsPro && kidMode.enabled
+                  ? `Active${kidMode.childName ? ` · ${kidMode.childName}` : ''}`
+                  : !effectiveIsPro
+                  ? 'Pro feature · Playful child companion'
+                  : 'Off'}
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-sanctuary-muted shrink-0 transition-transform duration-200 ${
+              openSections.kid ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSections.kid && (
+          <div className="px-5 pb-5 pt-3 border-t border-sanctuary-divider space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <div
@@ -1744,14 +2072,45 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
           }}
           onCancel={() => setExitGateOpen(false)}
         />
+          </div>
+        )}
       </section>
 
-      {/* ── 4. CHECK-IN NUDGES & QUIET MODE ── */}
-      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-4">
+      {/* ── 4. CHECK-IN NUDGES & QUIET MODE (DROPDOWN) ── */}
+      <section className="rounded-2xl bg-white border border-sanctuary-border overflow-hidden">
+        <button
+          type="button"
+          onClick={() => toggleSection('nudges')}
+          aria-expanded={openSections.nudges}
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-sanctuary-paper/60 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-8 w-8 rounded-xl bg-sanctuary-paper border border-sanctuary-border text-sanctuary-pine flex items-center justify-center shrink-0">
+              <BellOff className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-sanctuary-deep">Check-In Nudges</p>
+              <p className="text-xs text-sanctuary-muted truncate">
+                {schedule.pausedAll
+                  ? 'Quiet Mode On'
+                  : `${[schedule.morningEnabled && 'Morning', schedule.eveningEnabled && 'Evening']
+                      .filter(Boolean)
+                      .join(' & ') || 'Off'}`}
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-sanctuary-muted shrink-0 transition-transform duration-200 ${
+              openSections.nudges ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSections.nudges && (
+          <div className="px-5 pb-5 pt-3 border-t border-sanctuary-divider space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-sanctuary-deep">Check-In Nudges</h2>
-            <p className="text-xs text-sanctuary-muted mt-0.5">
+            <p className="text-xs text-sanctuary-muted">
               Friendly pings to start and wrap up your day — pause anytime with Quiet Mode.
             </p>
           </div>
@@ -1820,11 +2179,41 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             />
           </div>
         </div>
+          </div>
+        )}
       </section>
 
-      {/* ── 4. ADMIN ACCESS CONTROL (VISIBLE ONLY TO ADMIN) ── */}
+      {/* ── 4. ADMIN ACCESS CONTROL (DROPDOWN, VISIBLE ONLY TO ADMIN) ── */}
       {isAdmin && (
-        <section className="rounded-3xl bg-white border border-sanctuary-mist p-5 sm:p-6 space-y-5">
+        <section className="rounded-2xl bg-white border border-sanctuary-mist overflow-hidden">
+          <button
+            type="button"
+            onClick={() => toggleSection('admin')}
+            aria-expanded={openSections.admin}
+            className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-sanctuary-paper/60 transition cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-sanctuary-deep text-sanctuary-light flex items-center justify-center shrink-0">
+                <Shield className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-sanctuary-deep">Admin Access Control</p>
+                <p className="text-xs text-sanctuary-muted truncate">
+                  {totalUsersCount} {totalUsersCount === 1 ? 'user' : 'users'} ·{' '}
+                  {activationCodes.length} {activationCodes.length === 1 ? 'key' : 'keys'}
+                  {maintenanceMode?.enabled ? ' · 404 Live' : ''}
+                </p>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-4 h-4 text-sanctuary-muted shrink-0 transition-transform duration-200 ${
+                openSections.admin ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {openSections.admin && (
+            <div className="px-5 pb-5 pt-3 border-t border-sanctuary-divider space-y-5">
           {/* Header Row */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-sanctuary-divider">
             <div className="flex items-start gap-3">
@@ -2679,18 +3068,53 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               </div>
             </div>
           )}
+            </div>
+          )}
         </section>
       )}
 
-      {/* ── 5. SAFETY, ACCOUNT & PRIVACY ── */}
-      <section className="rounded-3xl bg-white border border-sanctuary-border p-5 sm:p-6 space-y-5">
+      {/* ── 5. SAFETY, ACCOUNT & PRIVACY (DROPDOWN, WITHOUT TRUSTED CONTACT) ── */}
+      <section className="rounded-2xl bg-white border border-sanctuary-border overflow-hidden">
+        <button
+          type="button"
+          onClick={() => toggleSection('safety')}
+          aria-expanded={openSections.safety}
+          className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-sanctuary-paper/60 transition cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-8 w-8 rounded-xl bg-sanctuary-paper border border-sanctuary-border text-sanctuary-pine flex items-center justify-center shrink-0">
+              <Lock className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-sanctuary-deep">Safety &amp; Privacy</p>
+              <p className="text-xs text-sanctuary-muted truncate">
+                {db.settings.memoryEnabled ? 'Memory On' : 'Memory Off'} ·{' '}
+                {!vaultUnlocked
+                  ? 'Vault Locked'
+                  : vaultMode === 'passphrase'
+                  ? 'Passphrase Protected'
+                  : 'Auto Encrypted'}
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`w-4 h-4 text-sanctuary-muted shrink-0 transition-transform duration-200 ${
+              openSections.safety ? 'rotate-180' : ''
+            }`}
+          />
+        </button>
+
+        {openSections.safety && (
+          <div className="px-5 pb-5 pt-3 border-t border-sanctuary-divider space-y-5">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-bold text-sanctuary-deep">Safety &amp; Privacy</h2>
+          <p className="text-xs text-sanctuary-muted">
+            Privacy vault, cloud sync, backups, and support notices.
+          </p>
           {onOpenCrisisSupport && (
             <button
               type="button"
               onClick={onOpenCrisisSupport}
-              className="text-xs font-semibold text-sanctuary-amber-dark hover:underline cursor-pointer"
+              className="text-xs font-semibold text-sanctuary-amber-dark hover:underline cursor-pointer shrink-0"
             >
               Open 24/7 Support Card
             </button>
@@ -2703,70 +3127,6 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
           <p className="text-xs text-sanctuary-muted leading-relaxed">
             <strong className="font-semibold text-sanctuary-deep">Companion Notice:</strong> {"ANBU'DEN"} is an AI companion for everyday motivation, reflection, and daily rhythm — not a licensed therapist, doctor, or emergency service.
           </p>
-        </div>
-
-        {/* Trusted Contact */}
-        <div className="space-y-3">
-          <div>
-            <p className="text-sm font-semibold text-sanctuary-deep">Trusted Contact</p>
-            <p className="text-xs text-sanctuary-subtle">
-              Shown immediately with a quick call button if a crisis check-in is ever triggered.
-            </p>
-          </div>
-
-          {trustedContacts.length > 0 && (
-            <ul className="divide-y divide-sanctuary-divider">
-              {trustedContacts.map((c) => (
-                <li key={c.id} className="py-2.5 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-semibold text-sanctuary-deep">{c.name}</p>
-                    <a
-                      href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}
-                      className="text-xs text-sanctuary-pine font-medium hover:underline tabular-nums"
-                    >
-                      {c.phone}
-                    </a>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveContact(c.id)}
-                    aria-label="Remove trusted contact"
-                    className="p-1.5 text-sanctuary-subtle hover:text-sanctuary-amber-dark cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {trustedContacts.length < 2 && (
-            <form onSubmit={handleAddContact} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-              <input
-                type="text"
-                required
-                value={contactName}
-                onChange={(e) => setContactName(e.target.value)}
-                placeholder="Name (e.g., Amma, Best Friend)"
-                className="sm:col-span-5 rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-xs text-sanctuary-deep"
-              />
-              <input
-                type="tel"
-                required
-                value={contactPhone}
-                onChange={(e) => setContactPhone(e.target.value)}
-                placeholder="Phone number"
-                className="sm:col-span-5 rounded-2xl border border-sanctuary-mist bg-sanctuary-paper px-3.5 py-2 text-xs text-sanctuary-deep"
-              />
-              <button
-                type="submit"
-                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 rounded-2xl bg-sanctuary-deep text-sanctuary-light text-xs font-semibold cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add</span>
-              </button>
-            </form>
-          )}
         </div>
 
         {/* Account & Access */}
@@ -3110,6 +3470,8 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             </div>
           )}
         </div>
+          </div>
+        )}
       </section>
     </div>
   );
