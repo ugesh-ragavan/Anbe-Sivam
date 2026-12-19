@@ -2,6 +2,7 @@ import type {
   CheckInSchedule,
   CompanionSettings,
   DailyAnchor,
+  DailyTrackerEntry,
   LifePillar,
   MicroLogEntry,
   PersonaCalibration,
@@ -58,6 +59,7 @@ interface SensitiveLocalSlice {
   resilienceReceipts: SivamDatabase['resilienceReceipts'];
   pillarFocuses: SivamDatabase['pillarFocuses'];
   microLogs: MicroLogEntry[];
+  dailyTrackers: Record<string, DailyTrackerEntry>;
   songAffinities: SongMoodAffinity[];
   messages: SivamDatabase['messages'];
 }
@@ -75,6 +77,8 @@ export const USER_PERSONA_SECTIONS: UserPersonaSection[] = [
   'strengths',
   'growthEdges',
   'values',
+  'keyPeople',
+  'recentContext',
 ];
 
 export function createEmptyUserPersona(): UserPersonaFile {
@@ -92,31 +96,53 @@ export function createEmptyUserPersona(): UserPersonaFile {
     strengths: [],
     growthEdges: [],
     values: [],
+    health: {
+      sleepRhythm: '',
+      waterTarget: '',
+      dietaryPrefs: '',
+      energyPatterns: '',
+    },
+    tastes: {
+      foods: [],
+      music: [],
+      movies: [],
+      hobbies: [],
+      commStyle: '',
+      petPeeves: [],
+    },
+    keyPeople: [],
+    recentContext: [],
     updatedAt: '',
   };
 }
 
-function sanitizePersonaList(raw: unknown): string[] {
+function sanitizePersonaList(raw: unknown, maxItems = 12, maxLen = 180): string[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of raw) {
-    const clean = String(item ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    const clean = String(item ?? '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
     if (!clean) continue;
     const key = clean.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(clean);
-    if (out.length >= 12) break;
+    if (out.length >= maxItems) break;
   }
   return out;
+}
+
+function sanitizeShortField(raw: unknown, maxLen = 120): string {
+  return typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, maxLen) : '';
 }
 
 export function normalizeUserPersona(raw?: Partial<UserPersonaFile> | null): UserPersonaFile {
   const base = createEmptyUserPersona();
   if (!raw || typeof raw !== 'object') return base;
+  const rawHealth = (raw.health && typeof raw.health === 'object' ? raw.health : {}) as Record<string, unknown>;
+  const rawTastes = (raw.tastes && typeof raw.tastes === 'object' ? raw.tastes : {}) as Record<string, unknown>;
   return {
-    summary: typeof raw.summary === 'string' ? raw.summary.replace(/\s+/g, ' ').trim().slice(0, 320) : '',
+    summary: sanitizeShortField(raw.summary, 280),
     likes: sanitizePersonaList(raw.likes),
     dislikes: sanitizePersonaList(raw.dislikes),
     dreams: sanitizePersonaList(raw.dreams),
@@ -124,11 +150,27 @@ export function normalizeUserPersona(raw?: Partial<UserPersonaFile> | null): Use
     situation: sanitizePersonaList(raw.situation),
     lifestyle: sanitizePersonaList(raw.lifestyle),
     career: sanitizePersonaList(raw.career),
-    goals: sanitizePersonaList(raw.goals),
+    goals: sanitizePersonaList(raw.goals, 8, 120),
     insecurities: sanitizePersonaList(raw.insecurities),
     strengths: sanitizePersonaList(raw.strengths),
     growthEdges: sanitizePersonaList(raw.growthEdges),
     values: sanitizePersonaList(raw.values),
+    health: {
+      sleepRhythm: sanitizeShortField(rawHealth.sleepRhythm, 120),
+      waterTarget: sanitizeShortField(rawHealth.waterTarget, 80),
+      dietaryPrefs: sanitizeShortField(rawHealth.dietaryPrefs, 120),
+      energyPatterns: sanitizeShortField(rawHealth.energyPatterns, 120),
+    },
+    tastes: {
+      foods: sanitizePersonaList(rawTastes.foods, 8, 80),
+      music: sanitizePersonaList(rawTastes.music, 8, 80),
+      movies: sanitizePersonaList(rawTastes.movies, 8, 80),
+      hobbies: sanitizePersonaList(rawTastes.hobbies, 8, 80),
+      commStyle: sanitizeShortField(rawTastes.commStyle, 100),
+      petPeeves: sanitizePersonaList(rawTastes.petPeeves, 8, 80),
+    },
+    keyPeople: sanitizePersonaList(raw.keyPeople, 6, 100),
+    recentContext: sanitizePersonaList(raw.recentContext, 5, 140),
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt.slice(0, 40) : '',
   };
 }
@@ -136,7 +178,25 @@ export function normalizeUserPersona(raw?: Partial<UserPersonaFile> | null): Use
 export function hasUserPersonaContent(persona?: UserPersonaFile | null): boolean {
   if (!persona) return false;
   if (persona.summary.trim()) return true;
-  return USER_PERSONA_SECTIONS.some((sec) => persona[sec].length > 0);
+  if (USER_PERSONA_SECTIONS.some((sec) => (persona[sec] || []).length > 0)) return true;
+  if (persona.health) {
+    const h = persona.health;
+    if (h.sleepRhythm || h.waterTarget || h.dietaryPrefs || h.energyPatterns) return true;
+  }
+  if (persona.tastes) {
+    const t = persona.tastes;
+    if (
+      t.commStyle ||
+      t.foods.length > 0 ||
+      t.music.length > 0 ||
+      t.movies.length > 0 ||
+      t.hobbies.length > 0 ||
+      t.petPeeves.length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function mergeCorePillars(existing?: LifePillar[]): LifePillar[] {
@@ -196,6 +256,7 @@ function buildDefaultWorkspace(): SivamDatabase {
   fallback.resilienceReceipts = INITIAL_RESILIENCE_RECEIPTS;
   fallback.pillarFocuses = [];
   fallback.microLogs = [];
+  fallback.dailyTrackers = {};
   fallback.songAffinities = [];
   fallback.userPersona = createEmptyUserPersona();
   fallback.vaultMeta = null;
@@ -305,6 +366,10 @@ function normalizeParsedDb(parsed: Partial<SivamDatabase>, fallback: SivamDataba
     resilienceReceipts: receipts,
     pillarFocuses: legacyFocuses,
     microLogs: Array.isArray(parsed.microLogs) ? parsed.microLogs : [],
+    dailyTrackers:
+      parsed.dailyTrackers && typeof parsed.dailyTrackers === 'object' && !Array.isArray(parsed.dailyTrackers)
+        ? parsed.dailyTrackers
+        : {},
     songAffinities: Array.isArray(parsed.songAffinities) ? parsed.songAffinities : [],
     vaultMeta: parsed.vaultMeta ?? null,
     messages: Array.isArray(parsed.messages) ? parsed.messages.slice(-80) : [],
@@ -336,6 +401,7 @@ export function loadLocalSivamWorkspace(): SivamDatabase {
           journalEntries: [],
           moodCheckIns: [],
           microLogs: [],
+          dailyTrackers: {},
           songAffinities: [],
           messages: [],
         },
@@ -431,6 +497,7 @@ function buildSanitizedSensitiveSlice(db: SivamDatabase): SensitiveLocalSlice {
     resilienceReceipts: Array.isArray(db.resilienceReceipts) ? db.resilienceReceipts : [],
     pillarFocuses: Array.isArray(db.pillarFocuses) ? db.pillarFocuses : [],
     microLogs: Array.isArray(db.microLogs) ? db.microLogs : [],
+    dailyTrackers: db.dailyTrackers && typeof db.dailyTrackers === 'object' ? db.dailyTrackers : {},
     songAffinities: Array.isArray(db.songAffinities) ? db.songAffinities : [],
     messages: Array.isArray(db.messages)
       ? db.messages.slice(-80).map((m) => {
@@ -525,6 +592,7 @@ export function clearLocalSivamEntries(current: SivamDatabase): SivamDatabase {
     resilienceReceipts: [],
     pillarFocuses: [],
     microLogs: [],
+    dailyTrackers: {},
     songAffinities: [],
     messages: [],
   };

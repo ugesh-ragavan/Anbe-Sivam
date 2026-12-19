@@ -138,7 +138,14 @@ export type ExerciseCategory =
   | 'sleep'
   | 'small_step';
 
-export type MemoryCategory = 'preference' | 'boundary' | 'coping' | 'context';
+export type MemoryCategory =
+  | 'preference'
+  | 'goal'
+  | 'health'
+  | 'taste'
+  | 'context'
+  | 'boundary'
+  | 'coping';
 
 export type CountryCode =
   | 'IN'
@@ -476,6 +483,22 @@ export interface MicroLogEntry {
   createdAt: string;
 }
 
+export interface DailyTrackerEntry {
+  loggedDate: string; // YYYY-MM-DD
+  sleepTime: string; // e.g. "23:15" or ""
+  wakeTime: string; // e.g. "07:00" or ""
+  waterLiters: number; // e.g. 2.25
+  meals: string[];
+  exercise: string;
+  updatedAt: string;
+}
+
+export interface DailyTrackerStreaks {
+  hydration: number;
+  sleep: number;
+  quests: number;
+}
+
 export interface MusicQueueTrack {
   videoId: string;
   title: string;
@@ -509,13 +532,25 @@ export interface AgenticActionNotice {
     | 'star_day'
     | 'hard_lesson'
     | 'mood'
-    | 'micro_log';
+    | 'micro_log'
+    | 'setting'
+    | 'tracker'
+    | 'navigation';
   taskId: string;
   taskTitle: string;
   flow?: RhythmFlow;
   pillar?: string;
-  targetPage: 'life' | 'rhythm' | 'pillars' | 'journal' | 'progress';
+  targetPage: NavPage;
   undone?: boolean;
+  undoSettingsPatch?: Partial<CompanionSettings>;
+  undoTrackerSnapshot?: {
+    loggedDate: string;
+    previous: DailyTrackerEntry | null;
+  };
+  undoPreviousPage?: NavPage;
+  undoPersonaSnapshot?: UserPersonaFile;
+  undoPreviousMemory?: MemoryItem | null;
+  source?: 'persona' | 'memory';
 }
 
 export interface ChatImageAttachment {
@@ -585,6 +620,22 @@ export interface NextStepSuggestion {
   updatedAt?: string;
 }
 
+export interface UserPersonaHealth {
+  sleepRhythm: string;
+  waterTarget: string;
+  dietaryPrefs: string;
+  energyPatterns: string;
+}
+
+export interface UserPersonaTastes {
+  foods: string[];
+  music: string[];
+  movies: string[];
+  hobbies: string[];
+  commStyle: string;
+  petPeeves: string[];
+}
+
 export type UserPersonaSection =
   | 'likes'
   | 'dislikes'
@@ -597,10 +648,17 @@ export type UserPersonaSection =
   | 'insecurities'
   | 'strengths'
   | 'growthEdges'
-  | 'values';
+  | 'values'
+  | 'keyPeople'
+  | 'recentContext';
 
 export interface UserPersonaFile {
   summary: string;
+  goals: string[];
+  health: UserPersonaHealth;
+  tastes: UserPersonaTastes;
+  keyPeople: string[];
+  recentContext: string[];
   likes: string[];
   dislikes: string[];
   dreams: string[];
@@ -608,12 +666,36 @@ export interface UserPersonaFile {
   situation: string[];
   lifestyle: string[];
   career: string[];
-  goals: string[];
   insecurities: string[];
   strengths: string[];
   growthEdges: string[];
   values: string[];
   updatedAt: string;
+}
+
+export interface LearnPersonaDiffPatch {
+  hasChanges: boolean;
+  learnedLabel?: string;
+  personaPatch?: {
+    summary?: string;
+    goalsAdd?: string[];
+    goalsRemove?: string[];
+    health?: Partial<UserPersonaHealth>;
+    tastes?: {
+      foodsAdd?: string[];
+      musicAdd?: string[];
+      moviesAdd?: string[];
+      hobbiesAdd?: string[];
+      commStyle?: string;
+      petPeevesAdd?: string[];
+    };
+    keyPeopleAdd?: string[];
+    recentContextAdd?: string[];
+  };
+  memories?: Array<{
+    text: string;
+    category: MemoryCategory;
+  }>;
 }
 
 export interface SivamDatabase {
@@ -631,6 +713,7 @@ export interface SivamDatabase {
   resilienceReceipts?: ResilienceReceipt[];
   pillarFocuses?: PillarFocusItem[];
   microLogs?: MicroLogEntry[];
+  dailyTrackers?: Record<string, DailyTrackerEntry>;
   songAffinities?: SongMoodAffinity[];
   vaultMeta?: VaultMetadata | null;
   messages: TranscriptEntry[];

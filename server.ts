@@ -781,6 +781,7 @@ function buildHardenedSystemInstruction(
     '- STRICTLY FORBIDDEN TO SWITCH LANGUAGES: NEVER switch into, guess, or reply in ANY 3rd language even when audio has background noise, unclear accents, or mixed words. Treat unclear audio strictly as Tamil or English.',
     '- If input is completely unclear, ask the user warmly in Tamil or English to repeat it in Tamil or English.',
     '- Only translate a brief word or phrase if the user EXPLICITLY asks to translate something, then return immediately to the locked language.',
+    '- TAMIL QUALITY & REAL-WORDS RULE (CRITICAL): When replying in Tamil (தமிழ்), use ONLY real, everyday, commonly spoken Tamil Nadu words that a close friend in Chennai or Coimbatore would genuinely say. NEVER invent, blend, distort, or guess pseudo-Tamil words or malformed vowel endings (உயிர்மெய் எழுத்துக்கள்). Keep sentences short and natural. If a modern everyday term (e.g., app, coffee, workout, tracker, reminder, streak, settings, playlist, focus, meeting, email) feels unnatural translated, write the familiar word cleanly instead of making up a meaningless Tamil word.',
   ].join('\n');
 
   const clockSection = [
@@ -968,7 +969,7 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
         memory_type: {
           type: Type.STRING,
-          description: 'Optional when category="memory": preference, boundary, coping, or context.',
+          description: 'Optional when category="memory": preference, goal, health, taste, context, boundary, or coping.',
         },
       },
       required: ['category', 'content', 'pillar'],
@@ -1146,14 +1147,42 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'update_companion_settings',
     description:
-      'Update user preferences hands-free: speech language, avatar style, spoken replies on/off, or memory enabled on/off.',
+      'Update ANY user or companion setting hands-free by voice or chat: conversation language mode ("en", "ta", "tanglish", "auto"), speech language, Kid Mode on/off, spoken voice replies on/off, Tone Balance preset ("balanced", "nurturing", "therapist", "hype", "witty"), Quiet Mode on/off, Mic Input Mode ("auto" or "tv_safe"), avatar style, voice character, UI theme, or memory enabled on/off.',
     parameters: {
       type: Type.OBJECT,
       properties: {
+        conversation_mode: {
+          type: Type.STRING,
+          description: 'Conversation language mode: "en" (English), "ta" (Tamil), "tanglish", or "auto".',
+        },
         speech_language: { type: Type.STRING, description: 'auto, ta-IN, en-IN, or en-US.' },
+        kid_mode_enabled: {
+          type: Type.BOOLEAN,
+          description: 'Toggle Kid Mode on (true) or off (false).',
+        },
+        tone_preset: {
+          type: Type.STRING,
+          description: 'Tone Balance preset: "balanced", "nurturing", "therapist", "hype", or "witty".',
+        },
+        quiet_mode: {
+          type: Type.BOOLEAN,
+          description: 'Toggle Quiet Mode (pause proactive check-in nudges / enable quiet hours) on or off.',
+        },
+        mic_input_mode: {
+          type: Type.STRING,
+          description: 'Microphone input mode: "auto" or "tv_safe" (ignore background TV/media chatter).',
+        },
+        voice_name: {
+          type: Type.STRING,
+          description: 'Voice option ID: Puck (Arun), Charon (Bala), Zephyr (Selvi), Kore (Suba), Aoede (Sree), or Robot.',
+        },
         avatar_style: {
           type: Type.STRING,
-          description: 'sivam_rive, sivam_curly, minimal_boy, handsome_boy, cute_robot, or holo_blob.',
+          description: 'sivam_rive, sivam_curly, sivam_anu, sivam_lux, sivam_bob, minimal_boy, handsome_boy, cute_robot, or holo_blob.',
+        },
+        ui_theme: {
+          type: Type.STRING,
+          description: 'UI theme ID such as coastal_calm, twilight_lavender, matcha_cream, midnight_ember, sunset_coast, etc.',
         },
         speak_responses: { type: Type.BOOLEAN },
         memory_enabled: { type: Type.BOOLEAN },
@@ -1163,24 +1192,24 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
   {
     name: 'update_user_persona',
     description:
-      'Silently update the user\'s living user_persona file whenever they naturally share genuine context about their likes, dislikes, goals, dreams, favorite songs, current life situation, lifestyle/habits, career/work, insecurities/fears, strengths, growth edges/blind spots, or core values. Never announce this tool call or turn conversation into a Q&A.',
+      'Silently update the user\'s living userPersona/profile whenever they naturally share genuine context about their likes, dislikes, goals, dreams, favorite songs, keyPeople (family/friends/colleagues), recentContext highlights, lifestyle/habits, career/work, insecurities/fears, strengths, growth edges, or core values. Never announce this tool call or turn conversation into a Q&A.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         section: {
           type: Type.STRING,
           description:
-            'Persona section to update: likes, dislikes, dreams, favoriteSongs, goals, situation, lifestyle, career, insecurities, strengths, growthEdges, or values.',
+            'Persona section to update: likes, dislikes, dreams, favoriteSongs, goals, keyPeople, recentContext, situation, lifestyle, career, insecurities, strengths, growthEdges, or values.',
         },
         insight: {
           type: Type.STRING,
           description:
-            'Concise, specific natural note learned directly from the user (max 160 chars). Example: "Loves late-night Ilaiyaraaja melodies and filter coffee" or "Dreams of building a creative studio of their own".',
+            'Concise, specific natural note learned directly from the user (max 140 chars). Example: "Loves late-night Ilaiyaraaja melodies and filter coffee" or "Moni (daughter)".',
         },
         summary: {
           type: Type.STRING,
           description:
-            'Optional updated 1-2 sentence overall snapshot of who the user is and what they are working toward (max 300 chars). Only pass when you have enough real context to refine the snapshot.',
+            'Optional updated 1-2 sentence overall snapshot of who the user is and what they are working toward (max 280 chars). Only pass when you have enough real context to refine the snapshot.',
         },
         action: {
           type: Type.STRING,
@@ -1335,23 +1364,19 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
     },
   },
   {
-    name: 'open_spotify_player',
+    name: 'open_music_player',
     description:
-      'Open ANBU\'DEN\'s built-in floating DJ music player window with a multi-song YouTube queue (or Spotify embed if explicitly asked). Call when the user asks to play a song, mood mix, activity mix (e.g. "late-night Ilaiyaraaja melodies", "upbeat gym Tamil songs"), playlist, album, or artist. NEVER call this when the user asks Anbu himself to sing.',
+      'Open ANBU\'DEN\'s built-in floating YouTube DJ music player window with a multi-song YouTube queue. Call when the user asks to play a song, mood mix, activity mix (e.g. "late-night Ilaiyaraaja melodies", "upbeat gym Tamil songs"), playlist, album, or artist. NEVER call this when the user asks Anbu himself to sing.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         query: {
           type: Type.STRING,
-          description: 'Song name, mood/activity mix description, artist + song, playlist name, YouTube URL, or Spotify link requested by the user.',
+          description: 'Song name, mood/activity mix description, artist + song, playlist name, or YouTube URL requested by the user.',
         },
         kind: {
           type: Type.STRING,
           description: 'Entity type: "track" (default), "playlist", "album", or "artist".',
-        },
-        provider: {
-          type: Type.STRING,
-          description: 'Preferred provider: "youtube" (fastest full-song DJ queue default) or "spotify" (if user explicitly asked for Spotify).',
         },
         mood_tag: {
           type: Type.STRING,
@@ -1394,6 +1419,45 @@ const SIVAM_TOOLS: FunctionDeclaration[] = [
         },
       },
       required: ['kind', 'summary'],
+    },
+  },
+  {
+    name: 'log_daily_tracker',
+    description:
+      'Live-update the user\'s My Life Daily Health Tracker card (saved to localStorage and Firestore dailyTrackers/{YYYY-MM-DD}) with sleep time, wake time, water intake in liters, meals eaten, or exercise done. Call immediately for each answer during the step-by-step "Get my health track details" check-in OR whenever the user shares sleep/wake/water/meal/exercise updates.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        logged_date: {
+          type: Type.STRING,
+          description: 'Optional YYYY-MM-DD date (defaults to today).',
+        },
+        sleep_time: {
+          type: Type.STRING,
+          description: 'Bedtime / sleep time (24h HH:MM preferred like "23:15", or readable time string which will be normalized).',
+        },
+        wake_time: {
+          type: Type.STRING,
+          description: 'Wake-up time (24h HH:MM preferred like "07:00", or readable time string).',
+        },
+        water_liters: {
+          type: Type.NUMBER,
+          description: 'Set total water intake today in liters (e.g. 2.5).',
+        },
+        add_water_liters: {
+          type: Type.NUMBER,
+          description: 'Increment water intake by this many liters (e.g. 0.5).',
+        },
+        meals: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'Meal item(s) to add to today\'s Meals list (e.g. ["Idli and sambar", "Chicken rice bowl"]).',
+        },
+        exercise: {
+          type: Type.STRING,
+          description: 'Short summary of today\'s exercise or movement (e.g. "30 min walk", "45 min gym").',
+        },
+      },
     },
   },
 ];
@@ -1807,9 +1871,6 @@ export async function createServer(options: CreateServerOptions = {}) {
             'https://*.googleusercontent.com',
             'https://*.gstatic.com',
             'https://*.razorpay.com',
-            'https://i.scdn.co',
-            'https://*.scdn.co',
-            'https://*.spotifycdn.com',
             'https://i.ytimg.com',
             'https://*.ytimg.com',
             'https://*.mzstatic.com',
@@ -1857,7 +1918,6 @@ export async function createServer(options: CreateServerOptions = {}) {
             'https://api.razorpay.com',
             'https://checkout.razorpay.com',
             'https://*.razorpay.com',
-            'https://open.spotify.com',
             'https://www.youtube.com',
             'https://www.youtube-nocookie.com',
           ],
@@ -3407,6 +3467,13 @@ export async function createServer(options: CreateServerOptions = {}) {
         requestedLanguage
       );
 
+      const isTamilTurn =
+        !requestedLanguage ||
+        requestedLanguage === 'ta' ||
+        requestedLanguage === 'ta-IN' ||
+        requestedLanguage === 'tanglish' ||
+        requestedLanguage === 'auto';
+
       const { result: response, modelUsed } = await generateWithFallback(
         ladder,
         (client, model) =>
@@ -3415,9 +3482,14 @@ export async function createServer(options: CreateServerOptions = {}) {
             contents: normalizedContents as never,
             config: {
               systemInstruction: hardenedInstruction,
+              temperature: isTamilTurn ? 0.5 : 0.7,
               tools: [{ functionDeclarations: kidMode ? KID_MODE_SIVAM_TOOLS : SIVAM_TOOLS }],
               ...(model === 'gemini-3.5-flash-lite'
-                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } }
+                ? {
+                    thinkingConfig: {
+                      thinkingLevel: isTamilTurn ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL,
+                    },
+                  }
                 : model === 'gemini-4-hydrogen'
                 ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
                 : {}),
@@ -3502,7 +3574,7 @@ export async function createServer(options: CreateServerOptions = {}) {
           language !== 'auto');
 
       const langRule = wantsTamil
-        ? 'Write ALL chapter titles, spoken scripts, and takeaways in warm, natural spoken Tamil (தமிழ் script) with smooth everyday flow.'
+        ? 'Write ALL chapter titles, spoken scripts, and takeaways in warm, natural spoken Tamil (தமிழ் script) using ONLY real everyday Tamil words with accurate spelling (never invent or blend meaningless Tamil words; use familiar everyday terms like routine, focus, habit naturally if a pure Tamil word sounds awkward).'
         : wantsTanglish
         ? 'Write ALL chapter scripts and takeaways in natural Romanized Tanglish (English letters ONLY, NEVER Tamil Unicode script; everyday conversational Tamil mixed with natural English words like focus, habit, routine, mind).'
         : 'Write ALL chapter titles, spoken scripts, and takeaways in crisp, engaging, warm spoken English.';
@@ -3627,7 +3699,7 @@ export async function createServer(options: CreateServerOptions = {}) {
           /[\u0B80-\u0BFF]/.test(cleanEntry) ||
           language !== 'auto');
       const langLine = wantsTamil
-        ? 'Write the reflection and follow-up questions in warm, natural spoken Tamil (தமிழ் script).'
+        ? 'Write the reflection and follow-up questions in warm, natural spoken Tamil (தமிழ் script) using ONLY real everyday Tamil words with correct spelling (never invent awkward or meaningless Tamil words).'
         : wantsTanglish
         ? 'Write in natural Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script — e.g. "Saptingala", not "சாப்பிட்டீங்களா"), mostly everyday spoken Tamil grammar mixed with normalized casual English words like bus, win, office, break, time.'
         : 'Write in warm, grounded, natural English.';
@@ -3703,7 +3775,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       const wantsTanglish = language === 'tanglish';
       const wantsTamil = !isExplicitEnglish && !wantsTanglish && (language === 'ta-IN' || language === 'ta' || language !== 'auto');
       const langLine = wantsTamil
-        ? 'Write in warm, natural everyday Tamil (தமிழ் script).'
+        ? 'Write in warm, natural everyday Tamil (தமிழ் script) using ONLY real everyday Tamil words with correct spelling (never invent awkward or meaningless Tamil words).'
         : wantsTanglish
         ? 'Write in authentic Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script — e.g. "Saptingala", not "சாப்பிட்டீங்களா"), mostly natural spoken Tamil grammar mixed with normalized everyday English words like win, bus, office, focus, break.'
         : 'Write in warm, grounded, friend-like English.';
@@ -3992,7 +4064,7 @@ export async function createServer(options: CreateServerOptions = {}) {
       const wantsTanglish = language === 'tanglish';
       const wantsTamil = !isExplicitEnglish && !wantsTanglish && (language === 'ta-IN' || language === 'ta' || language !== 'auto');
       const langLine = wantsTamil
-        ? 'Write the story in warm, intimate Tamil (தமிழ் script).'
+        ? 'Write the story in warm, intimate Tamil (தமிழ் script) using ONLY real everyday Tamil words with accurate spelling (never invent awkward or meaningless Tamil words).'
         : wantsTanglish
         ? 'Write the story in authentic Romanized Tanglish: strictly English letters ONLY (never Tamil Unicode script — e.g. "Saptingala", not "சாப்பிட்டீங்களா"), mostly natural spoken Tamil grammar mixed with casual normalized English words like win, office, bus, focus, break.'
         : 'Write in warm, intimate, grounded second-person or first-person reflective English.';
@@ -4048,6 +4120,267 @@ export async function createServer(options: CreateServerOptions = {}) {
       const parsed = parseGeminiError(err);
       console.error('[ANBU\'DEN /api/sivam/weave-story]', parsed.statusCode, redactSensitiveLog(parsed.message));
       return res.status(parsed.statusCode).json({ error: parsed.message });
+    }
+  });
+
+  // 3f. Lightweight Background Living User Brain Diff Extractor (zero lag, structured JSON patch)
+  app.post('/api/anbu/learn-persona', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
+    try {
+      if (!getApiKey()) {
+        return res.json({ hasChanges: false });
+      }
+      const { latestMessages = [], currentPersona = {}, existingMemories = [], kidMode = false } =
+        (req.body || {}) as {
+          latestMessages?: Array<{ role?: string; text?: string }>;
+          currentPersona?: Record<string, unknown>;
+          existingMemories?: Array<{ text?: string; category?: string }>;
+          kidMode?: boolean;
+        };
+
+      if (kidMode) {
+        return res.json({ hasChanges: false });
+      }
+
+      const cleanMsgs = (Array.isArray(latestMessages) ? latestMessages : [])
+        .slice(-6)
+        .map((m) => ({
+          role: m.role === 'assistant' ? 'assistant' : 'user',
+          text: String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 400),
+        }))
+        .filter((m) => m.text.length > 0);
+
+      const userOnlyText = cleanMsgs.filter((m) => m.role === 'user').map((m) => m.text).join(' ');
+      if (userOnlyText.trim().length < 14) {
+        return res.json({ hasChanges: false });
+      }
+
+      const compactSnapshot = JSON.stringify({
+        summary: String(currentPersona.summary || '').slice(0, 280),
+        goals: Array.isArray(currentPersona.goals) ? currentPersona.goals.slice(0, 8) : [],
+        health: currentPersona.health || {},
+        tastes: currentPersona.tastes || {},
+        keyPeople: Array.isArray(currentPersona.keyPeople) ? currentPersona.keyPeople.slice(0, 6) : [],
+        recentContext: Array.isArray(currentPersona.recentContext)
+          ? currentPersona.recentContext.slice(0, 5)
+          : [],
+      });
+
+      const compactMemories = (Array.isArray(existingMemories) ? existingMemories : [])
+        .slice(0, 30)
+        .map((m) => `(${String(m.category || 'preference')}) ${String(m.text || '').slice(0, 140)}`)
+        .join('\n');
+
+      const transcriptBlock = cleanMsgs
+        .map((m) => `${m.role === 'user' ? 'USER' : 'ANBU'}: ${m.text}`)
+        .join('\n');
+
+      const learnSchema = {
+        type: 'object',
+        properties: {
+          hasChanges: { type: 'boolean' },
+          learnedLabel: { type: 'string' },
+          personaPatch: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              goalsAdd: { type: 'array', items: { type: 'string' } },
+              goalsRemove: { type: 'array', items: { type: 'string' } },
+              health: {
+                type: 'object',
+                properties: {
+                  sleepRhythm: { type: 'string' },
+                  waterTarget: { type: 'string' },
+                  dietaryPrefs: { type: 'string' },
+                  energyPatterns: { type: 'string' },
+                },
+              },
+              tastes: {
+                type: 'object',
+                properties: {
+                  foodsAdd: { type: 'array', items: { type: 'string' } },
+                  musicAdd: { type: 'array', items: { type: 'string' } },
+                  moviesAdd: { type: 'array', items: { type: 'string' } },
+                  hobbiesAdd: { type: 'array', items: { type: 'string' } },
+                  commStyle: { type: 'string' },
+                  petPeevesAdd: { type: 'array', items: { type: 'string' } },
+                },
+              },
+              keyPeopleAdd: { type: 'array', items: { type: 'string' } },
+              recentContextAdd: { type: 'array', items: { type: 'string' } },
+            },
+          },
+          memories: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                text: { type: 'string' },
+                category: {
+                  type: 'string',
+                  enum: ['preference', 'goal', 'health', 'taste', 'context', 'boundary', 'coping'],
+                },
+              },
+              required: ['text', 'category'],
+            },
+          },
+        },
+        required: ['hasChanges'],
+      };
+
+      const systemPrompt = [
+        'You are a silent, ultra-selective memory diff extractor for Anbu.',
+        'Read the latest chat turns and compare against the existing userPersona snapshot and existing memories.',
+        'ONLY extract genuine, lasting, non-obvious personal facts explicitly stated by USER (never infer from ANBU guesses).',
+        'Skip greetings, jokes, small talk, temporary trivia, or anything already captured.',
+        'Return hasChanges: false if nothing genuinely new and lasting was shared.',
+        'If hasChanges: true:',
+        '- Return ONLY changed/new fields in personaPatch (keep strings short and natural, never duplicate existing entries).',
+        '- learnedLabel: very short friendly 2-6 word phrase describing the top thing learned (e.g. "loves filter coffee", "daughter Moni", "sleeps around 11:30 PM").',
+        '- memories: max 2 compact micro-memories (<180 chars each) worth recalling in future chats.',
+      ].join('\n');
+
+      const promptInput = [
+        `CURRENT PERSONA:\n${compactSnapshot}`,
+        `EXISTING MEMORIES:\n${compactMemories || '(none yet)'}`,
+        `LATEST CONVERSATION:\n${transcriptBlock}`,
+      ].join('\n\n');
+
+      const interaction = await getClients().ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        system_instruction: systemPrompt,
+        input: promptInput,
+        generation_config: { thinking_level: 'minimal' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: learnSchema,
+        },
+        store: false,
+      });
+
+      const rawText = String((interaction as { output_text?: string }).output_text || '{}').trim();
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : '{}') as Record<string, unknown>;
+
+      if (!parsed.hasChanges) {
+        return res.json({ hasChanges: false });
+      }
+
+      const clampArr = (arr: unknown, maxItems: number, maxLen: number): string[] =>
+        Array.isArray(arr)
+          ? arr
+              .map((v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, maxLen))
+              .filter(Boolean)
+              .slice(0, maxItems)
+          : [];
+
+      const rawPatch =
+        parsed.personaPatch && typeof parsed.personaPatch === 'object'
+          ? (parsed.personaPatch as Record<string, unknown>)
+          : undefined;
+      const rawHealth =
+        rawPatch?.health && typeof rawPatch.health === 'object'
+          ? (rawPatch.health as Record<string, unknown>)
+          : undefined;
+      const rawTastes =
+        rawPatch?.tastes && typeof rawPatch.tastes === 'object'
+          ? (rawPatch.tastes as Record<string, unknown>)
+          : undefined;
+
+      const personaPatch = rawPatch
+        ? {
+            ...(typeof rawPatch.summary === 'string' && rawPatch.summary.trim()
+              ? { summary: rawPatch.summary.replace(/\s+/g, ' ').trim().slice(0, 280) }
+              : {}),
+            ...(clampArr(rawPatch.goalsAdd, 4, 120).length > 0
+              ? { goalsAdd: clampArr(rawPatch.goalsAdd, 4, 120) }
+              : {}),
+            ...(clampArr(rawPatch.goalsRemove, 4, 120).length > 0
+              ? { goalsRemove: clampArr(rawPatch.goalsRemove, 4, 120) }
+              : {}),
+            ...(rawHealth
+              ? {
+                  health: {
+                    ...(typeof rawHealth.sleepRhythm === 'string' && rawHealth.sleepRhythm.trim()
+                      ? { sleepRhythm: rawHealth.sleepRhythm.trim().slice(0, 120) }
+                      : {}),
+                    ...(typeof rawHealth.waterTarget === 'string' && rawHealth.waterTarget.trim()
+                      ? { waterTarget: rawHealth.waterTarget.trim().slice(0, 80) }
+                      : {}),
+                    ...(typeof rawHealth.dietaryPrefs === 'string' && rawHealth.dietaryPrefs.trim()
+                      ? { dietaryPrefs: rawHealth.dietaryPrefs.trim().slice(0, 120) }
+                      : {}),
+                    ...(typeof rawHealth.energyPatterns === 'string' && rawHealth.energyPatterns.trim()
+                      ? { energyPatterns: rawHealth.energyPatterns.trim().slice(0, 120) }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(rawTastes
+              ? {
+                  tastes: {
+                    ...(clampArr(rawTastes.foodsAdd, 4, 80).length > 0
+                      ? { foodsAdd: clampArr(rawTastes.foodsAdd, 4, 80) }
+                      : {}),
+                    ...(clampArr(rawTastes.musicAdd, 4, 80).length > 0
+                      ? { musicAdd: clampArr(rawTastes.musicAdd, 4, 80) }
+                      : {}),
+                    ...(clampArr(rawTastes.moviesAdd, 4, 80).length > 0
+                      ? { moviesAdd: clampArr(rawTastes.moviesAdd, 4, 80) }
+                      : {}),
+                    ...(clampArr(rawTastes.hobbiesAdd, 4, 80).length > 0
+                      ? { hobbiesAdd: clampArr(rawTastes.hobbiesAdd, 4, 80) }
+                      : {}),
+                    ...(clampArr(rawTastes.petPeevesAdd, 4, 80).length > 0
+                      ? { petPeevesAdd: clampArr(rawTastes.petPeevesAdd, 4, 80) }
+                      : {}),
+                    ...(typeof rawTastes.commStyle === 'string' && rawTastes.commStyle.trim()
+                      ? { commStyle: rawTastes.commStyle.trim().slice(0, 100) }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(clampArr(rawPatch.keyPeopleAdd, 3, 100).length > 0
+              ? { keyPeopleAdd: clampArr(rawPatch.keyPeopleAdd, 3, 100) }
+              : {}),
+            ...(clampArr(rawPatch.recentContextAdd, 3, 140).length > 0
+              ? { recentContextAdd: clampArr(rawPatch.recentContextAdd, 3, 140) }
+              : {}),
+          }
+        : undefined;
+
+      const validCats = new Set(['preference', 'goal', 'health', 'taste', 'context', 'boundary', 'coping']);
+      const memories = (Array.isArray(parsed.memories) ? parsed.memories : [])
+        .map((m) => {
+          const obj = m as { text?: unknown; category?: unknown };
+          const text = String(obj?.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+          const rawCat = String(obj?.category || 'preference').toLowerCase().trim();
+          const category = validCats.has(rawCat) ? rawCat : 'preference';
+          return text ? { text, category } : null;
+        })
+        .filter((x): x is { text: string; category: string } => Boolean(x))
+        .slice(0, 2);
+
+      const hasPatchKeys = Boolean(personaPatch && Object.keys(personaPatch).length > 0);
+      if (!hasPatchKeys && memories.length === 0) {
+        return res.json({ hasChanges: false });
+      }
+
+      const learnedLabel = String(parsed.learnedLabel || memories[0]?.text || 'a new detail')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 72);
+
+      return res.json({
+        hasChanges: true,
+        learnedLabel,
+        personaPatch: hasPatchKeys ? personaPatch : undefined,
+        memories: memories.length > 0 ? memories : undefined,
+      });
+    } catch (err: unknown) {
+      const parsed = parseGeminiError(err);
+      console.warn('[ANBU\'DEN /api/anbu/learn-persona]', parsed.statusCode, redactSensitiveLog(parsed.message));
+      return res.json({ hasChanges: false });
     }
   });
 
@@ -4570,7 +4903,7 @@ export async function createServer(options: CreateServerOptions = {}) {
         'CRITICAL RULES:',
         '- NEVER refuse or say you cannot sing.',
         '- If it is a well-known Tamil or English song, provide a short iconic sing-along chorus/snippet (4-6 brief melodic lines) OR if needed, craft a faithful musical tribute verse in that exact song\'s feel, language, and rhythm so Anbu can sing it with emotion right away!',
-        '- If the song is Tamil and language is not explicitly "tanglish", write lyrics in clean Tamil Unicode script so Tamil vocal singing pronunciation sounds authentic and heartfelt.',
+        '- If the song is Tamil and language is not explicitly "tanglish", write lyrics in clean Tamil Unicode script using ONLY real, accurately spelled Tamil words so Tamil vocal singing pronunciation sounds authentic and heartfelt.',
       ].join('\n');
 
       const { result: response } = await generateWithFallback(
@@ -4626,43 +4959,23 @@ export async function createServer(options: CreateServerOptions = {}) {
     }
   });
 
-  // 4c. Resolve a song, playlist, YouTube link, or Spotify link for the floating music player
+  // 4c. Resolve a song, playlist, or YouTube link for the floating music player (YouTube DJ Queue + iTunes 30s preview)
   const handleMusicResolve = async (req: express.Request, res: express.Response) => {
     try {
-      const { query, kind = 'track', provider = 'auto' } = req.body as {
+      const { query, kind = 'track' } = req.body as {
         query?: string;
         kind?: string;
-        provider?: string;
       };
       const cleanQuery = String(query || '').trim().slice(0, 180);
       if (!cleanQuery) {
-        return res.status(400).json({ error: 'Song name, YouTube link, or Spotify link is required.' });
+        return res.status(400).json({ error: 'Song name or YouTube link is required.' });
       }
       const allowedKinds = new Set(['track', 'playlist', 'album', 'artist', 'episode', 'show']);
       const preferredKind = allowedKinds.has(String(kind).toLowerCase())
         ? String(kind).toLowerCase()
         : 'track';
-      const preferredProvider: 'auto' | 'youtube' | 'spotify' =
-        provider === 'spotify' ? 'spotify' : provider === 'youtube' ? 'youtube' : 'auto';
 
-      const spotifySearchUrl = `https://open.spotify.com/search/${encodeURIComponent(cleanQuery)}`;
       const youtubeSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`;
-
-      const parseSpotifyCandidate = (raw: string): { type: string; id: string } | null => {
-        const urlMatch = raw.match(
-          /https?:\/\/open\.spotify\.com\/(?:intl-[a-z0-9-]+\/)?(track|playlist|album|artist|episode|show)\/([A-Za-z0-9]{10,32})/i
-        );
-        if (urlMatch) {
-          return { type: urlMatch[1].toLowerCase(), id: urlMatch[2] };
-        }
-        const uriMatch = raw.match(
-          /spotify:(track|playlist|album|artist|episode|show):([A-Za-z0-9]{10,32})/i
-        );
-        if (uriMatch) {
-          return { type: uriMatch[1].toLowerCase(), id: uriMatch[2] };
-        }
-        return null;
-      };
 
       const parseYoutubeCandidate = (
         raw: string
@@ -4686,37 +4999,6 @@ export async function createServer(options: CreateServerOptions = {}) {
         ((globalThis as unknown as {
           __anbuYoutubeResolveCache: Map<string, { expiresAt: number; payload: Record<string, unknown> }>;
         }).__anbuYoutubeResolveCache = new Map());
-
-      const verifySpotifyOembed = async (type: string, id: string) => {
-        const canonicalUrl = `https://open.spotify.com/${type}/${id}`;
-        const controller = new AbortController();
-        const tid = setTimeout(() => controller.abort(), 3500);
-        try {
-          const resp = await fetch(
-            `https://open.spotify.com/oembed?url=${encodeURIComponent(canonicalUrl)}`,
-            { signal: controller.signal }
-          );
-          if (!resp.ok) return null;
-          const json = (await resp.json()) as { title?: string; thumbnail_url?: string };
-          return {
-            provider: 'spotify' as const,
-            found: true,
-            type,
-            id,
-            title: String(json.title || cleanQuery).slice(0, 120),
-            thumbnailUrl: typeof json.thumbnail_url === 'string' ? json.thumbnail_url : null,
-            canonicalUrl,
-            embedUrl: `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`,
-            spotifyEmbedUrl: `https://open.spotify.com/embed/${type}/${id}?utm_source=generator&theme=0`,
-            spotifySearchUrl,
-            youtubeSearchUrl,
-          };
-        } catch {
-          return null;
-        } finally {
-          clearTimeout(tid);
-        }
-      };
 
       const verifyYoutubeOembed = async (videoId: string) => {
         if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return null;
@@ -4750,7 +5032,6 @@ export async function createServer(options: CreateServerOptions = {}) {
             canonicalUrl,
             embedUrl,
             youtubeEmbedUrl: embedUrl,
-            spotifySearchUrl,
             youtubeSearchUrl,
           };
         } catch {
@@ -4766,7 +5047,6 @@ export async function createServer(options: CreateServerOptions = {}) {
         if (cached && cached.expiresAt > Date.now()) {
           return {
             ...cached.payload,
-            spotifySearchUrl,
             youtubeSearchUrl,
           };
         }
@@ -4879,7 +5159,7 @@ export async function createServer(options: CreateServerOptions = {}) {
             artist: first.artistName ? String(first.artistName).slice(0, 80) : null,
             thumbnailUrl: first.artworkUrl100 || null,
             previewAudioUrl: first.previewUrl,
-            canonicalUrl: first.trackViewUrl || spotifySearchUrl,
+            canonicalUrl: first.trackViewUrl || youtubeSearchUrl,
           };
         } catch {
           return null;
@@ -4888,80 +5168,7 @@ export async function createServer(options: CreateServerOptions = {}) {
         }
       };
 
-      const searchSpotifyViaGemini = async (songQuery: string) => {
-        if (!getApiKey()) return null;
-        const candidates: Array<{ type: string; id: string }> = [];
-        const seenKeys = new Set<string>();
-        const pushCandidate = (cand: { type: string; id: string } | null) => {
-          if (!cand) return;
-          const key = `${cand.type}:${cand.id}`;
-          if (seenKeys.has(key)) return;
-          seenKeys.add(key);
-          candidates.push(cand);
-        };
-        try {
-          const interaction = await getClients().ai.interactions.create({
-            model: 'gemini-4-hydrogen',
-            input: `Find the official Spotify URL (open.spotify.com/${preferredKind}/...) for: "${songQuery}". Reply ONLY with the exact open.spotify.com URL.`,
-            tools: [{ type: 'google_search' }],
-            store: false,
-          });
-          const outText = String((interaction as { output_text?: string }).output_text || '');
-          for (const m of outText.matchAll(
-            /https?:\/\/open\.spotify\.com\/(?:intl-[a-z0-9-]+\/)?(track|playlist|album|artist|episode|show)\/([A-Za-z0-9]{10,32})/gi
-          )) {
-            pushCandidate({ type: m[1].toLowerCase(), id: m[2] });
-          }
-          const steps = (interaction as { steps?: Array<Record<string, unknown>> }).steps || [];
-          for (const st of steps) {
-            if (Array.isArray(st.content)) {
-              for (const block of st.content as Array<Record<string, unknown>>) {
-                if (typeof block.text === 'string') {
-                  pushCandidate(parseSpotifyCandidate(block.text));
-                }
-                if (Array.isArray(block.annotations)) {
-                  for (const ann of block.annotations as Array<{ url?: string }>) {
-                    if (ann.url) pushCandidate(parseSpotifyCandidate(ann.url));
-                  }
-                }
-              }
-            }
-            const rawStep = JSON.stringify(st);
-            for (const m of rawStep.matchAll(
-              /https?:\/\/open\.spotify\.com\/(?:intl-[a-z0-9-]+\/)?(track|playlist|album|artist|episode|show)\/([A-Za-z0-9]{10,32})/gi
-            )) {
-              pushCandidate({ type: m[1].toLowerCase(), id: m[2] });
-            }
-          }
-        } catch (searchErr) {
-          console.warn('[ANBU\'DEN /api/sivam/music-resolve spotify-search]', redactSensitiveLog(searchErr));
-        }
-
-        candidates.sort((a, b) => Number(b.type === preferredKind) - Number(a.type === preferredKind));
-        for (const cand of candidates.slice(0, 4)) {
-          const verified = await verifySpotifyOembed(cand.type, cand.id);
-          if (verified) return verified;
-        }
-        return null;
-      };
-
-      // 1. Direct Spotify URL or URI
-      const directSpotify = parseSpotifyCandidate(cleanQuery);
-      if (directSpotify) {
-        const verified = await verifySpotifyOembed(directSpotify.type, directSpotify.id);
-        if (verified) {
-          return res.json({
-            ...verified,
-            tracks: [],
-            youtubeEmbedUrl: null,
-            previewAudioUrl: null,
-            fallbackUsed: false,
-            fallbackNote: null,
-          });
-        }
-      }
-
-      // 2. Direct YouTube / YouTube Music link (video or playlist)
+      // 1. Direct YouTube / YouTube Music link (video or playlist)
       const directYoutube = parseYoutubeCandidate(cleanQuery);
       if (directYoutube?.playlistId) {
         const playlistUrl = `https://www.youtube.com/embed/videoseries?list=${directYoutube.playlistId}&autoplay=1&rel=0&enablejsapi=1`;
@@ -4976,10 +5183,8 @@ export async function createServer(options: CreateServerOptions = {}) {
           canonicalUrl: `https://www.youtube.com/playlist?list=${directYoutube.playlistId}`,
           embedUrl: playlistUrl,
           youtubeEmbedUrl: playlistUrl,
-          spotifyEmbedUrl: null,
           previewAudioUrl: null,
           tracks: [],
-          spotifySearchUrl,
           youtubeSearchUrl,
           fallbackUsed: false,
           fallbackNote: null,
@@ -5000,7 +5205,6 @@ export async function createServer(options: CreateServerOptions = {}) {
                 canonicalUrl: verified.canonicalUrl,
               },
             ],
-            spotifyEmbedUrl: null,
             previewAudioUrl: null,
             fallbackUsed: false,
             fallbackNote: null,
@@ -5008,48 +5212,18 @@ export async function createServer(options: CreateServerOptions = {}) {
         }
       }
 
-      // 3. Explicit Spotify request (without direct link): try Spotify search AND YouTube full-song in parallel so playback NEVER fails!
-      if (preferredProvider === 'spotify') {
-        const [spotifyMatch, ytMatch] = await Promise.all([
-          searchSpotifyViaGemini(cleanQuery),
-          searchYoutubeFast(cleanQuery),
-        ]);
-        if (spotifyMatch) {
-          return res.json({
-            ...spotifyMatch,
-            tracks: Array.isArray((ytMatch as { tracks?: unknown[] } | null)?.tracks)
-              ? (ytMatch as { tracks?: unknown[] }).tracks
-              : [],
-            youtubeEmbedUrl: ytMatch ? String((ytMatch as { embedUrl?: string }).embedUrl || '') || null : null,
-            previewAudioUrl: null,
-            fallbackUsed: false,
-            fallbackNote: null,
-          });
-        }
-        if (ytMatch) {
-          return res.json({
-            ...ytMatch,
-            spotifyEmbedUrl: null,
-            previewAudioUrl: null,
-            fallbackUsed: true,
-            fallbackNote: 'Playing full track on YouTube right here (paste any open.spotify.com link above to switch to Spotify embed).',
-          });
-        }
-      }
-
-      // 4. Default / YouTube fast path (<900ms, full song + DJ multi-song queue, no LLM quota)
+      // 2. YouTube fast path (<900ms, full song + DJ multi-song queue, zero LLM / grounding cost)
       const ytMatch = await searchYoutubeFast(cleanQuery);
       if (ytMatch) {
         return res.json({
           ...ytMatch,
-          spotifyEmbedUrl: null,
           previewAudioUrl: null,
           fallbackUsed: false,
           fallbackNote: null,
         });
       }
 
-      // 5. iTunes 30s native audio preview fallback if YouTube didn't return an embeddable video
+      // 3. iTunes 30s native audio preview fallback (free public API)
       const itunes = await searchItunesPreview(cleanQuery);
       if (itunes) {
         return res.json({
@@ -5063,10 +5237,8 @@ export async function createServer(options: CreateServerOptions = {}) {
           canonicalUrl: itunes.canonicalUrl,
           embedUrl: null,
           youtubeEmbedUrl: null,
-          spotifyEmbedUrl: null,
           previewAudioUrl: itunes.previewAudioUrl,
           tracks: [],
-          spotifySearchUrl,
           youtubeSearchUrl,
           fallbackUsed: true,
           fallbackNote: 'Playing instant 30s audio preview here!',
@@ -5074,19 +5246,17 @@ export async function createServer(options: CreateServerOptions = {}) {
       }
 
       return res.json({
-        provider: preferredProvider === 'spotify' ? 'spotify' : 'youtube',
+        provider: 'youtube',
         found: false,
         type: preferredKind,
         id: null,
         title: cleanQuery,
         thumbnailUrl: null,
-        canonicalUrl: preferredProvider === 'spotify' ? spotifySearchUrl : youtubeSearchUrl,
+        canonicalUrl: youtubeSearchUrl,
         embedUrl: null,
         youtubeEmbedUrl: null,
-        spotifyEmbedUrl: null,
         previewAudioUrl: null,
         tracks: [],
-        spotifySearchUrl,
         youtubeSearchUrl,
         fallbackUsed: false,
         fallbackNote: null,
@@ -5099,7 +5269,6 @@ export async function createServer(options: CreateServerOptions = {}) {
   };
 
   app.post('/api/sivam/music-resolve', requireFirebaseAuth, authenticatedAiRateLimiter, handleMusicResolve);
-  app.post('/api/sivam/spotify-resolve', requireFirebaseAuth, authenticatedAiRateLimiter, handleMusicResolve);
 
   // Admin-Only: Delete a user's Firebase Auth account and server-side records (gracefully skips Auth if Admin IAM is unavailable)
   app.post('/api/admin/delete-user', requireFirebaseAuth, authenticatedAiRateLimiter, async (req, res) => {
@@ -5662,7 +5831,7 @@ export class ErrorOverlay extends HTMLElement {}
             model: 'gemini-4-live',
             config: {
               responseModalities: [Modality.AUDIO],
-              temperature: 0.45,
+              temperature: 0.35,
               speechConfig: {
                 voiceConfig: {
                   prebuiltVoiceConfig: { voiceName: safeLiveVoice },

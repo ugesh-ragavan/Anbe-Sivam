@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { MusicQueueTrack } from '../types';
 
-export type MusicPlayerProvider = 'youtube' | 'spotify' | 'preview';
+export type MusicPlayerProvider = 'youtube' | 'preview';
 
 export interface SpotifyWindowSession {
   open: boolean;
@@ -35,13 +35,11 @@ export interface SpotifyWindowSession {
   thumbnailUrl: string | null;
   embedUrl: string | null;
   youtubeEmbedUrl?: string | null;
-  spotifyEmbedUrl?: string | null;
   previewAudioUrl?: string | null;
   tracks?: MusicQueueTrack[];
   queueIndex?: number;
   vibeBucket?: 'comfort' | 'uplift' | 'focus';
   canonicalUrl: string;
-  spotifySearchUrl: string;
   youtubeSearchUrl: string;
   fallbackUsed?: boolean;
   fallbackNote?: string | null;
@@ -54,7 +52,7 @@ interface SpotifyFloatingWindowProps {
   onSearch: (
     query: string,
     kind?: 'track' | 'playlist' | 'album' | 'artist',
-    provider?: 'youtube' | 'spotify' | 'auto'
+    provider?: 'youtube' | 'auto'
   ) => void;
   onNextTrack?: () => void;
   onPrevTrack?: () => void;
@@ -102,9 +100,6 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
   }, [session?.open, session?.embedUrl, session?.previewAudioUrl]);
 
   const activeProvider: MusicPlayerProvider = session?.provider || 'youtube';
-  const isSpotifyActive =
-    activeProvider === 'spotify' &&
-    Boolean(session?.spotifyEmbedUrl || session?.embedUrl?.includes('spotify.com'));
   const rawYoutubeUrl =
     session?.youtubeEmbedUrl || (activeProvider === 'youtube' ? session?.embedUrl : null);
 
@@ -124,17 +119,14 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
     }
   }, [rawYoutubeUrl]);
 
-  const activeSpotifyUrl =
-    session?.spotifyEmbedUrl || (activeProvider === 'spotify' ? session?.embedUrl : null);
-
   const queueTracks = session?.tracks || [];
   const queueIndex = typeof session?.queueIndex === 'number' ? session.queueIndex : 0;
-  const hasQueue = !isSpotifyActive && queueTracks.length > 1;
+  const hasQueue = queueTracks.length > 1;
 
   // Listen to YouTube IFrame JS API events to auto-advance cleanly when a track ends
   useEffect(() => {
     endedHandledUrlRef.current = '';
-    if (!session?.open || isSpotifyActive || !activeYoutubeUrl) return;
+    if (!session?.open || !activeYoutubeUrl) return;
 
     const handleMessage = (event: MessageEvent) => {
       if (
@@ -171,7 +163,7 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
 
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [session?.open, isSpotifyActive, activeYoutubeUrl]);
+  }, [session?.open, activeYoutubeUrl]);
 
   if (!session || !session.open) return null;
 
@@ -188,21 +180,11 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
     );
   };
 
-  const isMultiTrackEmbed =
-    isSpotifyActive &&
-    (session.kind === 'playlist' || session.kind === 'album' || session.kind === 'artist');
-
   const handleSubmitSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const q = inputQuery.trim();
     if (!q) return;
-    onSearch(q, 'track', activeProvider === 'spotify' ? 'spotify' : 'youtube');
-  };
-
-  const handleSwitchProvider = (target: 'youtube' | 'spotify') => {
-    const q = (inputQuery || session.query).trim();
-    if (!q) return;
-    onSearch(q, session.kind === 'episode' || session.kind === 'show' ? 'track' : session.kind, target);
+    onSearch(q, 'track', 'youtube');
   };
 
   const registerYoutubeListener = () => {
@@ -223,28 +205,14 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
         minimized ? 'sm:w-[300px]' : 'sm:w-[388px]'
       }`}
     >
-      <div
-        className={`rounded-2xl border bg-[#121212] text-white shadow-2xl overflow-hidden ${
-          isSpotifyActive ? 'border-[#1DB954]/40' : 'border-rose-500/40'
-        }`}
-      >
+      <div className="rounded-2xl border border-rose-500/40 bg-[#121212] text-white shadow-2xl overflow-hidden">
         {/* Header Bar */}
-        <div
-          className={`flex items-center justify-between gap-2 px-3 py-2.5 border-b border-white/10 ${
-            isSpotifyActive
-              ? 'bg-gradient-to-r from-[#181818] via-[#1a241d] to-[#181818]'
-              : 'bg-gradient-to-r from-[#181818] via-[#261618] to-[#181818]'
-          }`}
-        >
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-white/10 bg-gradient-to-r from-[#181818] via-[#261618] to-[#181818]">
           <div className="flex items-center gap-2 min-w-0">
-            <span
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
-                isSpotifyActive ? 'bg-[#1DB954] text-[#121212]' : 'bg-rose-500 text-white'
-              }`}
-            >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-rose-500 text-white">
               {session.loading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : isSpotifyActive ? (
+              ) : activeProvider === 'preview' ? (
                 <Disc3 className="h-3.5 w-3.5" />
               ) : (
                 <Play className="h-3.5 w-3.5 fill-current" />
@@ -252,16 +220,8 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span
-                  className={`text-[10px] font-bold uppercase tracking-wider ${
-                    isSpotifyActive ? 'text-[#1DB954]' : 'text-rose-400'
-                  }`}
-                >
-                  {isSpotifyActive
-                    ? 'Spotify'
-                    : activeProvider === 'preview'
-                    ? 'Quick Preview'
-                    : 'Anbu DJ'}
+                <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                  {activeProvider === 'preview' ? 'Quick Preview' : 'Anbu DJ'}
                 </span>
                 {hasQueue ? (
                   <span className="text-[10px] text-white/60 tabular-nums">
@@ -318,50 +278,18 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
                 type="text"
                 value={inputQuery}
                 onChange={(e) => setInputQuery(e.target.value)}
-                placeholder="Song, mood mix, YouTube URL, or Spotify..."
+                placeholder="Song, mood mix, or YouTube URL..."
                 className="w-full min-h-[38px] rounded-xl bg-white/10 border border-white/10 pl-8 pr-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-white/30"
               />
             </div>
             <button
               type="submit"
               disabled={session.loading || !inputQuery.trim()}
-              className={`shrink-0 min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold disabled:opacity-50 transition cursor-pointer ${
-                isSpotifyActive
-                  ? 'bg-[#1DB954] text-[#121212] hover:bg-[#1ed760]'
-                  : 'bg-rose-500 text-white hover:bg-rose-400'
-              }`}
+              className="shrink-0 min-h-[38px] rounded-xl px-3.5 py-1.5 text-xs font-bold bg-rose-500 text-white hover:bg-rose-400 disabled:opacity-50 transition cursor-pointer"
             >
               Play
             </button>
           </form>
-
-          {/* Provider Switcher */}
-          <div className="flex items-center gap-1.5 text-[11px]">
-            <button
-              type="button"
-              disabled={session.loading}
-              onClick={() => handleSwitchProvider('youtube')}
-              className={`flex-1 min-h-[34px] rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer border ${
-                !isSpotifyActive
-                  ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
-                  : 'bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              YouTube DJ Queue
-            </button>
-            <button
-              type="button"
-              disabled={session.loading}
-              onClick={() => handleSwitchProvider('spotify')}
-              className={`flex-1 min-h-[34px] rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer border ${
-                isSpotifyActive
-                  ? 'bg-[#1DB954]/20 border-[#1DB954]/60 text-[#1DB954]'
-                  : 'bg-white/5 border-white/10 text-white/60 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              Spotify
-            </button>
-          </div>
 
           {/* Quick Mood Mix Strip */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
@@ -393,25 +321,10 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
           {/* Player Surface */}
           {session.loading ? (
             <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 py-8 px-4 text-center">
-              <Loader2
-                className={`h-6 w-6 animate-spin ${isSpotifyActive ? 'text-[#1DB954]' : 'text-rose-400'}`}
-              />
+              <Loader2 className="h-6 w-6 animate-spin text-rose-400" />
               <p className="text-xs font-medium text-white/80">
                 Curating tracks for “{session.query}”...
               </p>
-            </div>
-          ) : isSpotifyActive && activeSpotifyUrl ? (
-            <div className="rounded-xl overflow-hidden bg-black/40 border border-white/10">
-              <iframe
-                key={activeSpotifyUrl}
-                title={`Spotify player for ${session.title}`}
-                src={activeSpotifyUrl}
-                width="100%"
-                height={isMultiTrackEmbed ? 320 : 152}
-                className="border-0 block"
-                allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-                loading="lazy"
-              />
             </div>
           ) : activeYoutubeUrl ? (
             <div className="space-y-1.5">
@@ -476,7 +389,7 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
                 </p>
                 <p className="text-[11px] text-white/65 leading-relaxed">
                   {session.error ||
-                    'Try searching with movie/artist name or paste a direct YouTube / Spotify link above.'}
+                    'Try searching with a movie/artist name or paste a direct YouTube link above.'}
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 flex-wrap">
@@ -486,16 +399,7 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 rounded-xl bg-rose-500 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-400 transition"
                 >
-                  <span>YouTube</span>
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                </a>
-                <a
-                  href={session.spotifySearchUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-xl bg-[#1DB954] px-3 py-1.5 text-xs font-bold text-[#121212] hover:bg-[#1ed760] transition"
-                >
-                  <span>Spotify</span>
+                  <span>Search on YouTube</span>
                   <ArrowUpRight className="h-3.5 w-3.5" />
                 </a>
               </div>
@@ -590,9 +494,7 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
           {/* Footer info & external links */}
           <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-white/50">
             <span className="truncate">
-              {isSpotifyActive
-                ? '30s preview · Full track with Spotify login'
-                : activeProvider === 'preview'
+              {activeProvider === 'preview'
                 ? 'Instant 30s audio preview'
                 : hasQueue
                 ? 'Auto-advances through DJ queue'
@@ -603,9 +505,7 @@ export const SpotifyFloatingWindow: React.FC<SpotifyFloatingWindowProps> = ({
                 href={session.canonicalUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`inline-flex items-center gap-1 font-semibold hover:underline ${
-                  isSpotifyActive ? 'text-[#1DB954]' : 'text-rose-400'
-                }`}
+                className="inline-flex items-center gap-1 font-semibold hover:underline text-rose-400"
               >
                 <span>Open App</span>
                 <ExternalLink className="h-2.5 w-2.5" />

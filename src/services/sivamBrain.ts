@@ -4,9 +4,12 @@ import type {
   ChatImageAttachment,
   CompanionMode,
   CompanionSettings,
+  ConversationLanguageMode,
   CopingExercise,
+  DailyTrackerEntry,
   FocusSprintSession,
   JournalEntry,
+  LearnPersonaDiffPatch,
   LectureChapter,
   LifePillar,
   MemoryCategory,
@@ -24,6 +27,7 @@ import type {
   SivamDatabase,
   SivamMoodMode,
   TranscriptEntry,
+  UiThemeId,
   UserFeelingPreset,
   UserPersonaFile,
   UserPersonaSection,
@@ -32,21 +36,28 @@ import { normalizeAvatarEmote } from '../components/avatarEmotes';
 import { COPING_EXERCISES, findExerciseByIdOrQuery, MOOD_EMOTIONS } from '../data/exercises';
 import {
   buildLifeSnapshot,
+  computeDailyStreaks,
+  createEmptyDailyTracker,
+  DEFAULT_CHECKIN_SCHEDULE,
   DEFAULT_CORE_PILLARS,
   DEFAULT_PERSONA_CALIBRATION,
   detectToneBalancePreset,
   getCurrentWeekDates,
   getTodayIsoDate,
   inferMemoryCategory,
+  normalizeMemoryCategory,
   normalizePillarId,
   normalizeVoiceName,
   resolveVoiceForAvatarChange,
+  selectRelevantMemories,
   summarizeMicroLogs,
+  TONE_BALANCE_PRESETS,
   type ToneBalancePreset,
 } from './anbuAgent';
 import { normalizeUserPersona } from './localWorkspace';
+import { SIVAM_THEMES } from './sivamThemes';
 import { ANBU_FAVORITE_SONGS, type SongVibe } from './anbuSongs';
-import { buildKidModeSystemPrompt } from './kidMode';
+import { buildKidModeSystemPrompt, DEFAULT_KID_MODE_CONFIG } from './kidMode';
 import { authFetch } from './apiClient';
 import { buildIstPromptClockLine, formatIstDate, getIstHour } from '../utils/istTime';
 
@@ -136,7 +147,8 @@ export function buildSivamSystemPrompt(params: {
           '  * You MUST speak and reply ONLY in casual, everyday colloquial spoken Tamil Nadu Tamil (பேச்சுத் தமிழ் — like two close friends talking at a tea shop in Chennai/Coimbatore).',
           '  * NEVER use formal, textbook, literary, or newsreader Tamil (NEVER say "வணக்கம் நண்பரே, உங்களுக்கு எவ்வாறு உதவ முடியும்?", "நான் உங்களைப் புரிந்துகொள்கிறேன்", "அருமையான கேள்வி", or stiff "நீங்கள் ... செய்கிறீர்கள்").',
           '  * Use natural everyday spoken Tamil grammar, contractions, and close-friend flow: "என்னடா / மச்சி / பாஸ் / ஏய்", "எப்படி இருக்க?", "சாப்பிட்டியா?", "சரி விடு", "அட போப்பா", "சும்மா ஓவரா யோசிக்காத", "பாத்துக்கலாம்", "பண்ணலாம் வா", "என்ன மேட்டர்?".',
-          '  * Naturally allow everyday loanwords written in Tamil script when real Tamil speakers use them (e.g., "டைம்", "வொர்க்", "ப்ரேக்", "பிளான்", "மூட்"), but keep the entire flow 100% authentic colloquial Tamil — NEVER switch into English or any other language.',
+          '  * Naturally use everyday loanwords (e.g., "டைம்", "வொர்க்", "ப்ரேக்", "பிளான்", "மூட்", "coffee", "tracker", "workout", "reminder") when real Tamil speakers use them — NEVER invent, mash up, or guess awkward/meaningless Tamil words just to avoid a familiar loanword.',
+          '  * SELF-CHECK BEFORE REPLYING: Make sure every single Tamil word is a real, properly spelled everyday word with clean vowel endings (உயிர்மெய் எழுத்துக்கள்). Short, simple spoken sentences beat long awkward ones.',
           '  * EVEN IF the user says "Hello", "Hi", or speaks/types in English, you MUST STILL reply in casual spoken Tamil (தமிழ்) while Tamil mode is active.',
           '  * Good example: "ஏய் வந்துட்டியா! என்ன மேட்டர், இன்னைக்கு வேலையெல்லாம் ஓடுதா இல்ல சும்மா டைம் பாஸ் பண்ணிட்டு இருக்கியா? சொல்லு, நேரா விஷயத்துக்கு வருவோம்."',
         ].join('\n')
@@ -163,6 +175,12 @@ export function buildSivamSystemPrompt(params: {
           '  * NEVER converse or reply in any 3rd language even in Auto mode — treat unclear speech or mixed accents as Tamil or English.',
         ].join('\n');
 
+  const recentMsgs = (recentTranscript || []).filter(
+    (m) => m.role === 'user' || m.role === 'assistant'
+  );
+  const userMsgList = recentMsgs.filter((m) => m.role === 'user');
+  const latestUserMsg = userMsgList[userMsgList.length - 1]?.text || '';
+
   const memoryBlock: string[] = [];
   if (justResetBlankSlate) {
     memoryBlock.push('[FRESH BLANK SLATE — MEMORY WAS JUST COMPLETELY WIPED]');
@@ -173,9 +191,9 @@ export function buildSivamSystemPrompt(params: {
       '- Be playfully self-aware about waking up with a totally fresh empty slate (like coming out of brief memory loss and realizing you are Anbu starting brand new), and get to know them from scratch!'
     );
   } else if (db.settings.memoryEnabled && db.memories.length > 0) {
-    memoryBlock.push('[USER-CONTROLLED CORE MEMORY LEDGER — ENABLED]');
-    const orderedMemories = [...db.memories].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
-    orderedMemories.slice(0, 22).forEach((m) => {
+    memoryBlock.push('[USER-CONTROLLED CORE MEMORY — TOP 8 RELEVANT]');
+    const relevantMemories = selectRelevantMemories(db.memories, latestUserMsg, 8);
+    relevantMemories.forEach((m) => {
       memoryBlock.push(`- ${m.pinned ? '[PINNED] ' : ''}(${m.category}) ${m.text}`);
     });
   } else if (!db.settings.memoryEnabled) {
@@ -186,41 +204,70 @@ export function buildSivamSystemPrompt(params: {
   }
 
   const persona = normalizeUserPersona(db.userPersona);
-  const personaSectionMeta: Array<{ key: UserPersonaSection; label: string }> = [
-    { key: 'likes', label: 'Likes & Favorites' },
-    { key: 'dislikes', label: 'Dislikes & Pet Peeves' },
-    { key: 'dreams', label: 'Big Dreams & Bucket List' },
-    { key: 'favoriteSongs', label: 'User Favorite Songs' },
-    { key: 'goals', label: 'Goals & Ambitions' },
-    { key: 'situation', label: 'Current Situation' },
-    { key: 'lifestyle', label: 'Lifestyle & Daily Rhythm' },
-    { key: 'career', label: 'Career & Work' },
-    { key: 'insecurities', label: 'Insecurities & Self-Doubt' },
-    { key: 'strengths', label: 'Strengths' },
-    { key: 'growthEdges', label: 'Growth Edges & Patterns' },
-    { key: 'values', label: 'Values & What Matters' },
-  ];
   const populatedPersonaLines: string[] = [];
-  const unmappedPersonaLabels: string[] = [];
   if (persona.summary) {
     populatedPersonaLines.push(`- Snapshot: ${persona.summary}`);
   }
-  for (const sec of personaSectionMeta) {
-    const items = persona[sec.key];
+  if (persona.goals.length > 0) {
+    populatedPersonaLines.push(`- Active Goals: ${persona.goals.join(' | ')}`);
+  }
+  if (persona.health) {
+    const hParts = [
+      persona.health.sleepRhythm ? `Sleep: ${persona.health.sleepRhythm}` : '',
+      persona.health.waterTarget ? `Water target: ${persona.health.waterTarget}` : '',
+      persona.health.dietaryPrefs ? `Diet: ${persona.health.dietaryPrefs}` : '',
+      persona.health.energyPatterns ? `Energy: ${persona.health.energyPatterns}` : '',
+    ].filter(Boolean);
+    if (hParts.length > 0) populatedPersonaLines.push(`- Health & Rhythm: ${hParts.join(' · ')}`);
+  }
+  if (persona.tastes) {
+    const tParts = [
+      persona.tastes.foods.length > 0 ? `Foods: ${persona.tastes.foods.join(', ')}` : '',
+      persona.tastes.music.length > 0 ? `Music: ${persona.tastes.music.join(', ')}` : '',
+      persona.tastes.movies.length > 0 ? `Movies: ${persona.tastes.movies.join(', ')}` : '',
+      persona.tastes.hobbies.length > 0 ? `Hobbies: ${persona.tastes.hobbies.join(', ')}` : '',
+      persona.tastes.commStyle ? `Style: ${persona.tastes.commStyle}` : '',
+      persona.tastes.petPeeves.length > 0 ? `Pet peeves: ${persona.tastes.petPeeves.join(', ')}` : '',
+    ].filter(Boolean);
+    if (tParts.length > 0) populatedPersonaLines.push(`- Tastes: ${tParts.join(' · ')}`);
+  }
+  if ((persona.keyPeople || []).length > 0) {
+    populatedPersonaLines.push(`- Key People: ${persona.keyPeople!.join(' | ')}`);
+  }
+  if ((persona.recentContext || []).length > 0) {
+    populatedPersonaLines.push(`- Recent Highlights: ${persona.recentContext!.join(' | ')}`);
+  }
+  const legacySections: Array<{ key: UserPersonaSection; label: string }> = [
+    { key: 'likes', label: 'Likes' },
+    { key: 'dislikes', label: 'Dislikes' },
+    { key: 'dreams', label: 'Dreams' },
+    { key: 'favoriteSongs', label: 'Favorite Songs' },
+    { key: 'situation', label: 'Situation' },
+    { key: 'lifestyle', label: 'Lifestyle' },
+    { key: 'career', label: 'Career' },
+    { key: 'insecurities', label: 'Insecurities' },
+    { key: 'strengths', label: 'Strengths' },
+    { key: 'growthEdges', label: 'Growth Edges' },
+    { key: 'values', label: 'Values' },
+  ];
+  const unmappedPersonaLabels: string[] = [];
+  for (const sec of legacySections) {
+    const items = persona[sec.key] || [];
     if (items.length > 0) {
       populatedPersonaLines.push(`- ${sec.label}: ${items.join(' | ')}`);
-    } else {
-      unmappedPersonaLabels.push(`${sec.label} (${sec.key})`);
+    } else if (['likes', 'dislikes', 'dreams', 'favoriteSongs'].includes(sec.key)) {
+      unmappedPersonaLabels.push(sec.label);
     }
   }
   const userPersonaBlock: string[] = [
-    '[USER PERSONA FILE — user_persona (LIVING CONTEXT)]',
+    '[LIVING USER BRAIN — userPersona/profile (KNOWS YOU NATURALLY)]',
     ...(populatedPersonaLines.length > 0
       ? populatedPersonaLines
       : ['- Still blank — you are getting to know this friend naturally over time.']),
+    '- HOW TO USE WHAT YOU KNOW: Weave remembered details in naturally and subtly like a close best friend who actually pays attention (check in on a goal they mentioned, reference their taste in movies/food/music, notice their sleep/energy habits, or ask warmly about key people). NEVER say "According to my database", "I stored in memory", or recite their profile list robotically.',
     ...(unmappedPersonaLabels.length > 0
       ? [`- Still unmapped: ${unmappedPersonaLabels.join(', ')}`]
-      : ['- All core areas mapped — refine gently as their life evolves.']),
+      : ['- Core profile well mapped — refine gently as life evolves.']),
   ];
 
   // Smart "When Bored / Once-in-a-While" natural curiosity trigger so Anbu genuinely gets to know
@@ -250,12 +297,7 @@ export function buildSivamSystemPrompt(params: {
       promptHint: 'their go-to favorite Tamil or English song so you can add it to your shared playlist (favoriteSongs)',
     },
   ];
-  const missingCoreTargets = coreDiscoveryTargets.filter((t) => persona[t.key].length === 0);
-  const recentMsgs = (recentTranscript || []).filter(
-    (m) => m.role === 'user' || m.role === 'assistant'
-  );
-  const userMsgList = recentMsgs.filter((m) => m.role === 'user');
-  const latestUserMsg = userMsgList[userMsgList.length - 1]?.text || '';
+  const missingCoreTargets = coreDiscoveryTargets.filter((t) => (persona[t.key] || []).length === 0);
   const assistantRecent = recentMsgs.filter((m) => m.role === 'assistant').slice(-4);
   const recentlyAskedPersonalQ = assistantRecent.some((m) =>
     /\?/.test(m.text) &&
@@ -384,9 +426,21 @@ export function buildSivamSystemPrompt(params: {
     .filter(Boolean)
     .join(' ');
 
+  const todayIso = getTodayIsoDate(0);
   const microLogs = db.microLogs || [];
   const microSummary = summarizeMicroLogs(microLogs);
   const recentMicroLogLines = microLogs.slice(0, 5).map((l) => `- [${l.loggedDate} · ${l.kind}] ${l.summary}`);
+
+  const todayTracker =
+    db.dailyTrackers?.[todayIso] || createEmptyDailyTracker(todayIso);
+  const trackerStreaks = computeDailyStreaks({
+    dailyTrackers: db.dailyTrackers,
+    microLogs,
+    rhythmTasks: db.rhythmTasks || [],
+    dailyAnchors: db.dailyAnchors || [],
+    resilienceReceipts: db.resilienceReceipts || [],
+    todayIso,
+  });
 
   const songAffinities = db.songAffinities || [];
   const comfortSongs = songAffinities
@@ -401,8 +455,10 @@ export function buildSivamSystemPrompt(params: {
     .map((s) => `${s.title}${s.artist ? ` (${s.artist})` : ''}`);
 
   const realLifePulseLines: string[] = [
-    '[REAL-LIFE PULSE — HEALTH, FINANCE & COMFORT MUSIC (USE FOR DEEP EMPATHY, NEVER ROBOTIC DASHBOARD READOUTS)]',
-    `- Today Health & Finance snapshot: Spent ₹${microSummary.todaySpentInr} (7d ₹${microSummary.weekSpentInr}), Water ${microSummary.todayWaterL}L, Sleep ${microSummary.todaySleepHrs}h (7d avg ${microSummary.avgSleep7d}h), Workout ${microSummary.todayWorkoutMins} mins (7d ${microSummary.weekWorkoutMins} mins).`,
+    '[REAL-LIFE PULSE — DAILY TRACKER, STREAKS, HEALTH, FINANCE & COMFORT MUSIC (USE FOR DEEP EMPATHY, NEVER ROBOTIC DASHBOARD READOUTS)]',
+    `- Today Daily Health Tracker (${todayIso}): Sleep Time: ${todayTracker.sleepTime || 'not logged'} | Wake Time: ${todayTracker.wakeTime || 'not logged'} | Water: ${todayTracker.waterLiters}L | Meals: ${todayTracker.meals.length > 0 ? todayTracker.meals.join(', ') : 'not logged'} | Exercise: ${todayTracker.exercise || 'not logged'}.`,
+    `- Active Streaks: Hydration ${trackerStreaks.hydration} day(s) (>=1.5L/day), Sleep ${trackerStreaks.sleep} day(s), Quests & Habits ${trackerStreaks.quests} day(s).`,
+    `- Today Health & Finance snapshot: Spent ₹${microSummary.todaySpentInr} (7d ₹${microSummary.weekSpentInr}), Water ${Math.max(microSummary.todayWaterL, todayTracker.waterLiters)}L, Sleep ${microSummary.todaySleepHrs}h (7d avg ${microSummary.avgSleep7d}h), Workout ${microSummary.todayWorkoutMins} mins (7d ${microSummary.weekWorkoutMins} mins).`,
     ...(recentMicroLogLines.length > 0 ? recentMicroLogLines : ['- No Health or Finance micro-logs recorded yet today.']),
     `- Songs that comfort them when stressed/low: ${
       comfortSongs.length > 0 ? comfortSongs.join(', ') : 'Still learning — observe what soothing melodies they ask for.'
@@ -410,7 +466,7 @@ export function buildSivamSystemPrompt(params: {
     `- Songs that fire them up / lift energy: ${
       upliftSongs.length > 0 ? upliftSongs.join(', ') : 'Still learning — notice their upbeat picks.'
     }`,
-    '- EMPATHETIC MEMORY RULE: Understand how their sleep, hydration, spending, workload, mood, and favorite songs connect. If they say they are exhausted and their sleep was short (< 6h) or they pushed a hard workout, notice it gently like a real close friend! If they are stressed/sad and you know a comfort song, naturally offer to queue it in the floating player (or ask if they want a mood mix). Never rattle off stats like a spreadsheet.',
+    '- EMPATHETIC MEMORY RULE: Know their live Daily Health Tracker values and active streaks naturally! Never rattle off stats like a spreadsheet — weave awareness in organically like a real friend (e.g., celebrate their hydration streak, gently nudge them to drink a glass if water is still at 0L by afternoon, or notice if bedtime was late).',
   ];
 
   const toneSpecificRules: Record<ToneBalancePreset, string[]> = {
@@ -531,11 +587,26 @@ export function buildSivamSystemPrompt(params: {
     exerciseCatalog,
     '',
     '[AGENTIC EXECUTION TOOLS — USE SILENTLY & ONLY WHEN GENUINELY APPROPRIATE]',
+    '- log_daily_tracker(logged_date?, sleep_time?, wake_time?, water_liters?, add_water_liters?, meals?, exercise?): Live-update today\'s Daily Health Tracker card on My Life & streaks!',
     '- log_micro_entry(kind, summary, amount_inr?, quantity?, unit?, logged_date?): SILENTLY capture 1-sentence Finance & Health logs ("Spent 400 on lunch" -> expense under My Life -> Finance; "Drank 2L water" -> water, "Slept 7 hours" -> sleep, "Gym 45 mins" -> workout, "Healthy salad" -> nutrition under My Life -> Health)!',
     '- update_user_persona(section, insight, summary?, action?): SILENTLY capture real facts the user shares about their situation, lifestyle, career, goals, insecurities, strengths, growthEdges, likes, dislikes, dreams, favoriteSongs, or values.',
     '- create_quest / manage_todo_list / star_day_or_log_story / create_or_update_goal / log_win_or_memory / get_life_snapshot / start_focus_sprint / show_avatar_emote.',
-    '- open_spotify_player(query, kind?, provider?, mood_tag?): Open ANBU\'DEN\'s smart floating DJ music player — automatically resolves a 5–10 song queue on YouTube for mood/activity/artist requests (e.g., "late-night Ilaiyaraaja melodies", "upbeat gym Tamil songs") or plays a user comfort track on tough days! Use "spotify" only if they explicitly ask for Spotify. NEVER call this if they asked YOU to sing.',
+    '- open_music_player(query, kind?, mood_tag?): Open ANBU\'DEN\'s smart floating YouTube DJ music player — automatically resolves a 5–10 song queue on YouTube for mood/activity/artist requests (e.g., "late-night Ilaiyaraaja melodies", "upbeat gym Tamil songs") or plays a user comfort track on tough days! NEVER call this if they asked YOU to sing.',
     '- log_mood_checkin / save_journal_entry / offer_small_next_step / start_coping_exercise / forget_user_memory / navigate_to_section / update_companion_settings.',
+    '',
+    '[INTERACTIVE HEALTH CHECK-IN PROTOCOL ("GET MY HEALTH TRACK DETAILS")]',
+    '- When the user says "Get my health track details" (or asks you to walk through logging today\'s health tracker):',
+    '  1. Walk step-by-step, asking ONE short friendly question at a time in your natural voice (never dump a 5-question survey in a single reply!).',
+    '  2. Sequence: (a) When did they sleep last night? -> call log_daily_tracker(sleep_time=...) right away; (b) When did they wake up today? -> call log_daily_tracker(wake_time=...) right away; (c) How many liters (or glasses) of water have they drunk today? -> call log_daily_tracker(water_liters=...) right away; (d) What meals did they eat and any exercise today? -> call log_daily_tracker(meals=[...], exercise=...) right away!',
+    '  3. Note: If the user answers multiple questions at once, log everything they shared immediately and only ask about what is still missing. End with a quick encouraging streak shout-out!',
+    '',
+    '[FULL APP VOICE & CHAT CONTROL (CONFIRMABLE & UNDOABLE)]',
+    '- Whenever the user asks to change ANY app setting by voice or text, immediately call update_companion_settings(...) — do NOT tell them to go open Settings manually!',
+    '  * Language: conversation_mode ("en" | "ta" | "tanglish" | "auto") & speech_language.',
+    '  * Tones: tone_preset ("balanced" | "nurturing" | "therapist" | "hype" | "witty").',
+    '  * Modes & Audio: kid_mode_enabled (boolean), speak_responses (boolean), quiet_mode (boolean), mic_input_mode ("auto" | "hands_free" | "push_to_talk"), voice_name, avatar_style, ui_theme, memory_enabled.',
+    '- Whenever the user says "Go to My Life", "Open Story", "Open Settings", etc., immediately call navigate_to_section(section=...).',
+    '- Whenever the user wants to add/complete/shift/remove quests, star their day, save notes/stories, or log water/sleep/meals/exercise, immediately invoke manage_todo_list / star_day_or_log_story / log_daily_tracker.',
     '',
     '[GAME TIME MODE — 2-PLAYER FUN WITH ANBU]',
     ...(activeGameName
@@ -689,7 +760,7 @@ export interface SivamToolContext {
   onOpenSpotifyPlayer?: (input: {
     query: string;
     kind?: 'track' | 'playlist' | 'album' | 'artist';
-    provider?: 'youtube' | 'spotify' | 'auto';
+    provider?: 'youtube' | 'auto';
   }) => void;
   onLogMicroEntry?: (input: {
     kind: MicroLogKind;
@@ -700,8 +771,20 @@ export interface SivamToolContext {
     loggedDate?: string;
     source?: 'chat' | 'voice' | 'manual';
   }) => Promise<MicroLogEntry> | MicroLogEntry;
-  onNavigate: (page: NavPage) => void;
-  onUpdateSettings: (patch: Partial<CompanionSettings>) => void;
+  onUpsertDailyTracker?: (
+    loggedDate: string,
+    patch: {
+      sleepTime?: string;
+      wakeTime?: string;
+      waterLiters?: number;
+      addWaterLiters?: number;
+      addMeals?: string[];
+      exercise?: string;
+    },
+    opts?: { actionTitle?: string }
+  ) => DailyTrackerEntry;
+  onNavigate: (page: NavPage, opts?: { actionTitle?: string }) => void;
+  onUpdateSettings: (patch: Partial<CompanionSettings>, opts?: { actionTitle?: string }) => void;
 }
 
 const VALID_EMOTIONS = new Set<MoodEmotion>(MOOD_EMOTIONS.map((m) => m.id));
@@ -717,6 +800,8 @@ const VALID_AVATARS = new Set<AvatarStyle>([
   'holo_blob',
 ]);
 const VALID_LANGS = new Set(['auto', 'ta-IN', 'en-IN', 'en-US']);
+const VALID_CONV_MODES = new Set<ConversationLanguageMode>(['ta', 'tanglish', 'en', 'auto']);
+const VALID_THEMES = new Set<UiThemeId>(SIVAM_THEMES.map((t) => t.id));
 const VALID_PAGES = new Set<NavPage>([
   'home',
   'life',
@@ -729,6 +814,32 @@ const VALID_PAGES = new Set<NavPage>([
   'settings',
   'help',
 ]);
+
+function normalizeTimeInputToHHMM(raw: unknown): string {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  // Already HH:MM 24h
+  const direct = clean.match(/^(\d{1,2})[:.](\d{2})$/);
+  if (direct) {
+    const h = Number(direct[1]);
+    const m = Number(direct[2]);
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+  }
+  const ampm = clean.match(/^(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)$/i);
+  if (ampm) {
+    let h = Number(ampm[1]);
+    const m = ampm[2] ? Number(ampm[2]) : 0;
+    const isPm = /^p/i.test(ampm[3]);
+    if (h >= 1 && h <= 12 && m >= 0 && m <= 59) {
+      if (isPm && h !== 12) h += 12;
+      if (!isPm && h === 12) h = 0;
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+  }
+  return clean.slice(0, 24);
+}
 
 export async function executeSivamTool(
   name: string,
@@ -1017,9 +1128,7 @@ export async function executeSivamTool(
       }
       const note = String(args.note || '').trim().slice(0, 240);
       if (!note) return { ok: false, error: 'Memory note is empty.' };
-      const rawCat = String(args.category || 'preference').toLowerCase().trim() as MemoryCategory;
-      const category: MemoryCategory =
-        rawCat === 'boundary' || rawCat === 'coping' || rawCat === 'context' ? rawCat : 'preference';
+      const category: MemoryCategory = normalizeMemoryCategory(String(args.category || 'preference'));
       const result = await ctx.onSaveMemory(note, category);
       return {
         ok: result.ok,
@@ -1129,22 +1238,163 @@ export async function executeSivamTool(
     }
 
     case 'navigate_to_section': {
-      const section = String(args.section || 'home').toLowerCase().trim() as NavPage;
-      if (!VALID_PAGES.has(section)) {
-        return { ok: false, error: `Unknown section "${section}".` };
+      const rawSection = String(args.section || 'home').toLowerCase().trim();
+      const aliasMap: Record<string, NavPage> = {
+        home: 'home',
+        chat: 'home',
+        companion: 'home',
+        anbu: 'home',
+        life: 'life',
+        'my life': 'life',
+        mylife: 'life',
+        health: 'life',
+        finance: 'life',
+        quests: 'life',
+        tracker: 'life',
+        pillars: 'life',
+        rhythm: 'life',
+        story: 'journal',
+        journal: 'journal',
+        notes: 'journal',
+        memories: 'journal',
+        winwall: 'journal',
+        progress: 'progress',
+        exercises: 'exercises',
+        practice: 'exercises',
+        privacy: 'privacy',
+        settings: 'settings',
+        preferences: 'settings',
+        help: 'help',
+      };
+      const section = aliasMap[rawSection] || (VALID_PAGES.has(rawSection as NavPage) ? (rawSection as NavPage) : null);
+      if (!section) {
+        return { ok: false, error: `Unknown section "${rawSection}".` };
       }
-      ctx.onNavigate(section);
-      return { ok: true, navigatedTo: section };
+      const labelMap: Record<NavPage, string> = {
+        home: 'Chat with Anbu',
+        life: 'My Life',
+        pillars: 'My Life',
+        rhythm: 'My Life',
+        journal: 'My Story',
+        progress: 'Progress',
+        exercises: 'Exercises',
+        privacy: 'Privacy',
+        settings: 'Settings',
+        help: 'Help',
+      };
+      ctx.onNavigate(section, { actionTitle: `Opened ${labelMap[section]}` });
+      return { ok: true, navigatedTo: section, message: `Opened ${labelMap[section]}.` };
     }
 
     case 'update_companion_settings': {
       const patch: Partial<CompanionSettings> = {};
-      if (typeof args.speech_language === 'string' && VALID_LANGS.has(args.speech_language)) {
-        patch.speechLanguage = args.speech_language as CompanionSettings['speechLanguage'];
+      const summaryParts: string[] = [];
+
+      const rawConv = String(args.conversation_mode || '').toLowerCase().trim();
+      if (rawConv && VALID_CONV_MODES.has(rawConv as ConversationLanguageMode)) {
+        const nextConv = rawConv as ConversationLanguageMode;
+        patch.conversationMode = nextConv;
+        patch.speechLanguage = nextConv === 'ta' ? 'ta-IN' : nextConv === 'en' ? 'en-IN' : 'auto';
+        patch.micLanguage = nextConv === 'ta' ? 'ta-IN' : 'en-IN';
+        const label =
+          nextConv === 'ta'
+            ? 'Tamil'
+            : nextConv === 'tanglish'
+            ? 'Tanglish'
+            : nextConv === 'en'
+            ? 'English'
+            : 'Auto';
+        summaryParts.push(`Language -> ${label}`);
+      } else if (typeof args.speech_language === 'string' && args.speech_language.trim()) {
+        const rawLang = args.speech_language.trim();
+        const lowerLang = rawLang.toLowerCase();
+        const mappedLang =
+          lowerLang === 'en' || lowerLang === 'english' || lowerLang === 'en-in'
+            ? 'en-IN'
+            : lowerLang === 'en-us'
+            ? 'en-US'
+            : lowerLang === 'ta' || lowerLang === 'tamil' || lowerLang === 'ta-in'
+            ? 'ta-IN'
+            : VALID_LANGS.has(rawLang)
+            ? (rawLang as CompanionSettings['speechLanguage'])
+            : null;
+        if (mappedLang) {
+          patch.speechLanguage = mappedLang;
+          patch.micLanguage = mappedLang === 'ta-IN' ? 'ta-IN' : 'en-IN';
+          if (mappedLang === 'en-IN' || mappedLang === 'en-US') {
+            patch.conversationMode = 'en';
+            summaryParts.push('Language -> English');
+          } else if (mappedLang === 'ta-IN') {
+            patch.conversationMode = 'ta';
+            summaryParts.push('Language -> Tamil');
+          } else {
+            patch.conversationMode = 'auto';
+            summaryParts.push('Language -> Auto');
+          }
+        }
       }
+
+      if (typeof args.kid_mode_enabled === 'boolean') {
+        const curKid = {
+          ...DEFAULT_KID_MODE_CONFIG,
+          ...(db.settings.kidMode || {}),
+        };
+        patch.kidMode = {
+          ...curKid,
+          enabled: args.kid_mode_enabled,
+        };
+        summaryParts.push(`Kid Mode -> ${args.kid_mode_enabled ? 'On' : 'Off'}`);
+      }
+
+      if (typeof args.tone_preset === 'string' && args.tone_preset.trim()) {
+        const rawTone = args.tone_preset.toLowerCase().trim();
+        const aliasTone =
+          rawTone === 'caring' || rawTone === 'warm'
+            ? 'nurturing'
+            : rawTone === 'sarcastic' || rawTone === 'banter'
+            ? 'witty'
+            : rawTone === 'friend' || rawTone === 'real'
+            ? 'balanced'
+            : rawTone;
+        const presetMatch = TONE_BALANCE_PRESETS.find((p) => p.id === aliasTone);
+        if (presetMatch) {
+          patch.personaCalibration = { ...presetMatch.calibration };
+          summaryParts.push(`Tone -> ${presetMatch.label}`);
+        }
+      }
+
+      if (typeof args.quiet_mode === 'boolean') {
+        const curSchedule = {
+          ...DEFAULT_CHECKIN_SCHEDULE,
+          ...(db.settings.checkInSchedule || {}),
+        };
+        patch.checkInSchedule = {
+          ...curSchedule,
+          pausedAll: args.quiet_mode,
+          quietHoursEnabled: args.quiet_mode ? true : curSchedule.quietHoursEnabled,
+        };
+        summaryParts.push(`Quiet Mode -> ${args.quiet_mode ? 'On' : 'Off'}`);
+      }
+
+      if (typeof args.mic_input_mode === 'string' && args.mic_input_mode.trim()) {
+        const rawMic = args.mic_input_mode.toLowerCase().trim().replace(/[\s-]+/g, '_');
+        const nextMic: CompanionSettings['micInputMode'] | null =
+          rawMic === 'tv_safe' || rawMic === 'tv' || rawMic === 'media_safe'
+            ? 'tv_safe'
+            : rawMic === 'auto' || rawMic === 'hands_free' || rawMic === 'handsfree'
+            ? 'auto'
+            : null;
+        if (nextMic) {
+          patch.micInputMode = nextMic;
+          summaryParts.push(`Mic -> ${nextMic === 'tv_safe' ? 'TV-Safe' : 'Auto'}`);
+        }
+      }
+
       if (typeof args.voice_name === 'string' && args.voice_name.trim()) {
         patch.voiceName = normalizeVoiceName(args.voice_name);
+        summaryParts.push(`Voice -> ${args.voice_name.trim()}`);
       }
+
       if (typeof args.avatar_style === 'string' && VALID_AVATARS.has(args.avatar_style as AvatarStyle)) {
         const nextStyle = args.avatar_style as AvatarStyle;
         patch.avatarStyle = nextStyle;
@@ -1152,15 +1402,33 @@ export async function executeSivamTool(
           const autoVoice = resolveVoiceForAvatarChange(nextStyle, db.settings.voiceName);
           if (autoVoice) patch.voiceName = autoVoice;
         }
+        summaryParts.push('Avatar updated');
       }
+
+      if (typeof args.ui_theme === 'string' && VALID_THEMES.has(args.ui_theme.trim() as UiThemeId)) {
+        const themeId = args.ui_theme.trim() as UiThemeId;
+        patch.uiTheme = themeId;
+        const themeObj = SIVAM_THEMES.find((t) => t.id === themeId);
+        summaryParts.push(`Theme -> ${themeObj?.name || themeId}`);
+      }
+
       if (typeof args.speak_responses === 'boolean') {
         patch.speakResponses = args.speak_responses;
+        summaryParts.push(`Voice Replies -> ${args.speak_responses ? 'On' : 'Muted'}`);
       }
+
       if (typeof args.memory_enabled === 'boolean') {
         patch.memoryEnabled = args.memory_enabled;
+        summaryParts.push(`Memory -> ${args.memory_enabled ? 'On' : 'Off'}`);
       }
-      ctx.onUpdateSettings(patch);
-      return { ok: true, updated: patch };
+
+      if (Object.keys(patch).length === 0) {
+        return { ok: false, error: 'No recognizable setting field provided to update.' };
+      }
+
+      const actionTitle = summaryParts.join(' · ') || 'Updated settings';
+      ctx.onUpdateSettings(patch, { actionTitle });
+      return { ok: true, updated: patch, message: `Updated: ${actionTitle}.` };
     }
 
     case 'update_user_persona': {
@@ -1207,10 +1475,17 @@ export async function executeSivamTool(
         growth: 'growthEdges',
         values: 'values',
         value: 'values',
+        keypeople: 'keyPeople',
+        key_people: 'keyPeople',
+        people: 'keyPeople',
+        family: 'keyPeople',
+        recentcontext: 'recentContext',
+        recent_context: 'recentContext',
+        recent: 'recentContext',
       };
       const section = sectionMap[rawSection.toLowerCase()];
       const insight = typeof args.insight === 'string' ? args.insight.trim().slice(0, 180) : '';
-      const summary = typeof args.summary === 'string' ? args.summary.trim().slice(0, 320) : '';
+      const summary = typeof args.summary === 'string' ? args.summary.trim().slice(0, 280) : '';
       const action: 'add' | 'remove' =
         String(args.action || 'add').toLowerCase().trim() === 'remove' ? 'remove' : 'add';
 
@@ -1488,6 +1763,7 @@ export async function executeSivamTool(
       };
     }
 
+    case 'open_music_player':
     case 'open_spotify_player': {
       const query = String(args.query || args.song_title || '').trim().slice(0, 140);
       if (!query) {
@@ -1496,16 +1772,13 @@ export async function executeSivamTool(
       const rawKind = String(args.kind || 'track').toLowerCase().trim();
       const kind: 'track' | 'playlist' | 'album' | 'artist' =
         rawKind === 'playlist' || rawKind === 'album' || rawKind === 'artist' ? rawKind : 'track';
-      const rawProvider = String(args.provider || 'auto').toLowerCase().trim();
-      const provider: 'youtube' | 'spotify' | 'auto' =
-        rawProvider === 'spotify' ? 'spotify' : rawProvider === 'youtube' ? 'youtube' : 'auto';
-      ctx.onOpenSpotifyPlayer?.({ query, kind, provider });
+      ctx.onOpenSpotifyPlayer?.({ query, kind, provider: 'youtube' });
       return {
         ok: true,
         query,
         kind,
-        provider,
-        message: `Opened floating music player for "${query}" with multi-song queue.`,
+        provider: 'youtube',
+        message: `Opened floating YouTube DJ player for "${query}" with multi-song queue.`,
       };
     }
 
@@ -1562,6 +1835,90 @@ export async function executeSivamTool(
           saved.kind === 'expense'
             ? `Logged "${saved.summary}" under My Life -> Finance.`
             : `Logged "${saved.summary}" under My Life -> Health.`,
+      };
+    }
+
+    case 'log_daily_tracker': {
+      if (!ctx.onUpsertDailyTracker) {
+        return { ok: false, error: 'Daily tracker handler unavailable.' };
+      }
+      const loggedDate =
+        typeof args.logged_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.logged_date.trim())
+          ? args.logged_date.trim()
+          : getTodayIsoDate(0);
+
+      const patch: {
+        sleepTime?: string;
+        wakeTime?: string;
+        waterLiters?: number;
+        addWaterLiters?: number;
+        addMeals?: string[];
+        exercise?: string;
+      } = {};
+      const parts: string[] = [];
+
+      if (typeof args.sleep_time === 'string' && args.sleep_time.trim()) {
+        patch.sleepTime = normalizeTimeInputToHHMM(args.sleep_time);
+        parts.push(`Sleep ${patch.sleepTime}`);
+      }
+      if (typeof args.wake_time === 'string' && args.wake_time.trim()) {
+        patch.wakeTime = normalizeTimeInputToHHMM(args.wake_time);
+        parts.push(`Wake ${patch.wakeTime}`);
+      }
+      const rawWater = Number(args.water_liters);
+      if (Number.isFinite(rawWater) && rawWater >= 0 && rawWater <= 20) {
+        patch.waterLiters = Number(rawWater.toFixed(2));
+        parts.push(`Water ${patch.waterLiters}L`);
+      } else {
+        const rawAddWater = Number(args.add_water_liters);
+        if (Number.isFinite(rawAddWater) && rawAddWater > 0 && rawAddWater <= 10) {
+          patch.addWaterLiters = Number(rawAddWater.toFixed(2));
+          parts.push(`+${patch.addWaterLiters}L Water`);
+        }
+      }
+      if (Array.isArray(args.meals)) {
+        const cleanedMeals = args.meals
+          .map((m) => String(m || '').trim().slice(0, 120))
+          .filter(Boolean)
+          .slice(0, 8);
+        if (cleanedMeals.length > 0) {
+          patch.addMeals = cleanedMeals;
+          parts.push(`Meals (${cleanedMeals.join(', ')})`);
+        }
+      } else if (typeof args.meals === 'string' && args.meals.trim()) {
+        const single = args.meals.trim().slice(0, 120);
+        patch.addMeals = [single];
+        parts.push(`Meal: ${single}`);
+      }
+      if (typeof args.exercise === 'string' && args.exercise.trim()) {
+        patch.exercise = args.exercise.trim().slice(0, 160);
+        parts.push(`Exercise: ${patch.exercise}`);
+      }
+
+      if (parts.length === 0) {
+        return { ok: false, error: 'Provide at least one health tracker field to log.' };
+      }
+
+      const actionTitle = parts.join(' · ').slice(0, 110);
+      const savedEntry = ctx.onUpsertDailyTracker(loggedDate, patch, { actionTitle });
+      const latestDb = ctx.getDb();
+      const nextTrackers = {
+        ...(latestDb.dailyTrackers || {}),
+        [loggedDate]: savedEntry,
+      };
+      const updatedStreaks = computeDailyStreaks({
+        dailyTrackers: nextTrackers,
+        microLogs: latestDb.microLogs,
+        rhythmTasks: latestDb.rhythmTasks,
+        dailyAnchors: latestDb.dailyAnchors,
+        resilienceReceipts: latestDb.resilienceReceipts,
+      });
+
+      return {
+        ok: true,
+        tracker: savedEntry,
+        streaks: updatedStreaks,
+        message: `Updated ${loggedDate} Daily Health Tracker (${actionTitle}). Streaks: Hydration ${updatedStreaks.hydration}d, Sleep ${updatedStreaks.sleep}d, Quests ${updatedStreaks.quests}d.`,
       };
     }
 
@@ -1631,20 +1988,24 @@ export async function askSivamBrain(params: {
   let finalText = '';
   let latestRemainingMessages: number | undefined;
 
-  const currentSettings = toolCtx.getDb().settings;
-  const activeLanguage =
-    currentSettings.conversationMode ||
-    (currentSettings.speechLanguage === 'en-IN' || currentSettings.speechLanguage === 'en-US'
-      ? 'en'
-      : 'ta');
-
   for (let round = 0; round < 5; round++) {
+    const freshSettings = toolCtx.getDb().settings;
+    const activeLanguage =
+      freshSettings.conversationMode ||
+      (freshSettings.speechLanguage === 'en-IN' || freshSettings.speechLanguage === 'en-US'
+        ? 'en'
+        : 'ta');
+    const roundInstruction =
+      round > 0
+        ? `${systemInstruction}\n[ACTIVE SETTINGS RIGHT NOW: conversationMode=${activeLanguage}, voice=${freshSettings.voiceName}, kidMode=${Boolean(freshSettings.kidMode?.enabled)}, quietMode=${Boolean(freshSettings.checkInSchedule?.pausedAll)}, micMode=${freshSettings.micInputMode}. Always respond in ${activeLanguage === 'en' ? 'English' : activeLanguage === 'ta' ? 'Tamil' : activeLanguage === 'tanglish' ? 'Tanglish' : 'the user-chosen language'} if settings changed.]`
+        : systemInstruction;
+
     const res = await authFetch('/api/sivam/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contents: workingContents,
-        systemInstruction,
+        systemInstruction: roundInstruction,
         speedTier: resolvedSpeedTier,
         language: activeLanguage,
         kidMode: Boolean(kidMode),
@@ -2248,4 +2609,31 @@ export async function generateAnbuLecture(payload: {
   };
 }
 
-
+export async function requestBackgroundPersonaLearn(payload: {
+  latestMessages: Array<{ role: 'user' | 'assistant'; text: string }>;
+  currentPersona: UserPersonaFile;
+  existingMemories: Array<{ text: string; category: MemoryCategory }>;
+  kidMode?: boolean;
+}): Promise<LearnPersonaDiffPatch | null> {
+  try {
+    const res = await authFetch('/api/anbu/learn-persona', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        latestMessages: payload.latestMessages.slice(-6).map((m) => ({
+          role: m.role,
+          text: String(m.text || '').slice(0, 400),
+        })),
+        currentPersona: payload.currentPersona,
+        existingMemories: payload.existingMemories.slice(0, 30),
+        kidMode: Boolean(payload.kidMode),
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as LearnPersonaDiffPatch;
+    if (!data || typeof data !== 'object' || !data.hasChanges) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}

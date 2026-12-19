@@ -47,6 +47,7 @@ import type {
   CountryCode,
   CrisisAssessment,
   DailyAnchor,
+  DailyTrackerEntry,
   FocusSprintSession,
   GameTimePresetId,
   GameTimeSession,
@@ -94,6 +95,7 @@ import {
   DEFAULT_MAINTENANCE_MESSAGE,
   deleteActivationCodeCloud,
   deleteAllUserDataCloud,
+  deleteDailyTrackerCloud,
   deleteJournalEntryCloud,
   deleteMemoryCloud,
   deleteMicroLogCloud,
@@ -127,6 +129,7 @@ import {
   updateProfileCloud,
   updateSettingsCloud,
   updateUserAccessCloud,
+  upsertDailyTrackerCloud,
   upsertPillarCloud,
   upsertQuestCloud,
 } from './services/sivamFirestore';
@@ -169,14 +172,17 @@ import {
   buildWelcomeGreeting,
   executeSivamTool,
   generateAnbuLecture,
+  requestBackgroundPersonaLearn,
   SivamApiError,
   type SivamToolContext,
 } from './services/sivamBrain';
 import {
   analyzeProactiveNudge,
+  applyPersonaDiffPatch,
   buildAnbuPersonaReply,
   buildReminderNudgeCopy,
   classifySongVibeBucket,
+  createEmptyDailyTracker,
   DEFAULT_CHECKIN_SCHEDULE,
   DEFAULT_CORE_PILLARS,
   detectAutonomousActions,
@@ -185,11 +191,14 @@ import {
   detectToneBalancePreset,
   getMoodModeForTonePreset,
   getTodayIsoDate,
+  MAX_ACTIVE_MEMORIES,
+  mergeOrDedupeMemory,
   normalizePillarId,
   normalizeVoiceName,
   pickMicroSprintTask,
   resolveEffectiveVoiceName,
   resolveVoiceForAvatarChange,
+  shouldTriggerBackgroundLearn,
   USER_FEELING_PRESETS,
 } from './services/anbuAgent';
 import {
@@ -308,28 +317,14 @@ function detectSpotifyRequest(rawText: string): {
   wantsPlayer: boolean;
   query: string;
   kind: 'track' | 'playlist' | 'album' | 'artist';
-  provider: 'youtube' | 'spotify' | 'auto';
+  provider: 'youtube' | 'auto';
 } {
   const cleaned = String(rawText || '').trim();
   if (!cleaned) {
     return { wantsPlayer: false, query: '', kind: 'track', provider: 'auto' };
   }
 
-  // 1. Direct Spotify URL
-  const directSpotify = cleaned.match(
-    /https?:\/\/open\.spotify\.com\/(?:intl-[a-z0-9-]+\/)?(track|playlist|album|artist)\/([A-Za-z0-9]{10,32})/i
-  );
-  if (directSpotify) {
-    const rawKind = directSpotify[1].toLowerCase();
-    return {
-      wantsPlayer: true,
-      query: directSpotify[0],
-      kind: rawKind === 'playlist' || rawKind === 'album' || rawKind === 'artist' ? rawKind : 'track',
-      provider: 'spotify',
-    };
-  }
-
-  // 2. Direct YouTube / YouTube Music URL
+  // 1. Direct YouTube / YouTube Music URL
   const directYoutube = cleaned.match(
     /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i
   );
@@ -342,7 +337,6 @@ function detectSpotifyRequest(rawText: string): {
     };
   }
 
-  const mentionsSpotify = /\bspotify\b|ஸ்பாட்டிஃபை|ஸ்பாட்டிபை/i.test(cleaned);
   const mentionsYoutubeMusic =
     /\b(youtube\s*music|yt\s*music|on\s+youtube|from\s+youtube|in\s+youtube|youtube\s+song|yt\s+song)\b|^(?:hey\s+anbu[,\s]+|anbu[,\s]+)?(?:open\s+|play\s+)?(?:youtube|yt)\b|யூடியூப்/i.test(
       cleaned
@@ -359,15 +353,11 @@ function detectSpotifyRequest(rawText: string): {
       cleaned
     );
 
-  if (!mentionsSpotify && !mentionsYoutubeMusic && (!mentionsGenericPlayMusic || isLikelyGamePlay)) {
+  if (!mentionsYoutubeMusic && (!mentionsGenericPlayMusic || isLikelyGamePlay)) {
     return { wantsPlayer: false, query: '', kind: 'track', provider: 'auto' };
   }
 
-  const provider: 'youtube' | 'spotify' | 'auto' = mentionsYoutubeMusic
-    ? 'youtube'
-    : mentionsSpotify
-    ? 'spotify'
-    : 'youtube';
+  const provider: 'youtube' = 'youtube';
 
   const kind: 'track' | 'playlist' | 'album' | 'artist' = /\bplaylist\b|பிளேலிஸ்ட்/i.test(cleaned)
     ? 'playlist'
@@ -380,16 +370,15 @@ function detectSpotifyRequest(rawText: string): {
   const stripped = cleaned
     .replace(/^(hey\s+anbu|anbu)[,\s]+/i, '')
     .replace(
-      /\b(please|pls|can you|could you|hey|open|launch|start|play|put|stream|song|songs|music|track|playlist|album|on|from|in|spotify|youtube music|yt music|youtube|for me|right now|paatu|pattu|poda|podu)\b/gi,
+      /\b(please|pls|can you|could you|hey|open|launch|start|play|put|stream|song|songs|music|track|playlist|album|on|from|in|youtube music|yt music|youtube|for me|right now|paatu|pattu|poda|podu)\b/gi,
       ' '
     )
-    .replace(/(ஸ்பாட்டிஃபை|ஸ்பாட்டிபை|யூடியூப்|பாட்டு|பாடல்|போடு|திற|ப்ளே|பண்ணு)/g, ' ')
+    .replace(/(யூடியூப்|பாட்டு|பாடல்|போடு|திற|ப்ளே|பண்ணு)/g, ' ')
     .replace(/[?!.]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
   if (
-    !mentionsSpotify &&
     !mentionsYoutubeMusic &&
     /^(a|some|any|something|anything|nice|good|music|songs|song)?$/i.test(stripped)
   ) {
@@ -581,6 +570,8 @@ export function App() {
   }, [db, effectiveIsPro]);
 
   const [activePage, setActivePage] = useState<NavPage>('home');
+  const activePageRef = useRef<NavPage>(activePage);
+  activePageRef.current = activePage;
   const [mode, setMode] = useState<CompanionMode>('reflect');
   const [activeExercise, setActiveExercise] = useState<CopingExercise | null>(null);
 
@@ -598,6 +589,7 @@ export function App() {
   const [userVoiceActive, setUserVoiceActive] = useState(false);
   const [liveUserCaption, setLiveUserCaption] = useState('');
   const [liveBackgroundActions, setLiveBackgroundActions] = useState<AgenticActionNotice[]>([]);
+  const exchangesSinceLearnRef = useRef<number>(0);
   const [chatBusy, setChatBusy] = useState(false);
   const [liveDraftText, setLiveDraftText] = useState('');
   const [dismissedNudgeIds, setDismissedNudgeIds] = useState<string[]>([]);
@@ -1403,6 +1395,78 @@ export function App() {
     }
   }, []);
 
+  const handleUpsertDailyTracker = useCallback(
+    (
+      loggedDate: string,
+      patch: Partial<Omit<DailyTrackerEntry, 'loggedDate' | 'updatedAt'>> & {
+        addWaterLiters?: number;
+        addMeals?: string[];
+      }
+    ): DailyTrackerEntry => {
+      const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(loggedDate)
+        ? loggedDate
+        : getTodayIsoDate(0);
+      const prevMap = dbRef.current.dailyTrackers || {};
+      const existing = prevMap[safeDate] || createEmptyDailyTracker(safeDate);
+      let nextWater =
+        typeof patch.waterLiters === 'number' && Number.isFinite(patch.waterLiters)
+          ? patch.waterLiters
+          : existing.waterLiters;
+      if (typeof patch.addWaterLiters === 'number' && Number.isFinite(patch.addWaterLiters)) {
+        nextWater = Number((nextWater + patch.addWaterLiters).toFixed(2));
+      }
+      nextWater = Math.max(0, Math.min(20, Number(nextWater.toFixed(2))));
+
+      let nextMeals = Array.isArray(patch.meals) ? [...patch.meals] : [...existing.meals];
+      if (Array.isArray(patch.addMeals) && patch.addMeals.length > 0) {
+        const seen = new Set(nextMeals.map((m) => m.trim().toLowerCase()));
+        for (const rawM of patch.addMeals) {
+          const cleaned = String(rawM || '').trim().slice(0, 120);
+          if (cleaned && !seen.has(cleaned.toLowerCase())) {
+            seen.add(cleaned.toLowerCase());
+            nextMeals.push(cleaned);
+          }
+        }
+      }
+      nextMeals = nextMeals.map((m) => m.trim().slice(0, 120)).filter(Boolean).slice(0, 20);
+
+      const updated: DailyTrackerEntry = {
+        loggedDate: safeDate,
+        sleepTime:
+          typeof patch.sleepTime === 'string'
+            ? patch.sleepTime.trim().slice(0, 24)
+            : existing.sleepTime,
+        wakeTime:
+          typeof patch.wakeTime === 'string'
+            ? patch.wakeTime.trim().slice(0, 24)
+            : existing.wakeTime,
+        waterLiters: nextWater,
+        meals: nextMeals,
+        exercise:
+          typeof patch.exercise === 'string'
+            ? patch.exercise.trim().slice(0, 160)
+            : existing.exercise,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const nextTrackers = { ...prevMap, [safeDate]: updated };
+      dbRef.current = { ...dbRef.current, dailyTrackers: nextTrackers };
+      setDb((prev) => ({
+        ...prev,
+        dailyTrackers: {
+          ...(prev.dailyTrackers || {}),
+          [safeDate]: updated,
+        },
+      }));
+      const uid = authUserRef.current?.uid;
+      if (uid) {
+        void upsertDailyTrackerCloud(uid, updated);
+      }
+      return updated;
+    },
+    []
+  );
+
   const recordSongAffinity = useCallback(
     (title: string, artist: string | null, query: string) => {
       const cleanTitle = String(title || query || '').trim().slice(0, 100);
@@ -1635,24 +1699,46 @@ export function App() {
     async (
       text: string,
       category: MemoryCategory
-    ): Promise<{ ok: boolean; reason?: string; item?: MemoryItem }> => {
+    ): Promise<{
+      ok: boolean;
+      reason?: string;
+      item?: MemoryItem;
+      previous?: MemoryItem;
+      merged?: boolean;
+    }> => {
       if (!dbRef.current.settings.memoryEnabled) {
         return { ok: false, reason: 'Memory is currently turned off.' };
       }
-      const now = new Date().toISOString();
-      const item: MemoryItem = {
-        id: safeId(`mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, 'mem'),
-        text: text.trim().slice(0, 240),
-        category,
-        createdAt: now,
-        updatedAt: now,
-      };
-      setDb((prev) => ({ ...prev, memories: [item, ...prev.memories] }));
+      const res = mergeOrDedupeMemory(
+        dbRef.current.memories || [],
+        {
+          text,
+          category,
+          idFactory: () => safeId(`mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, 'mem'),
+        },
+        MAX_ACTIVE_MEMORIES
+      );
+      setDb((prev) => ({ ...prev, memories: res.nextMemories }));
       const uid = authUserRef.current?.uid;
       if (uid) {
-        await createMemoryCloud(uid, item);
+        if (res.action === 'merge') {
+          await updateMemoryCloud(uid, res.item.id, {
+            text: res.item.text,
+            category: res.item.category,
+          });
+        } else {
+          await createMemoryCloud(uid, res.item);
+        }
+        if (res.evictIds.length > 0) {
+          await Promise.all(res.evictIds.map((id) => deleteMemoryCloud(uid, id)));
+        }
       }
-      return { ok: true, item };
+      return {
+        ok: true,
+        item: res.item,
+        previous: res.previous,
+        merged: res.action === 'merge',
+      };
     },
     []
   );
@@ -2552,16 +2638,18 @@ export function App() {
         dislikes: [...current.dislikes],
         dreams: [...current.dreams],
         favoriteSongs: [...current.favoriteSongs],
+        keyPeople: [...(current.keyPeople || [])],
+        recentContext: [...(current.recentContext || [])],
         updatedAt: new Date().toISOString(),
       };
 
       if (input.summary !== undefined && input.summary.trim()) {
-        next.summary = input.summary.replace(/\s+/g, ' ').trim().slice(0, 320);
+        next.summary = input.summary.replace(/\s+/g, ' ').trim().slice(0, 280);
       }
 
       if (input.section && input.insight && input.insight.trim()) {
         const cleanInsight = input.insight.replace(/\s+/g, ' ').trim().slice(0, 180);
-        const list = next[input.section];
+        const list = next[input.section] || [];
         const lower = cleanInsight.toLowerCase();
         if (input.action === 'remove') {
           next[input.section] = list.filter(
@@ -2842,40 +2930,34 @@ export function App() {
     async (
       rawQuery: string,
       kindHint: 'track' | 'playlist' | 'album' | 'artist' = 'track',
-      opts?: { skipChatMessage?: boolean; provider?: 'youtube' | 'spotify' | 'auto' }
+      opts?: { skipChatMessage?: boolean; provider?: 'youtube' | 'auto' }
     ) => {
       if (isPendingAdminApprovalRef.current) {
         respondActivationPending(true);
         return;
       }
       const cleanQuery = rawQuery.trim() || 'Top Tamil Hits';
-      const preferredProvider: 'youtube' | 'spotify' | 'auto' = opts?.provider || 'auto';
-      const initialProvider: 'youtube' | 'spotify' =
-        preferredProvider === 'spotify' ? 'spotify' : 'youtube';
       const runToken = ++spotifyRunTokenRef.current;
       stopLectureMode();
       songRunTokenRef.current += 1;
       setActiveSong(null);
       voiceRef.current?.stopPlaybackOnly();
 
-      const fallbackSpotifySearch = `https://open.spotify.com/search/${encodeURIComponent(cleanQuery)}`;
       const fallbackYoutubeSearch = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`;
       setSpotifySession({
         open: true,
         loading: true,
         query: cleanQuery,
         kind: kindHint,
-        provider: initialProvider,
+        provider: 'youtube',
         found: false,
         title: cleanQuery,
         artist: null,
         thumbnailUrl: null,
         embedUrl: null,
         youtubeEmbedUrl: null,
-        spotifyEmbedUrl: null,
         previewAudioUrl: null,
-        canonicalUrl: initialProvider === 'spotify' ? fallbackSpotifySearch : fallbackYoutubeSearch,
-        spotifySearchUrl: fallbackSpotifySearch,
+        canonicalUrl: fallbackYoutubeSearch,
         youtubeSearchUrl: fallbackYoutubeSearch,
         fallbackUsed: false,
         fallbackNote: null,
@@ -2889,12 +2971,11 @@ export function App() {
           body: JSON.stringify({
             query: cleanQuery,
             kind: kindHint,
-            provider: preferredProvider,
           }),
         });
         if (spotifyRunTokenRef.current !== runToken) return;
         const data = (await res.json()) as {
-          provider?: 'youtube' | 'spotify' | 'preview';
+          provider?: 'youtube' | 'preview';
           found?: boolean;
           type?: string;
           title?: string;
@@ -2902,11 +2983,9 @@ export function App() {
           thumbnailUrl?: string | null;
           embedUrl?: string | null;
           youtubeEmbedUrl?: string | null;
-          spotifyEmbedUrl?: string | null;
           previewAudioUrl?: string | null;
           tracks?: MusicQueueTrack[];
           canonicalUrl?: string;
-          spotifySearchUrl?: string;
           youtubeSearchUrl?: string;
           fallbackUsed?: boolean;
           fallbackNote?: string | null;
@@ -2920,15 +2999,11 @@ export function App() {
           data.type === 'show'
             ? data.type
             : 'track';
-        const resolvedProvider: 'youtube' | 'spotify' | 'preview' =
-          data.provider === 'spotify'
-            ? 'spotify'
-            : data.provider === 'preview'
-            ? 'preview'
-            : 'youtube';
+        const resolvedProvider: 'youtube' | 'preview' =
+          data.provider === 'preview' ? 'preview' : 'youtube';
         const queueTracks = Array.isArray(data.tracks) ? data.tracks : [];
         const hasPlayable = Boolean(
-          data.found && (data.embedUrl || data.youtubeEmbedUrl || data.spotifyEmbedUrl || data.previewAudioUrl)
+          data.found && (data.embedUrl || data.youtubeEmbedUrl || data.previewAudioUrl)
         );
         const vibeInfo = classifySongVibeBucket(
           cleanQuery,
@@ -2948,15 +3023,11 @@ export function App() {
           thumbnailUrl: data.thumbnailUrl || null,
           embedUrl: data.embedUrl || null,
           youtubeEmbedUrl: data.youtubeEmbedUrl || null,
-          spotifyEmbedUrl: data.spotifyEmbedUrl || null,
           previewAudioUrl: data.previewAudioUrl || null,
           tracks: queueTracks,
           queueIndex: 0,
           vibeBucket: vibeInfo.bucket,
-          canonicalUrl:
-            data.canonicalUrl ||
-            (resolvedProvider === 'spotify' ? fallbackSpotifySearch : fallbackYoutubeSearch),
-          spotifySearchUrl: data.spotifySearchUrl || fallbackSpotifySearch,
+          canonicalUrl: data.canonicalUrl || fallbackYoutubeSearch,
           youtubeSearchUrl: data.youtubeSearchUrl || fallbackYoutubeSearch,
           fallbackUsed: Boolean(data.fallbackUsed),
           fallbackNote: data.fallbackNote || null,
@@ -2976,21 +3047,15 @@ export function App() {
           const replyText =
             convLang === 'ta'
               ? hasPlayable
-                ? resolvedProvider === 'spotify'
-                  ? `இதோ ஸ்பாட்டிஃபை பிளேயர்ல "${songLabel}" ஓபன் பண்ணிட்டேன் — என்ஜாய் பண்ணு!`
-                  : `இதோ ஃப்ளோட்டிங் DJ பிளேயர்ல "${songLabel}" ஃபுல் பாட்டு ஓபன் பண்ணிட்டேன்${queueTextTa} — கேளு!`
-                : `மியூசிக் பிளேயர் விண்டோ ஓபன் பண்ணிட்டேன்! அங்க YouTube/Spotify பட்டன் அழுத்தலாம் இல்ல நேரடி லிங்க் பேஸ்ட் பண்ணலாம்.`
+                ? `இதோ ஃப்ளோட்டிங் DJ பிளேயர்ல "${songLabel}" பாட்டு ஓபன் பண்ணிட்டேன்${queueTextTa} — கேளு!`
+                : `மியூசிக் பிளேயர் விண்டோ ஓபன் பண்ணிட்டேன்! அங்க YouTube-ல தேடலாம் இல்ல நேரடி YouTube லிங்க் போடலாம்.`
               : convLang === 'tanglish'
               ? hasPlayable
-                ? resolvedProvider === 'spotify'
-                  ? `Idho Spotify player-la "${songLabel}" open pannitten — enjoy pannu!`
-                  : `Idho floating DJ player-la "${songLabel}" open pannitten${queueTextTanglish} — play panni kelu!`
-                : `Music player open pannitten! Anga YouTube/Spotify click pannu illa direct link paste pannu.`
+                ? `Idho floating DJ player-la "${songLabel}" open pannitten${queueTextTanglish} — play panni kelu!`
+                : `Music player open pannitten! Anga YouTube-la search pannu illa direct YouTube link paste pannu.`
               : hasPlayable
-              ? resolvedProvider === 'spotify'
-                ? `Opened Spotify right here in the floating player — enjoy "${songLabel}"!`
-                : `Opened "${songLabel}" in the floating DJ player${queueTextEn}!`
-              : `Opened the floating music player! Try YouTube/Spotify search or paste a direct link above.`;
+              ? `Opened "${songLabel}" in the floating DJ player${queueTextEn}!`
+              : `Opened the floating music player! Try searching or paste a direct YouTube link above.`;
           pushTranscriptMessage({ role: 'assistant', text: replyText, personaMood: 2 }, true);
         }
       } catch {
@@ -3027,7 +3092,6 @@ export function App() {
           thumbnailUrl: track.thumbnailUrl || prev.thumbnailUrl,
           embedUrl: track.embedUrl,
           youtubeEmbedUrl: track.embedUrl,
-          spotifyEmbedUrl: null,
           canonicalUrl: track.canonicalUrl,
           queueIndex: safeIdx,
         };
@@ -3052,7 +3116,6 @@ export function App() {
         thumbnailUrl: track.thumbnailUrl || prev.thumbnailUrl,
         embedUrl: track.embedUrl,
         youtubeEmbedUrl: track.embedUrl,
-        spotifyEmbedUrl: null,
         canonicalUrl: track.canonicalUrl,
         queueIndex: nextIdx,
       };
@@ -3075,7 +3138,6 @@ export function App() {
         thumbnailUrl: track.thumbnailUrl || prev.thumbnailUrl,
         embedUrl: track.embedUrl,
         youtubeEmbedUrl: track.embedUrl,
-        spotifyEmbedUrl: null,
         canonicalUrl: track.canonicalUrl,
         queueIndex: prevIdx,
       };
@@ -3383,15 +3445,63 @@ export function App() {
           });
           return saved;
         },
-        onNavigate: (page) => setActivePage(page),
-        onUpdateSettings: (patch) => {
+        onUpsertDailyTracker: (loggedDate, patch, opts) => {
+          const existing = dbRef.current.dailyTrackers?.[loggedDate];
+          const saved = handleUpsertDailyTracker(loggedDate, patch);
+          onCapturedAction?.({
+            kind: 'tracker',
+            taskId: safeId(`tracker-${loggedDate}-${Date.now()}`, 'tracker'),
+            taskTitle: opts?.actionTitle || 'Daily health tracker updated',
+            pillar: 'health',
+            targetPage: 'life',
+            undoTrackerSnapshot: {
+              loggedDate,
+              previous: existing ? { ...existing, meals: [...existing.meals] } : null,
+            },
+            undone: false,
+          });
+          return saved;
+        },
+        onNavigate: (page, opts) => {
+          const prevPage = activePageRef.current;
+          setActivePage(page);
+          if (prevPage !== page) {
+            onCapturedAction?.({
+              kind: 'navigation',
+              taskId: safeId(`nav-${Date.now()}`, 'nav'),
+              taskTitle: opts?.actionTitle || `Opened ${page}`,
+              targetPage: page,
+              undoPreviousPage: prevPage,
+              undone: false,
+            });
+          }
+        },
+        onUpdateSettings: (patch, opts) => {
+          if (patch.kidMode?.enabled && !isProRef.current) {
+            void handleUpdateSettings(patch);
+            return;
+          }
+          const prevSettings = dbRef.current.settings;
+          const undoPatch: Partial<CompanionSettings> = {};
+          (Object.keys(patch) as Array<keyof CompanionSettings>).forEach((key) => {
+            (undoPatch as Record<string, unknown>)[key] = prevSettings[key];
+          });
           void handleUpdateSettings(patch);
+          onCapturedAction?.({
+            kind: 'setting',
+            taskId: safeId(`setting-${Date.now()}`, 'setting'),
+            taskTitle: opts?.actionTitle || 'Updated preferences',
+            targetPage: 'settings',
+            undoSettingsPatch: undoPatch,
+            undone: false,
+          });
         },
       };
     },
     [
       handleLogMood,
       handleLogMicroEntry,
+      handleUpsertDailyTracker,
       handleCreateJournal,
       handleOfferNextStep,
       handleAddRhythmTask,
@@ -3413,65 +3523,138 @@ export function App() {
     ]
   );
 
-  const handleUndoAgenticTask = useCallback((itemId: string, messageId: string) => {
-    const current = dbRef.current;
-    const hadMood = current.moodCheckIns.some((m) => m.id === itemId);
-    const hadMemory = current.memories.some((m) => m.id === itemId);
-    const hadMicroLog = (current.microLogs || []).some((m) => m.id === itemId);
+  const handleUndoAgenticTask = useCallback(
+    (itemId: string, messageId: string) => {
+      const current = dbRef.current;
+      const hadMood = current.moodCheckIns.some((m) => m.id === itemId);
+      const hadMemory = current.memories.some((m) => m.id === itemId);
+      const hadMicroLog = (current.microLogs || []).some((m) => m.id === itemId);
 
-    // Check if this action was a `goal_completed` toggle so Undo restores it to incomplete instead of deleting
-    const targetMessage = current.messages.find((m) => m.id === messageId);
-    const matchingAction =
-      targetMessage?.agenticActions?.find((a) => a.taskId === itemId) ||
-      (targetMessage?.agenticAction?.taskId === itemId ? targetMessage.agenticAction : undefined);
-    const wasGoalComplete = matchingAction?.kind === 'goal_completed';
-    const wasTodoComplete = matchingAction?.kind === 'todo_completed';
+      // Locate action metadata from either the chat message OR liveBackgroundActions (for stage Undo pills)
+      const targetMessage = current.messages.find((m) => m.id === messageId);
+      let matchingAction =
+        targetMessage?.agenticActions?.find((a) => a.taskId === itemId) ||
+        (targetMessage?.agenticAction?.taskId === itemId ? targetMessage.agenticAction : undefined);
+      if (!matchingAction) {
+        for (const msg of current.messages) {
+          const hit =
+            msg.agenticActions?.find((a) => a.taskId === itemId) ||
+            (msg.agenticAction?.taskId === itemId ? msg.agenticAction : undefined);
+          if (hit) {
+            matchingAction = hit;
+            break;
+          }
+        }
+      }
 
-    setDb((prev) => ({
-      ...prev,
-      rhythmTasks: wasTodoComplete
-        ? (prev.rhythmTasks || []).map((t) =>
-            t.id === itemId ? { ...t, completed: false } : t
-          )
-        : (prev.rhythmTasks || []).filter((t) => t.id !== itemId),
-      pillarFocuses: (prev.pillarFocuses || []).filter((f) => f.id !== itemId),
-      pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => ({
-        ...p,
-        goals: wasGoalComplete
-          ? p.goals.map((g) => (g.id === itemId ? { ...g, completed: false } : g))
-          : p.goals.filter((g) => g.id !== itemId),
-      })),
-      resilienceReceipts: (prev.resilienceReceipts || []).filter((r) => r.id !== itemId),
-      memories: prev.memories.filter((m) => m.id !== itemId),
-      journalEntries: prev.journalEntries.filter((j) => j.id !== itemId),
-      moodCheckIns: prev.moodCheckIns.filter((m) => m.id !== itemId),
-      microLogs: (prev.microLogs || []).filter((m) => m.id !== itemId),
-      messages: prev.messages.map((m) => {
-        if (m.id !== messageId) return m;
+      const wasGoalComplete = matchingAction?.kind === 'goal_completed';
+      const wasTodoComplete = matchingAction?.kind === 'todo_completed';
+      const wasSettingUndo =
+        matchingAction?.kind === 'setting' && Boolean(matchingAction.undoSettingsPatch);
+      const trackerSnapshot =
+        matchingAction?.kind === 'tracker' ? matchingAction.undoTrackerSnapshot : undefined;
+      const personaSnapshot = matchingAction?.undoPersonaSnapshot;
+      const prevMemorySnapshot = matchingAction?.undoPreviousMemory;
+      const isLearnedMemoryUndo =
+        matchingAction?.kind === 'memory' && Boolean(personaSnapshot || prevMemorySnapshot);
+      const navRestorePage =
+        matchingAction?.kind === 'navigation' ? matchingAction.undoPreviousPage : undefined;
+
+      if (wasSettingUndo && matchingAction?.undoSettingsPatch) {
+        void handleUpdateSettings(matchingAction.undoSettingsPatch);
+      }
+      if (navRestorePage) {
+        setActivePage(navRestorePage);
+      }
+
+      setDb((prev) => {
+        let nextTrackers = prev.dailyTrackers;
+        if (trackerSnapshot) {
+          const copy = { ...(prev.dailyTrackers || {}) };
+          if (trackerSnapshot.previous) {
+            copy[trackerSnapshot.loggedDate] = trackerSnapshot.previous;
+          } else {
+            delete copy[trackerSnapshot.loggedDate];
+          }
+          nextTrackers = copy;
+        }
+        const nextMemories = prevMemorySnapshot
+          ? [prevMemorySnapshot, ...prev.memories.filter((m) => m.id !== prevMemorySnapshot.id)]
+          : prev.memories.filter((m) => m.id !== itemId);
         return {
-          ...m,
-          agenticAction:
-            m.agenticAction && m.agenticAction.taskId === itemId
-              ? { ...m.agenticAction, undone: true }
-              : m.agenticAction,
-          agenticActions: m.agenticActions?.map((a) =>
-            a.taskId === itemId ? { ...a, undone: true } : a
-          ),
+          ...prev,
+          userPersona: personaSnapshot ? personaSnapshot : prev.userPersona,
+          dailyTrackers: nextTrackers,
+          rhythmTasks: wasTodoComplete
+            ? (prev.rhythmTasks || []).map((t) =>
+                t.id === itemId ? { ...t, completed: false } : t
+              )
+            : (prev.rhythmTasks || []).filter((t) => t.id !== itemId),
+          pillarFocuses: (prev.pillarFocuses || []).filter((f) => f.id !== itemId),
+          pillars: (prev.pillars || DEFAULT_CORE_PILLARS).map((p) => ({
+            ...p,
+            goals: wasGoalComplete
+              ? p.goals.map((g) => (g.id === itemId ? { ...g, completed: false } : g))
+              : p.goals.filter((g) => g.id !== itemId),
+          })),
+          resilienceReceipts: (prev.resilienceReceipts || []).filter((r) => r.id !== itemId),
+          memories: nextMemories,
+          journalEntries: prev.journalEntries.filter((j) => j.id !== itemId),
+          moodCheckIns: prev.moodCheckIns.filter((m) => m.id !== itemId),
+          microLogs: (prev.microLogs || []).filter((m) => m.id !== itemId),
+          messages: prev.messages.map((m) => {
+            const hasHere =
+              m.id === messageId ||
+              m.agenticAction?.taskId === itemId ||
+              m.agenticActions?.some((a) => a.taskId === itemId);
+            if (!hasHere) return m;
+            return {
+              ...m,
+              agenticAction:
+                m.agenticAction && m.agenticAction.taskId === itemId
+                  ? { ...m.agenticAction, undone: true }
+                  : m.agenticAction,
+              agenticActions: m.agenticActions?.map((a) =>
+                a.taskId === itemId ? { ...a, undone: true } : a
+              ),
+            };
+          }),
         };
-      }),
-    }));
+      });
 
-    setLiveBackgroundActions((prev) =>
-      prev.map((a) => (a.taskId === itemId ? { ...a, undone: true } : a))
-    );
+      setLiveBackgroundActions((prev) =>
+        prev.map((a) => (a.taskId === itemId ? { ...a, undone: true } : a))
+      );
 
-    const uid = authUserRef.current?.uid;
-    if (uid) {
-      if (hadMood) void deleteMoodCheckInCloud(uid, itemId);
-      if (hadMemory) void deleteMemoryCloud(uid, itemId);
-      if (hadMicroLog) void deleteMicroLogCloud(uid, itemId);
-    }
-  }, []);
+      const uid = authUserRef.current?.uid;
+      if (uid) {
+        if (hadMood) void deleteMoodCheckInCloud(uid, itemId);
+        if (prevMemorySnapshot) {
+          void updateMemoryCloud(uid, prevMemorySnapshot.id, {
+            text: prevMemorySnapshot.text,
+            category: prevMemorySnapshot.category,
+          });
+        } else if (hadMemory) {
+          void deleteMemoryCloud(uid, itemId);
+        }
+        if (personaSnapshot && cloudSyncedRef.current) {
+          void saveUserPersonaCloud(uid, personaSnapshot);
+        }
+        if (hadMicroLog) void deleteMicroLogCloud(uid, itemId);
+        if (isLearnedMemoryUndo && !prevMemorySnapshot && !hadMemory) {
+          // Persona-only undo handled above
+        }
+        if (trackerSnapshot) {
+          if (trackerSnapshot.previous) {
+            void upsertDailyTrackerCloud(uid, trackerSnapshot.previous);
+          } else {
+            void deleteDailyTrackerCloud(uid, trackerSnapshot.loggedDate);
+          }
+        }
+      }
+    },
+    [handleUpdateSettings]
+  );
 
   const lastUserSendGuardRef = useRef<{ norm: string; at: number }>({ norm: '', at: 0 });
   const lastAssistantFinalGuardRef = useRef<{ norm: string; at: number }>({ norm: '', at: 0 });
@@ -3593,7 +3776,7 @@ export function App() {
         }
       }
 
-      // 1b-2. Floating Music Player request (YouTube full song / Spotify)
+      // 1b-2. Floating Music Player request (YouTube DJ Queue + 30s preview)
       const musicIntent = detectSpotifyRequest(effectiveText);
       if (musicIntent.wantsPlayer) {
         const preGameCheck = !isKidModeNow ? detectGameTimeIntent(effectiveText) : { type: null };
@@ -3776,7 +3959,10 @@ export function App() {
           effectiveText
         );
 
-      const deliverReply = async (replyText: string, toolsUsed?: string[]) => {
+      const deliverReply = async (
+        replyText: string,
+        toolsUsed?: string[]
+      ) => {
         // Guarantee an interactive 10-min Focus Sprint card when user requested a side quest / sprint
         if (wantsSprint && !capturedSprint) {
           const micro = pickMicroSprintTask(dbRef.current);
@@ -3785,6 +3971,10 @@ export function App() {
             pillar: micro.pillar,
             durationSeconds: 600,
           });
+        }
+
+        if (capturedActions.length > 0) {
+          setLiveBackgroundActions((prev) => [...capturedActions, ...prev].slice(0, 4));
         }
 
         pushTranscriptMessage(
@@ -3930,6 +4120,101 @@ export function App() {
 
         chatHistoryRef.current = result.updatedHistory;
         await deliverReply(result.replyText, result.toolsUsed);
+
+        // Lightweight non-blocking background learning (Living User Brain diff patch)
+        exchangesSinceLearnRef.current += 1;
+        const alreadySavedMemory = Boolean(
+          result.toolsUsed?.includes('save_user_memory') ||
+            result.toolsUsed?.includes('update_user_persona')
+        );
+        if (
+          !alreadySavedMemory &&
+          shouldTriggerBackgroundLearn({
+            userText: effectiveText,
+            exchangesSinceLastLearn: exchangesSinceLearnRef.current,
+            memoryEnabled: Boolean(dbRef.current.settings.memoryEnabled),
+            kidMode: isKidModeNow,
+          })
+        ) {
+          exchangesSinceLearnRef.current = 0;
+          const prevPersonaSnapshot = normalizeUserPersona(dbRef.current.userPersona);
+          const recentSlice: Array<{ role: 'user' | 'assistant'; text: string }> = [
+            ...currentDb.messages
+              .filter((m) => m.role === 'user' || m.role === 'assistant')
+              .slice(-4)
+              .map((m) => ({
+                role: (m.role === 'assistant' ? 'assistant' : 'user') as 'user' | 'assistant',
+                text: m.text,
+              })),
+            { role: 'user', text: effectiveText },
+            { role: 'assistant', text: result.replyText },
+          ];
+          void requestBackgroundPersonaLearn({
+            latestMessages: recentSlice,
+            currentPersona: prevPersonaSnapshot,
+            existingMemories: (dbRef.current.memories || []).map((m) => ({
+              text: m.text,
+              category: m.category,
+            })),
+            kidMode: isKidModeNow,
+          }).then(async (diff) => {
+            if (!diff || !diff.hasChanges || !dbRef.current.settings.memoryEnabled) return;
+            const latestPersona = normalizeUserPersona(dbRef.current.userPersona);
+            const { next: patchedPersona, changed: personaChanged } = applyPersonaDiffPatch(
+              latestPersona,
+              diff.personaPatch
+            );
+
+            let firstSavedMemory: MemoryItem | undefined;
+            let firstPrevMemory: MemoryItem | undefined;
+            if (Array.isArray(diff.memories) && diff.memories.length > 0) {
+              for (const cand of diff.memories.slice(0, 2)) {
+                const memRes = await handleAddMemory(cand.text, cand.category);
+                if (memRes.ok && memRes.item && !firstSavedMemory) {
+                  firstSavedMemory = memRes.item;
+                  firstPrevMemory = memRes.previous;
+                }
+              }
+            }
+
+            if (personaChanged) {
+              setDb((prev) => ({ ...prev, userPersona: patchedPersona }));
+              const uid = authUserRef.current?.uid;
+              if (uid && cloudSyncedRef.current) {
+                void saveUserPersonaCloud(uid, patchedPersona);
+              }
+            }
+
+            if (!personaChanged && !firstSavedMemory) return;
+
+            const learnedNotice: AgenticActionNotice = {
+              kind: 'memory',
+              source: personaChanged ? 'persona' : 'memory',
+              taskId: firstSavedMemory?.id || `persona-${Date.now()}`,
+              taskTitle: (diff.learnedLabel || firstSavedMemory?.text || 'a new detail').slice(0, 72),
+              targetPage: 'settings',
+              undone: false,
+              undoPersonaSnapshot: personaChanged ? latestPersona : undefined,
+              undoPreviousMemory: firstPrevMemory,
+            };
+
+            setLiveBackgroundActions((prev) => [learnedNotice, ...prev].slice(0, 3));
+            setDb((prev) => {
+              const msgs = [...prev.messages];
+              for (let i = msgs.length - 1; i >= 0; i -= 1) {
+                if (msgs[i].role === 'assistant') {
+                  const existingActs = msgs[i].agenticActions || [];
+                  msgs[i] = {
+                    ...msgs[i],
+                    agenticActions: [...existingActs, learnedNotice],
+                  };
+                  break;
+                }
+              }
+              return { ...prev, messages: msgs };
+            });
+          });
+        }
       } catch (err) {
         if ((err as { name?: string })?.name === 'AbortError') return;
         if (err instanceof SivamApiError && err.code === 'UPGRADE_REQUIRED') {
@@ -5860,6 +6145,8 @@ export function App() {
                 microLogs={db.microLogs || []}
                 onLogMicroEntry={handleLogMicroEntry}
                 onDeleteMicroEntry={handleDeleteMicroEntry}
+                dailyTrackers={db.dailyTrackers || {}}
+                onUpsertDailyTracker={handleUpsertDailyTracker}
                 isPro={effectiveIsPro}
                 onRequireUpgrade={openUpgradeModal}
               />
@@ -6024,6 +6311,12 @@ export function App() {
                 setBillingNowTickMs(Date.now());
               }}
               onRedeemBillingCode={handleRedeemBillingCodeInSettings}
+              onReplaceUserPersona={async (nextPersona) => {
+                await handleReplaceUserPersona(nextPersona);
+              }}
+              onAddMemory={handleAddMemory}
+              onUpdateMemory={handleUpdateMemory}
+              onDeleteMemory={handleDeleteMemory}
             />
           </div>
         )}

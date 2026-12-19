@@ -3,8 +3,13 @@ import type {
   CheckInSchedule,
   ConversationLanguageMode,
   DailyAnchor,
+  DailyTrackerEntry,
+  DailyTrackerStreaks,
   JournalEntry,
+  LearnPersonaDiffPatch,
   LifePillar,
+  MemoryCategory,
+  MemoryItem,
   MicroLogEntry,
   MicroLogKind,
   PersonaCalibration,
@@ -16,6 +21,7 @@ import type {
   SivamMoodMode,
   SongMoodAffinity,
   UserFeelingPreset,
+  UserPersonaFile,
 } from '../types';
 import {
   formatIstDate,
@@ -1420,6 +1426,104 @@ export interface LifeSnapshotSummary {
   memories: Array<{ id: string; category: string; text: string; pinned?: boolean }>;
   recentMood: string | null;
   streakDays: number;
+  dailyTracker: DailyTrackerEntry;
+  streaks: DailyTrackerStreaks;
+}
+
+export function createEmptyDailyTracker(loggedDate = getTodayIsoDate(0)): DailyTrackerEntry {
+  return {
+    loggedDate,
+    sleepTime: '',
+    wakeTime: '',
+    waterLiters: 0,
+    meals: [],
+    exercise: '',
+    updatedAt: '',
+  };
+}
+
+export function shiftIsoDateByDays(isoDate: string, deltaDays: number): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return getTodayIsoDate(deltaDays);
+  }
+  const utcMs = Date.UTC(parts[0], parts[1] - 1, parts[2]) + deltaDays * 86_400_000;
+  return new Date(utcMs).toISOString().slice(0, 10);
+}
+
+export function computeDailyStreaks(params: {
+  dailyTrackers?: Record<string, DailyTrackerEntry>;
+  microLogs?: MicroLogEntry[];
+  rhythmTasks?: RhythmTask[];
+  dailyAnchors?: DailyAnchor[];
+  resilienceReceipts?: ResilienceReceipt[];
+  todayIso?: string;
+}): DailyTrackerStreaks {
+  const todayIso = params.todayIso || getTodayIsoDate(0);
+  const trackers = params.dailyTrackers || {};
+  const microLogs = params.microLogs || [];
+  const tasks = params.rhythmTasks || [];
+  const anchors = params.dailyAnchors || [];
+  const receipts = params.resilienceReceipts || [];
+
+  const waterByDate = new Map<string, number>();
+  const sleepLoggedDates = new Set<string>();
+  const questCompletedDates = new Set<string>();
+
+  for (const [dateKey, entry] of Object.entries(trackers)) {
+    const key = entry.loggedDate || dateKey;
+    if (typeof entry.waterLiters === 'number' && entry.waterLiters > 0) {
+      waterByDate.set(key, Math.max(waterByDate.get(key) || 0, entry.waterLiters));
+    }
+    if ((entry.sleepTime && entry.sleepTime.trim()) || (entry.wakeTime && entry.wakeTime.trim())) {
+      sleepLoggedDates.add(key);
+    }
+  }
+
+  for (const log of microLogs) {
+    const dateKey = log.loggedDate || toIstIsoDate(log.createdAt);
+    if (log.kind === 'water') {
+      waterByDate.set(dateKey, (waterByDate.get(dateKey) || 0) + Number(log.quantity || 0));
+    } else if (log.kind === 'sleep' && Number(log.quantity || 0) > 0) {
+      sleepLoggedDates.add(dateKey);
+    }
+  }
+
+  for (const a of anchors) {
+    for (const d of a.completedDates || []) {
+      questCompletedDates.add(d);
+    }
+  }
+  for (const r of receipts) {
+    const d = r.date ? r.date.slice(0, 10) : '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      questCompletedDates.add(d);
+    }
+  }
+  if (tasks.some((t) => t.completed && (t.scheduledDay || 'today') === 'today')) {
+    questCompletedDates.add(todayIso);
+  }
+
+  const countConsecutive = (hasDay: (dateIso: string) => boolean): number => {
+    let streak = 0;
+    const todayHit = hasDay(todayIso);
+    const startOffset = todayHit ? 0 : -1;
+    for (let i = startOffset; i > startOffset - 60; i--) {
+      const d = shiftIsoDateByDays(todayIso, i);
+      if (hasDay(d)) {
+        streak++;
+      } else {
+        break;
+      }
+    }
+    return streak;
+  };
+
+  return {
+    hydration: countConsecutive((d) => (waterByDate.get(d) || 0) >= 1.5),
+    sleep: countConsecutive((d) => sleepLoggedDates.has(d)),
+    quests: countConsecutive((d) => questCompletedDates.has(d)),
+  };
 }
 
 /**
@@ -1431,6 +1535,7 @@ export function buildLifeSnapshot(db: SivamDatabase): LifeSnapshotSummary {
     (p) => !p.archived
   );
   const allTasks = db.rhythmTasks || [];
+  const todayIso = getTodayIsoDate(0);
   const todayTasks = allTasks.filter((t) => (t.scheduledDay || 'today') === 'today');
   const openToday = todayTasks.filter((t) => !t.completed);
   const completedToday = todayTasks.filter((t) => t.completed);
@@ -1438,7 +1543,7 @@ export function buildLifeSnapshot(db: SivamDatabase): LifeSnapshotSummary {
   const receipts = db.resilienceReceipts || [];
   const journals = db.journalEntries || [];
 
-  // Calculate consecutive active days across receipts + daily anchors
+  // Calculate consecutive active days across receipts + daily anchors + daily trackers
   const activeDateSet = new Set<string>();
   receipts.forEach((r) => {
     if (r.date) activeDateSet.add(r.date);
@@ -1446,8 +1551,9 @@ export function buildLifeSnapshot(db: SivamDatabase): LifeSnapshotSummary {
   anchors.forEach((a) => {
     a.completedDates.forEach((d) => activeDateSet.add(d));
   });
+  Object.keys(db.dailyTrackers || {}).forEach((d) => activeDateSet.add(d));
   if (completedToday.length > 0) {
-    activeDateSet.add(getTodayIsoDate(0));
+    activeDateSet.add(todayIso);
   }
   let streakDays = 0;
   for (let offset = 0; offset < 14; offset++) {
@@ -1457,6 +1563,17 @@ export function buildLifeSnapshot(db: SivamDatabase): LifeSnapshotSummary {
       break;
     }
   }
+
+  const todayTracker =
+    db.dailyTrackers?.[todayIso] || createEmptyDailyTracker(todayIso);
+  const streaks = computeDailyStreaks({
+    dailyTrackers: db.dailyTrackers,
+    microLogs: db.microLogs,
+    rhythmTasks: allTasks,
+    dailyAnchors: anchors,
+    resilienceReceipts: receipts,
+    todayIso,
+  });
 
   const pillarSummaries = pillars.map((p) => {
     const pTasks = todayTasks.filter((t) => normalizePillarId(t.pillar) === p.id);
@@ -1511,6 +1628,8 @@ export function buildLifeSnapshot(db: SivamDatabase): LifeSnapshotSummary {
     })),
     recentMood: latestMood,
     streakDays,
+    dailyTracker: todayTracker,
+    streaks,
   };
 }
 
@@ -1886,3 +2005,382 @@ export function classifySongVibeBucket(
     feelingContext: feelingPreset !== 'auto' ? feelingPreset : 'everyday listening',
   };
 }
+
+// ---------------------------------------------------------------------------
+// Living User Brain: Compact <5 KB Persona, Deduplicated Memories & Fast Learn
+// ---------------------------------------------------------------------------
+
+export const MAX_ACTIVE_MEMORIES = 30;
+export const MAX_PERSONA_BYTES = 5120;
+
+const LIVING_MEMORY_CATEGORIES: Set<MemoryCategory> = new Set([
+  'preference',
+  'goal',
+  'health',
+  'taste',
+  'context',
+  'boundary',
+  'coping',
+]);
+
+export function normalizeMemoryCategory(raw?: string | null): MemoryCategory {
+  const clean = String(raw || 'preference').toLowerCase().trim() as MemoryCategory;
+  return LIVING_MEMORY_CATEGORIES.has(clean) ? clean : 'preference';
+}
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'has', 'had',
+  'was', 'were', 'are', 'but', 'not', 'you', 'your', 'about', 'just', 'very',
+  'really', 'also', 'into', 'they', 'them', 'their', 'been', 'will', 'would',
+  'like', 'love', 'loves', 'user', 'prefers', 'want', 'wants', 'today',
+]);
+
+function tokenizeForMatch(text: string): Set<string> {
+  const tokens = String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+  return new Set(tokens);
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersect = 0;
+  for (const tok of a) {
+    if (b.has(tok)) intersect += 1;
+  }
+  const union = a.size + b.size - intersect;
+  return union > 0 ? intersect / union : 0;
+}
+
+const CATEGORY_SIGNAL_KEYWORDS: Record<MemoryCategory, RegExp> = {
+  health: /\b(sleep|slept|wake|water|drink|hydrat|diet|eat|food|meal|gym|workout|run|walk|tired|energy|nap|stress|headache|coffee|tea)\b/i,
+  goal: /\b(goal|plan|launch|career|job|promote|exam|study|learn|build|save|money|target|dream|project|business|ship)\b/i,
+  taste: /\b(song|music|movie|film|series|show|food|restaurant|biryani|coffee|tea|book|game|hobby|favorite|favourite|genre|artist|director|ilaiyaraaja|rahman|anirudh)\b/i,
+  preference: /\b(prefer|call me|don't like|hate|love|mode|english|tamil|tanglish|tone|style|quiet|voice)\b/i,
+  boundary: /\b(never|don't|stop|avoid|uncomfortable|trigger|boundary|privacy|secret|topic)\b/i,
+  coping: /\b(calm|breath|anxiety|overthink|sad|heavy|comfort|relax|stressed|vent|grounding|walk)\b/i,
+  context: /\b(family|daughter|son|wife|husband|mom|dad|sister|brother|friend|boss|colleague|trip|wedding|birthday|deadline|week|month|moving)\b/i,
+};
+
+export function selectRelevantMemories(
+  memories: MemoryItem[],
+  queryText: string,
+  limit = 8
+): MemoryItem[] {
+  if (!Array.isArray(memories) || memories.length === 0) return [];
+  const safeLimit = Math.max(1, Math.min(20, Math.round(limit)));
+  const qTokens = tokenizeForMatch(queryText);
+  const qLower = String(queryText || '').toLowerCase();
+
+  const matchedCats = new Set<MemoryCategory>();
+  (Object.keys(CATEGORY_SIGNAL_KEYWORDS) as MemoryCategory[]).forEach((cat) => {
+    if (CATEGORY_SIGNAL_KEYWORDS[cat].test(qLower)) matchedCats.add(cat);
+  });
+
+  const scored = memories.map((m, idx) => {
+    let score = 0;
+    if (m.pinned) score += 100;
+    const mTokens = tokenizeForMatch(m.text);
+    for (const tok of qTokens) {
+      if (mTokens.has(tok)) score += 14;
+    }
+    if (matchedCats.has(m.category)) score += 8;
+    // Slight recency boost (first items are usually newest)
+    const updatedMs = m.updatedAt ? Date.parse(m.updatedAt) : 0;
+    if (Number.isFinite(updatedMs) && updatedMs > 0) {
+      const ageDays = Math.max(0, (Date.now() - updatedMs) / 86_400_000);
+      score += Math.max(0, 6 - ageDays * 0.15);
+    } else {
+      score += Math.max(0, 4 - idx * 0.1);
+    }
+    return { item: m, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, safeLimit).map((s) => s.item);
+}
+
+export function mergeOrDedupeMemory(
+  existing: MemoryItem[],
+  candidate: { text: string; category: MemoryCategory; nowIso?: string; idFactory?: () => string },
+  maxActive = MAX_ACTIVE_MEMORIES
+): {
+  action: 'merge' | 'create';
+  item: MemoryItem;
+  previous?: MemoryItem;
+  evictIds: string[];
+  nextMemories: MemoryItem[];
+} {
+  const nowIso = candidate.nowIso || new Date().toISOString();
+  const cleanText = candidate.text.replace(/\s+/g, ' ').trim().slice(0, 240);
+  const cleanCategory = normalizeMemoryCategory(candidate.category);
+  const candLower = cleanText.toLowerCase();
+  const candTokens = tokenizeForMatch(cleanText);
+
+  let matchIndex = -1;
+  let bestScore = 0;
+
+  for (let i = 0; i < existing.length; i += 1) {
+    const cur = existing[i];
+    const curLower = cur.text.trim().toLowerCase();
+    if (!curLower) continue;
+    if (curLower === candLower || curLower.includes(candLower) || candLower.includes(curLower)) {
+      matchIndex = i;
+      bestScore = 1;
+      break;
+    }
+    const sim = jaccardSimilarity(candTokens, tokenizeForMatch(cur.text));
+    const compatibleCategory =
+      cur.category === cleanCategory ||
+      (cur.category === 'preference' && cleanCategory === 'taste') ||
+      (cur.category === 'taste' && cleanCategory === 'preference');
+    const threshold = compatibleCategory ? 0.5 : 0.65;
+    if (sim >= threshold && sim > bestScore) {
+      matchIndex = i;
+      bestScore = sim;
+    }
+  }
+
+  if (matchIndex >= 0) {
+    const previous = existing[matchIndex];
+    const mergedText =
+      cleanText.length >= previous.text.length * 0.7 ? cleanText : previous.text;
+    const updatedItem: MemoryItem = {
+      ...previous,
+      text: mergedText.slice(0, 240),
+      category: cleanCategory,
+      updatedAt: nowIso,
+    };
+    const nextMemories = [
+      updatedItem,
+      ...existing.filter((_, i) => i !== matchIndex),
+    ];
+    return {
+      action: 'merge',
+      item: updatedItem,
+      previous,
+      evictIds: [],
+      nextMemories,
+    };
+  }
+
+  const newId = candidate.idFactory
+    ? candidate.idFactory()
+    : `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const newItem: MemoryItem = {
+    id: newId,
+    text: cleanText,
+    category: cleanCategory,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  let pool = [newItem, ...existing];
+  const evictIds: string[] = [];
+
+  if (pool.length > maxActive) {
+    // Prefer archiving/evicting oldest unpinned low-priority 'context' first, then oldest unpinned
+    const candidatesToEvict = pool
+      .slice(1) // never evict the brand new item
+      .filter((m) => !m.pinned)
+      .sort((a, b) => {
+        const aIsCtx = a.category === 'context' ? 0 : 1;
+        const bIsCtx = b.category === 'context' ? 0 : 1;
+        if (aIsCtx !== bIsCtx) return aIsCtx - bIsCtx;
+        return (a.updatedAt || a.createdAt || '').localeCompare(b.updatedAt || b.createdAt || '');
+      });
+    let idx = 0;
+    while (pool.length > maxActive && idx < candidatesToEvict.length) {
+      const victim = candidatesToEvict[idx];
+      evictIds.push(victim.id);
+      pool = pool.filter((m) => m.id !== victim.id);
+      idx += 1;
+    }
+  }
+
+  return {
+    action: 'create',
+    item: newItem,
+    evictIds,
+    nextMemories: pool,
+  };
+}
+
+const TRIVIAL_MESSAGE_RE =
+  /^(hi+|hey+|hello+|yo+|sup|ok+|okay|k|hmm+|hm+|yes|yeah|yep|yup|no|nope|nah|thanks|thank you|thx|ty|cool|nice|good|great|bye|good\s?night|gn|gm|good\s?morning|haha+|hehe+|lol+|lmao|sure|fine|alright|vanakkam|seri|sari|hmm okay|ok thanks)[!.\s,?]*$/i;
+
+const STRONG_PERSONAL_SIGNAL_RE =
+  /\b(i (am|was|live|work|study|love|like|hate|dislike|prefer|usually|always|never|sleep|wake|eat|drink|plan|want|dream|need|enjoy)|my (name|wife|husband|daughter|son|mom|mother|dad|father|sister|brother|friend|boss|colleague|goal|dream|job|work|favorite|favourite|pet peeve|birthday|routine|habit|target|diet|sleep|coffee|tea|movie|song|music|hobby)|call me|remember (that|this)|don't call me|allergic to|vegetarian|vegan|eggetarian|non[- ]?veg)\b/i;
+
+export function shouldTriggerBackgroundLearn(params: {
+  userText: string;
+  exchangesSinceLastLearn: number;
+  memoryEnabled: boolean;
+  kidMode: boolean;
+}): boolean {
+  if (!params.memoryEnabled || params.kidMode) return false;
+  const clean = String(params.userText || '').trim();
+  if (clean.length < 14) return false;
+  if (TRIVIAL_MESSAGE_RE.test(clean)) return false;
+  const hasStrongSignal = STRONG_PERSONAL_SIGNAL_RE.test(clean);
+  if (hasStrongSignal) return true;
+  return params.exchangesSinceLastLearn >= 3 && clean.split(/\s+/).length >= 6;
+}
+
+function mergeStringArrayCap(
+  base: string[] | undefined,
+  add: string[] | undefined,
+  remove: string[] | undefined,
+  maxItems: number,
+  maxLen: number
+): { list: string[]; changed: boolean } {
+  const current = Array.isArray(base) ? base.map((s) => String(s).trim()).filter(Boolean) : [];
+  const removeSet = new Set(
+    (Array.isArray(remove) ? remove : [])
+      .map((r) => String(r || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  let changed = false;
+  let next = current.filter((item) => {
+    const low = item.toLowerCase();
+    const shouldDrop = [...removeSet].some((r) => low === r || low.includes(r));
+    if (shouldDrop) changed = true;
+    return !shouldDrop;
+  });
+
+  const existingKeys = new Set(next.map((item) => item.toLowerCase()));
+  for (const raw of Array.isArray(add) ? add : []) {
+    const clean = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (existingKeys.has(key)) continue;
+    if ([...existingKeys].some((k) => k.includes(key) || key.includes(k))) continue;
+    existingKeys.add(key);
+    next.push(clean);
+    changed = true;
+  }
+  if (next.length > maxItems) {
+    next = next.slice(next.length - maxItems);
+    changed = true;
+  }
+  return { list: next, changed };
+}
+
+export function applyPersonaDiffPatch(
+  current: UserPersonaFile,
+  patch?: LearnPersonaDiffPatch['personaPatch'] | null,
+  nowIso = new Date().toISOString()
+): { next: UserPersonaFile; changed: boolean } {
+  if (!patch || typeof patch !== 'object') {
+    return { next: current, changed: false };
+  }
+  let changed = false;
+  const next: UserPersonaFile = {
+    ...current,
+    goals: [...(current.goals || [])],
+    keyPeople: [...(current.keyPeople || [])],
+    recentContext: [...(current.recentContext || [])],
+    health: {
+      sleepRhythm: current.health?.sleepRhythm || '',
+      waterTarget: current.health?.waterTarget || '',
+      dietaryPrefs: current.health?.dietaryPrefs || '',
+      energyPatterns: current.health?.energyPatterns || '',
+    },
+    tastes: {
+      foods: [...(current.tastes?.foods || [])],
+      music: [...(current.tastes?.music || [])],
+      movies: [...(current.tastes?.movies || [])],
+      hobbies: [...(current.tastes?.hobbies || [])],
+      commStyle: current.tastes?.commStyle || '',
+      petPeeves: [...(current.tastes?.petPeeves || [])],
+    },
+  };
+
+  if (typeof patch.summary === 'string') {
+    const clean = patch.summary.replace(/\s+/g, ' ').trim().slice(0, 280);
+    if (clean && clean !== next.summary) {
+      next.summary = clean;
+      changed = true;
+    }
+  }
+
+  const goalsRes = mergeStringArrayCap(next.goals, patch.goalsAdd, patch.goalsRemove, 8, 120);
+  if (goalsRes.changed) {
+    next.goals = goalsRes.list;
+    changed = true;
+  }
+
+  if (patch.health && typeof patch.health === 'object') {
+    const h = next.health!;
+    const fields: Array<keyof NonNullable<UserPersonaFile['health']>> = [
+      'sleepRhythm',
+      'waterTarget',
+      'dietaryPrefs',
+      'energyPatterns',
+    ];
+    for (const f of fields) {
+      const val = patch.health[f];
+      if (typeof val === 'string') {
+        const clean = val.replace(/\s+/g, ' ').trim().slice(0, f === 'waterTarget' ? 80 : 120);
+        if (clean && clean !== h[f]) {
+          h[f] = clean;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  if (patch.tastes && typeof patch.tastes === 'object') {
+    const t = next.tastes!;
+    const fRes = mergeStringArrayCap(t.foods, patch.tastes.foodsAdd, undefined, 8, 80);
+    if (fRes.changed) { t.foods = fRes.list; changed = true; }
+    const mRes = mergeStringArrayCap(t.music, patch.tastes.musicAdd, undefined, 8, 80);
+    if (mRes.changed) { t.music = mRes.list; changed = true; }
+    const mvRes = mergeStringArrayCap(t.movies, patch.tastes.moviesAdd, undefined, 8, 80);
+    if (mvRes.changed) { t.movies = mvRes.list; changed = true; }
+    const hbRes = mergeStringArrayCap(t.hobbies, patch.tastes.hobbiesAdd, undefined, 8, 80);
+    if (hbRes.changed) { t.hobbies = hbRes.list; changed = true; }
+    const ppRes = mergeStringArrayCap(t.petPeeves, patch.tastes.petPeevesAdd, undefined, 8, 80);
+    if (ppRes.changed) { t.petPeeves = ppRes.list; changed = true; }
+    if (typeof patch.tastes.commStyle === 'string') {
+      const clean = patch.tastes.commStyle.replace(/\s+/g, ' ').trim().slice(0, 100);
+      if (clean && clean !== t.commStyle) {
+        t.commStyle = clean;
+        changed = true;
+      }
+    }
+  }
+
+  const pplRes = mergeStringArrayCap(next.keyPeople, patch.keyPeopleAdd, undefined, 6, 100);
+  if (pplRes.changed) {
+    next.keyPeople = pplRes.list;
+    changed = true;
+  }
+
+  const ctxRes = mergeStringArrayCap(next.recentContext, patch.recentContextAdd, undefined, 5, 140);
+  if (ctxRes.changed) {
+    next.recentContext = ctxRes.list;
+    changed = true;
+  }
+
+  if (changed) {
+    next.updatedAt = nowIso;
+  }
+  return { next, changed };
+}
+
+export function estimatePersonaFootprintBytes(persona?: UserPersonaFile | null): number {
+  if (!persona) return 0;
+  try {
+    const serialized = JSON.stringify(persona);
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(serialized).length;
+    }
+    return serialized.length;
+  } catch {
+    return 0;
+  }
+}
+

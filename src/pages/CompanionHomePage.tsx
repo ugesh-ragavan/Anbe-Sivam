@@ -35,6 +35,9 @@ import {
   PenLine,
   TrendingUp,
   Target,
+  SlidersHorizontal,
+  HeartPulse,
+  Compass,
 } from 'lucide-react';
 import { formatIstTime, getIstHour } from '../utils/istTime';
 import type {
@@ -757,6 +760,21 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
               : `Logged to Health: “${act.taskTitle}”`,
           destination: 'life',
         };
+      case 'tracker':
+        return {
+          text: `Daily Health Tracker: ${act.taskTitle}`,
+          destination: 'life',
+        };
+      case 'setting':
+        return {
+          text: `Updated setting: ${act.taskTitle}`,
+          destination: 'settings',
+        };
+      case 'navigation':
+        return {
+          text: `Opened ${act.taskTitle}`,
+          destination: 'home',
+        };
       default:
         return {
           text: `Updated My Life: “${act.taskTitle}”`,
@@ -772,6 +790,10 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
     idx: number
   ) => {
     const { text, destination } = formatActionSummary(act);
+    const isMemoryLearn = act.kind === 'memory' || act.source === 'persona' || act.source === 'memory';
+    const hideViewLink = act.kind === 'navigation';
+    const canUndo = true;
+    const resolvedDestination = isMemoryLearn ? 'settings' : destination;
     return (
       <div
         key={`${act.taskId}-${idx}`}
@@ -804,6 +826,24 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 darkSurface ? 'text-sanctuary-dew' : 'text-sanctuary-pine'
               }`}
             />
+          ) : act.kind === 'setting' ? (
+            <SlidersHorizontal
+              className={`w-3.5 h-3.5 shrink-0 ${
+                darkSurface ? 'text-sanctuary-dew' : 'text-sanctuary-pine'
+              }`}
+            />
+          ) : act.kind === 'tracker' ? (
+            <HeartPulse
+              className={`w-3.5 h-3.5 shrink-0 ${
+                darkSurface ? 'text-emerald-300' : 'text-emerald-700'
+              }`}
+            />
+          ) : act.kind === 'navigation' ? (
+            <Compass
+              className={`w-3.5 h-3.5 shrink-0 ${
+                darkSurface ? 'text-sanctuary-dew' : 'text-sanctuary-pine'
+              }`}
+            />
           ) : (
             <Sparkles
               className={`w-3.5 h-3.5 shrink-0 ${
@@ -815,26 +855,39 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
         </span>
         {!act.undone ? (
           <span className="inline-flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigate(destination)}
-              className={`inline-flex items-center gap-0.5 font-semibold hover:underline cursor-pointer ${
-                darkSurface ? 'text-sanctuary-light' : 'text-sanctuary-pine'
-              }`}
-            >
-              <span>View</span>
-              <ArrowUpRight className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onUndoAgenticTask(act.taskId, messageId)}
-              className={`inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer ${
-                darkSurface ? 'text-[#F3B7A2]' : 'text-sanctuary-amber'
-              }`}
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Undo</span>
-            </button>
+            {!hideViewLink && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isMemoryLearn) {
+                    try {
+                      window.sessionStorage.setItem('anbu_scroll_to_knows', '1');
+                    } catch {
+                      // ignore storage restriction
+                    }
+                  }
+                  onNavigate(resolvedDestination);
+                }}
+                className={`inline-flex items-center gap-0.5 font-semibold hover:underline cursor-pointer ${
+                  darkSurface ? 'text-sanctuary-light' : 'text-sanctuary-pine'
+                }`}
+              >
+                <span>{isMemoryLearn ? 'Edit' : 'View'}</span>
+                {!isMemoryLearn && <ArrowUpRight className="w-3 h-3" />}
+              </button>
+            )}
+            {canUndo && (
+              <button
+                type="button"
+                onClick={() => onUndoAgenticTask(act.taskId, messageId)}
+                className={`inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer ${
+                  darkSurface ? 'text-[#F3B7A2]' : 'text-sanctuary-amber'
+                }`}
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Undo</span>
+              </button>
+            )}
           </span>
         ) : (
           <span className={`text-[11px] ${darkSurface ? 'text-sanctuary-mist/60' : 'text-sanctuary-muted'}`}>
@@ -1254,6 +1307,17 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live & Recent Action Confirmation Pills (with Undo) floating cleanly on stage */}
+        {!chatDrawerOpen && liveBackgroundActions.length > 0 && (
+          <div className="px-3 sm:px-7 pt-1.5 z-10 shrink-0">
+            <div className="max-w-xl space-y-1.5">
+              {liveBackgroundActions.slice(0, 2).map((act, idx) =>
+                renderSingleActionPill(act, 'live-stage', true, idx)
+              )}
             </div>
           </div>
         )}

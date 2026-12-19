@@ -22,6 +22,7 @@ import type {
   AvatarStyle,
   CompanionSettings,
   CountryCode,
+  DailyTrackerEntry,
   ExerciseCategory,
   JournalEntry,
   LifePillar,
@@ -204,8 +205,17 @@ export async function loadUserPersonaCloud(uid: string): Promise<UserPersonaFile
       }
     }
 
+    const rawHealth =
+      data.health && typeof data.health === 'object'
+        ? (data.health as Record<string, unknown>)
+        : {};
+    const rawTastes =
+      data.tastes && typeof data.tastes === 'object'
+        ? (data.tastes as Record<string, unknown>)
+        : {};
+
     return {
-      summary: await unsealText(data.summary, 320),
+      summary: await unsealText(data.summary, 280),
       likes: clampPersonaList(likes),
       dislikes: clampPersonaList(dislikes),
       dreams: clampPersonaList(dreams),
@@ -213,11 +223,27 @@ export async function loadUserPersonaCloud(uid: string): Promise<UserPersonaFile
       situation: await unsealStringList(data.situation),
       lifestyle: clampPersonaList(lifestyle),
       career: await unsealStringList(data.career),
-      goals: clampPersonaList(goals),
+      goals: clampPersonaList(goals).slice(0, 8),
       insecurities: await unsealStringList(data.insecurities),
       strengths: await unsealStringList(data.strengths),
       growthEdges: await unsealStringList(data.growthEdges),
       values: await unsealStringList(data.values),
+      health: {
+        sleepRhythm: await unsealText(rawHealth.sleepRhythm, 120),
+        waterTarget: await unsealText(rawHealth.waterTarget, 80),
+        dietaryPrefs: await unsealText(rawHealth.dietaryPrefs, 120),
+        energyPatterns: await unsealText(rawHealth.energyPatterns, 120),
+      },
+      tastes: {
+        foods: (await unsealStringList(rawTastes.foods)).slice(0, 8),
+        music: (await unsealStringList(rawTastes.music)).slice(0, 8),
+        movies: (await unsealStringList(rawTastes.movies)).slice(0, 8),
+        hobbies: (await unsealStringList(rawTastes.hobbies)).slice(0, 8),
+        commStyle: await unsealText(rawTastes.commStyle, 100),
+        petPeeves: (await unsealStringList(rawTastes.petPeeves)).slice(0, 8),
+      },
+      keyPeople: (await unsealStringList(data.keyPeople)).slice(0, 6),
+      recentContext: (await unsealStringList(data.recentContext)).slice(0, 5),
       updatedAt: tsToIso(data.updatedAt, ''),
     };
   } catch (err) {
@@ -240,12 +266,27 @@ export async function saveUserPersonaCloud(uid: string, persona: UserPersonaFile
     ]);
     const packedGoals = clampPersonaList([
       ...(persona.dreams || []).slice(0, 5).map((s) => `[Dream] ${s}`),
-      ...(persona.goals || []),
+      ...(persona.goals || []).slice(0, 8),
     ]);
+
+    const h = persona.health || {
+      sleepRhythm: '',
+      waterTarget: '',
+      dietaryPrefs: '',
+      energyPatterns: '',
+    };
+    const t = persona.tastes || {
+      foods: [],
+      music: [],
+      movies: [],
+      hobbies: [],
+      commStyle: '',
+      petPeeves: [],
+    };
 
     await setDoc(doc(firestoreDb, 'users', uid, 'userPersona', 'profile'), {
       ownerId: uid,
-      summary: await sealText(persona.summary, 320, 1200),
+      summary: await sealText(persona.summary, 280, 1200),
       situation: await sealStringList(persona.situation),
       lifestyle: await sealStringList(packedLifestyle),
       career: await sealStringList(persona.career),
@@ -254,6 +295,22 @@ export async function saveUserPersonaCloud(uid: string, persona: UserPersonaFile
       strengths: await sealStringList(persona.strengths),
       growthEdges: await sealStringList(persona.growthEdges),
       values: await sealStringList(persona.values),
+      health: {
+        sleepRhythm: await sealText(h.sleepRhythm, 120, 500),
+        waterTarget: await sealText(h.waterTarget, 80, 500),
+        dietaryPrefs: await sealText(h.dietaryPrefs, 120, 500),
+        energyPatterns: await sealText(h.energyPatterns, 120, 500),
+      },
+      tastes: {
+        foods: await sealStringList(t.foods || [], 8, 80),
+        music: await sealStringList(t.music || [], 8, 80),
+        movies: await sealStringList(t.movies || [], 8, 80),
+        hobbies: await sealStringList(t.hobbies || [], 8, 80),
+        commStyle: await sealText(t.commStyle || '', 100, 400),
+        petPeeves: await sealStringList(t.petPeeves || [], 8, 80),
+      },
+      keyPeople: await sealStringList(persona.keyPeople || [], 6, 100),
+      recentContext: await sealStringList(persona.recentContext || [], 5, 140),
       updatedAt: serverTimestamp(),
     });
     return true;
@@ -683,6 +740,7 @@ export async function loadSivamWorkspaceCloud(params: {
     questDocs,
     winDocs,
     microLogDocs,
+    dailyTrackerDocs,
     cloudPersona,
   ] = await Promise.all([
     loadSubcollection('memories', 100),
@@ -694,6 +752,7 @@ export async function loadSivamWorkspaceCloud(params: {
     loadSubcollection('quests', 150, true),
     loadSubcollection('wins', 150, true),
     loadSubcollection('microLogs', 200, true),
+    loadSubcollection('dailyTrackers', 120, true),
     loadUserPersonaCloud(uid),
   ]);
 
@@ -703,7 +762,12 @@ export async function loadSivamWorkspaceCloud(params: {
         id,
         text: await unsealText(data.text, 280),
         category:
-          data.category === 'boundary' || data.category === 'coping' || data.category === 'context'
+          data.category === 'boundary' ||
+          data.category === 'coping' ||
+          data.category === 'context' ||
+          data.category === 'goal' ||
+          data.category === 'health' ||
+          data.category === 'taste'
             ? (data.category as MemoryCategory)
             : ('preference' as MemoryCategory),
         createdAt: tsToIso(data.createdAt),
@@ -898,6 +962,39 @@ export async function loadSivamWorkspaceCloud(params: {
         ).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       : undefined;
 
+  const dailyTrackers: Record<string, DailyTrackerEntry> | undefined =
+    dailyTrackerDocs.length > 0
+      ? Object.fromEntries(
+          await Promise.all(
+            dailyTrackerDocs.map(async ({ id, data }) => {
+              const dateKey =
+                typeof data.loggedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.loggedDate)
+                  ? data.loggedDate
+                  : /^\d{4}-\d{2}-\d{2}$/.test(id)
+                  ? id
+                  : new Date().toISOString().slice(0, 10);
+              const mealsRaw = Array.isArray(data.meals) ? data.meals.slice(0, 12) : [];
+              const meals = (
+                await Promise.all(mealsRaw.map((m) => unsealText(m, 200)))
+              ).filter(Boolean);
+              const entry: DailyTrackerEntry = {
+                loggedDate: dateKey,
+                sleepTime: typeof data.sleepTime === 'string' ? clampStr(data.sleepTime, 16) : '',
+                wakeTime: typeof data.wakeTime === 'string' ? clampStr(data.wakeTime, 16) : '',
+                waterLiters:
+                  typeof data.waterLiters === 'number' && Number.isFinite(data.waterLiters)
+                    ? Math.max(0, Math.min(30, Number(data.waterLiters.toFixed(2))))
+                    : 0,
+                meals,
+                exercise: await unsealText(data.exercise, 240),
+                updatedAt: tsToIso(data.updatedAt),
+              };
+              return [dateKey, entry] as const;
+            })
+          )
+        )
+      : undefined;
+
   return {
     profile,
     settings,
@@ -911,6 +1008,7 @@ export async function loadSivamWorkspaceCloud(params: {
     rhythmTasks,
     resilienceReceipts,
     microLogs,
+    dailyTrackers,
     vaultMeta: remoteVaultMeta ?? sivamVault.getMeta(),
     messages,
   };
@@ -1031,27 +1129,23 @@ export async function createMemoryCloud(uid: string, item: MemoryItem): Promise<
   const docRef = doc(firestoreDb, 'users', uid, 'memories', docId);
   const sealedText = await sealText(item.text, 280, 1200);
   try {
-    await updateDoc(docRef, {
-      text: sealedText,
-      category: item.category,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'not-found') {
-      try {
-        await setDoc(docRef, {
-          ownerId: uid,
-          text: sealedText,
-          category: item.category,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        return;
-      } catch (createErr) {
-        handleFirestoreError(createErr, OperationType.CREATE, path);
-      }
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        text: sealedText,
+        category: item.category,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        ownerId: uid,
+        text: sealedText,
+        category: item.category,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     }
+  } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
@@ -1125,13 +1219,14 @@ export async function createJournalEntryCloud(uid: string, entry: JournalEntry):
             .map((q) => sivamVault.encryptField(q))
         )
       : entry.followUpQuestions.map((q) => clampStr(q, 260)).filter(Boolean).slice(0, 5);
-    const sealedTitle = await sealText(entry.title || 'Private Reflection', 140, 600);
-    const sealedContent = await sealText(entry.content, 6000, 16000);
+    const sealedTitle = (await sealText(entry.title || 'Private Reflection', 140, 600)) || 'Private Reflection';
+    const sealedContent = (await sealText(entry.content || 'Private note', 6000, 16000)) || 'Private note';
     const moodIntensity =
       typeof entry.moodIntensity === 'number'
         ? Math.max(1, Math.min(10, Math.round(entry.moodIntensity)))
         : null;
-    try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
       await updateDoc(docRef, {
         title: sealedTitle,
         content: sealedContent,
@@ -1140,22 +1235,18 @@ export async function createJournalEntryCloud(uid: string, entry: JournalEntry):
         followUpQuestions: sealedQuestions,
         updatedAt: serverTimestamp(),
       });
-      return;
-    } catch (updateErr) {
-      if ((updateErr as { code?: string })?.code !== 'not-found') {
-        throw updateErr;
-      }
+    } else {
+      await setDoc(docRef, {
+        ownerId: uid,
+        title: sealedTitle,
+        content: sealedContent,
+        moodEmotion: entry.moodEmotion ?? null,
+        moodIntensity,
+        followUpQuestions: sealedQuestions,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     }
-    await setDoc(docRef, {
-      ownerId: uid,
-      title: sealedTitle,
-      content: sealedContent,
-      moodEmotion: entry.moodEmotion ?? null,
-      moodIntensity,
-      followUpQuestions: sealedQuestions,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -1225,19 +1316,16 @@ export async function upsertPillarCloud(uid: string, pillar: LifePillar): Promis
       goals: sealedGoals,
       updatedAt: serverTimestamp(),
     };
-    try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
       await updateDoc(docRef, mutableFields);
-      return;
-    } catch (updateErr) {
-      if ((updateErr as { code?: string })?.code !== 'not-found') {
-        throw updateErr;
-      }
+    } else {
+      await setDoc(docRef, {
+        ownerId: uid,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
     }
-    await setDoc(docRef, {
-      ownerId: uid,
-      ...mutableFields,
-      createdAt: serverTimestamp(),
-    });
   } catch (err) {
     if ((err as { code?: string })?.code === 'permission-denied') return;
     console.warn('[SIVAM] upsertPillarCloud warning:', err);
@@ -1249,7 +1337,7 @@ export async function upsertQuestCloud(uid: string, task: RhythmTask): Promise<v
   const docRef = doc(firestoreDb, 'users', uid, 'quests', docId);
   try {
     const mutableFields = {
-      title: await sealText(task.title, 220, 700),
+      title: (await sealText(task.title, 220, 700)) || 'Quest step',
       flow: task.flow,
       pillar: clampStr(task.pillar || 'mind', 80),
       completed: Boolean(task.completed),
@@ -1260,19 +1348,16 @@ export async function upsertQuestCloud(uid: string, task: RhythmTask): Promise<v
       snoozeCount: typeof task.snoozeCount === 'number' ? task.snoozeCount : 0,
       updatedAt: serverTimestamp(),
     };
-    try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
       await updateDoc(docRef, mutableFields);
-      return;
-    } catch (updateErr) {
-      if ((updateErr as { code?: string })?.code !== 'not-found') {
-        throw updateErr;
-      }
+    } else {
+      await setDoc(docRef, {
+        ownerId: uid,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
     }
-    await setDoc(docRef, {
-      ownerId: uid,
-      ...mutableFields,
-      createdAt: serverTimestamp(),
-    });
   } catch (err) {
     if ((err as { code?: string })?.code === 'permission-denied') return;
     console.warn('[SIVAM] upsertQuestCloud warning:', err);
@@ -1293,28 +1378,25 @@ export async function createWinCloud(uid: string, win: ResilienceReceipt): Promi
   const docId = safeId(win.id, 'win');
   const docRef = doc(firestoreDb, 'users', uid, 'wins', docId);
   try {
-    const sealedTitle = await sealText(win.title, 200, 600);
+    const sealedTitle = (await sealText(win.title, 200, 600)) || 'Win';
     const sealedContext = await sealText(win.context, 600, 1600);
-    try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
       await updateDoc(docRef, {
         title: sealedTitle,
         context: sealedContext,
       });
-      return;
-    } catch (updateErr) {
-      if ((updateErr as { code?: string })?.code !== 'not-found') {
-        throw updateErr;
-      }
+    } else {
+      await setDoc(docRef, {
+        ownerId: uid,
+        title: sealedTitle,
+        context: sealedContext,
+        pillar: clampStr(win.pillar || 'mind', 80),
+        date: clampStr(win.date || new Date().toISOString(), 40),
+        source: win.source === 'chat' || win.source === 'task' ? win.source : 'manual',
+        createdAt: serverTimestamp(),
+      });
     }
-    await setDoc(docRef, {
-      ownerId: uid,
-      title: sealedTitle,
-      context: sealedContext,
-      pillar: clampStr(win.pillar || 'mind', 80),
-      date: clampStr(win.date || new Date().toISOString(), 40),
-      source: win.source === 'chat' || win.source === 'task' ? win.source : 'manual',
-      createdAt: serverTimestamp(),
-    });
   } catch (err) {
     if ((err as { code?: string })?.code === 'permission-denied') return;
     console.warn('[SIVAM] createWinCloud warning:', err);
@@ -1366,6 +1448,57 @@ export async function deleteMicroLogCloud(uid: string, logId: string): Promise<v
   } catch (err) {
     if ((err as { code?: string })?.code === 'permission-denied') return;
     console.warn('[SIVAM] deleteMicroLogCloud warning:', err);
+  }
+}
+
+export async function upsertDailyTrackerCloud(uid: string, entry: DailyTrackerEntry): Promise<void> {
+  const dateId = /^\d{4}-\d{2}-\d{2}$/.test(entry.loggedDate)
+    ? entry.loggedDate
+    : new Date().toISOString().slice(0, 10);
+  const path = `users/${uid}/dailyTrackers/${dateId}`;
+  const docRef = doc(firestoreDb, 'users', uid, 'dailyTrackers', dateId);
+  try {
+    const sealedMeals = await Promise.all(
+      (entry.meals || [])
+        .map((m) => clampStr(m, 180))
+        .filter(Boolean)
+        .slice(0, 12)
+        .map((m) => sealText(m, 180, 500))
+    );
+    const mutableFields = {
+      sleepTime: entry.sleepTime ? clampStr(entry.sleepTime, 16) : '',
+      wakeTime: entry.wakeTime ? clampStr(entry.wakeTime, 16) : '',
+      waterLiters:
+        typeof entry.waterLiters === 'number' && Number.isFinite(entry.waterLiters)
+          ? Math.max(0, Math.min(30, Number(entry.waterLiters.toFixed(2))))
+          : 0,
+      meals: sealedMeals.filter(Boolean),
+      exercise: await sealText(entry.exercise || '', 240, 600),
+      updatedAt: serverTimestamp(),
+    };
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, mutableFields);
+    } else {
+      await setDoc(docRef, {
+        ownerId: uid,
+        loggedDate: dateId,
+        ...mutableFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteDailyTrackerCloud(uid: string, loggedDate: string): Promise<void> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(loggedDate)) return;
+  try {
+    await deleteDoc(doc(firestoreDb, 'users', uid, 'dailyTrackers', loggedDate));
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'permission-denied') return;
+    console.warn('[SIVAM] deleteDailyTrackerCloud warning:', err);
   }
 }
 
@@ -1477,6 +1610,7 @@ export async function deleteAllUserDataCloud(
     'quests',
     'wins',
     'microLogs',
+    'dailyTrackers',
   ];
   let deletedCount = 0;
   const errors: string[] = [];
@@ -1526,6 +1660,9 @@ export async function syncEncryptedWorkspaceSnapshotCloud(
   }
   for (const q of (db.rhythmTasks || []).slice(0, 80)) {
     tasks.push(upsertQuestCloud(uid, q));
+  }
+  for (const tracker of Object.values(db.dailyTrackers || {}).slice(0, 90)) {
+    tasks.push(upsertDailyTrackerCloud(uid, tracker));
   }
   if (db.userPersona) {
     tasks.push(saveUserPersonaCloud(uid, db.userPersona));

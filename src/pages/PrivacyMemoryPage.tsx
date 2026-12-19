@@ -27,9 +27,12 @@ export interface PrivacyMemoryPageProps {
 
 const MEMORY_CATEGORIES: Array<{ id: MemoryCategory; label: string }> = [
   { id: 'preference', label: 'Preference' },
+  { id: 'goal', label: 'Goal' },
+  { id: 'health', label: 'Health' },
+  { id: 'taste', label: 'Taste' },
+  { id: 'context', label: 'Life Context' },
   { id: 'boundary', label: 'Boundary' },
   { id: 'coping', label: 'Helpful Coping' },
-  { id: 'context', label: 'Life Context' },
 ];
 
 export const PrivacyMemoryPage: React.FC<PrivacyMemoryPageProps> = ({

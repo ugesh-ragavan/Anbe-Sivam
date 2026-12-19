@@ -5,10 +5,12 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Circle,
   Edit3,
   Feather,
+  Flame,
   Inbox,
   ListChecks,
   Loader2,
@@ -30,6 +32,8 @@ import {
 import {
   FREE_TIER_LIMITS,
   type DailyAnchor,
+  type DailyTrackerEntry,
+  type DailyTrackerStreaks,
   type JournalEntry,
   type LifePillar,
   type MicroLogEntry,
@@ -41,7 +45,9 @@ import {
   type RhythmTask,
 } from '../types';
 import {
+  computeDailyStreaks,
   computePillarPulse,
+  createEmptyDailyTracker,
   detectMicroLogFromText,
   getTodayIsoDate,
   inferCurrentFlowFallback,
@@ -50,6 +56,7 @@ import {
   inferScheduledDay,
   normalizePillarId,
   pickQuestCelebration,
+  shiftIsoDateByDays,
   summarizeMicroLogs,
 } from '../services/anbuAgent';
 import {
@@ -100,6 +107,11 @@ export interface MyLifePageProps {
     source?: 'chat' | 'voice' | 'manual';
   }) => Promise<MicroLogEntry> | MicroLogEntry | void;
   onDeleteMicroEntry?: (id: string) => void;
+  dailyTrackers?: Record<string, DailyTrackerEntry>;
+  onUpsertDailyTracker?: (
+    loggedDate: string,
+    patch: Partial<Omit<DailyTrackerEntry, 'loggedDate' | 'updatedAt'>>
+  ) => void;
   isPro?: boolean;
   onRequireUpgrade?: (reason?: string) => void;
 }
@@ -144,6 +156,15 @@ function pulseTextClass(pulse: PillarPulse): string {
   return 'text-sanctuary-pine';
 }
 
+function formatShortDatePill(isoDate: string): string {
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return isoDate;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2]));
+  const day = String(parts[2]).padStart(2, '0');
+  const month = dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  return `${day}-${month}`;
+}
+
 export const MyLifePage: React.FC<MyLifePageProps> = ({
   pillars,
   tasks,
@@ -166,13 +187,35 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
   microLogs = [],
   onLogMicroEntry,
   onDeleteMicroEntry,
+  dailyTrackers = {},
+  onUpsertDailyTracker,
   isPro = false,
   onRequireUpgrade,
 }) => {
   const todayIso = getTodayIsoDate(0);
+  const [selectedTrackerDate, setSelectedTrackerDate] = useState<string>(todayIso);
+  const [trackerMealInput, setTrackerMealInput] = useState('');
   const [microInput, setMicroInput] = useState('');
   const [financeInput, setFinanceInput] = useState('');
   const [microFilter, setMicroFilter] = useState<'all' | Exclude<MicroLogKind, 'expense'>>('all');
+
+  const activeTracker = useMemo(
+    () => dailyTrackers[selectedTrackerDate] || createEmptyDailyTracker(selectedTrackerDate),
+    [dailyTrackers, selectedTrackerDate]
+  );
+
+  const dailyStreaks: DailyTrackerStreaks = useMemo(
+    () =>
+      computeDailyStreaks({
+        dailyTrackers,
+        microLogs,
+        rhythmTasks: tasks,
+        dailyAnchors: anchors,
+        resilienceReceipts: receipts,
+        todayIso,
+      }),
+    [dailyTrackers, microLogs, tasks, anchors, receipts, todayIso]
+  );
 
   const microSummary = useMemo(() => summarizeMicroLogs(microLogs), [microLogs]);
   const liveParsedMicro = useMemo(() => {
@@ -787,11 +830,51 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
 
   return (
     <div className="space-y-6 pb-12 max-w-4xl mx-auto">
-      {/* ── HEADER & TWO CLEAN AI HELPERS ── */}
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-sanctuary-deep tracking-tight">
-          My Life
-        </h1>
+      {/* ── HEADER, DATE PILL & AI HELPERS ── */}
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-sanctuary-deep tracking-tight">
+            My Life
+          </h1>
+
+          {/* Clean Date Navigation Pill (e.g. 18-Dec with < / > arrows) */}
+          <div className="inline-flex items-center rounded-full bg-white border border-sanctuary-border px-1.5 py-1 shadow-xs">
+            <button
+              type="button"
+              onClick={() => setSelectedTrackerDate((prev) => shiftIsoDateByDays(prev, -1))}
+              aria-label="Previous day"
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-full text-sanctuary-pine hover:bg-sanctuary-paper transition cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-2.5 text-xs font-bold text-sanctuary-deep tabular-nums whitespace-nowrap">
+              {formatShortDatePill(selectedTrackerDate)}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedTrackerDate((prev) => {
+                  const next = shiftIsoDateByDays(prev, 1);
+                  return next > todayIso ? todayIso : next;
+                })
+              }
+              disabled={selectedTrackerDate >= todayIso}
+              aria-label="Next day"
+              className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-full text-sanctuary-pine hover:bg-sanctuary-paper transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            {selectedTrackerDate !== todayIso && (
+              <button
+                type="button"
+                onClick={() => setSelectedTrackerDate(todayIso)}
+                className="ml-1 mr-1 rounded-full bg-sanctuary-deep text-sanctuary-light px-2.5 py-1 text-[11px] font-semibold hover:opacity-90 transition cursor-pointer"
+              >
+                Today
+              </button>
+            )}
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -818,6 +901,227 @@ export const MyLifePage: React.FC<MyLifePageProps> = ({
           </button>
         </div>
       </header>
+
+      {/* ── LIVE DAILY HEALTH TRACKER & STREAKS CARD ── */}
+      <section
+        aria-label="Daily Health Tracker and Streaks"
+        className="rounded-3xl bg-white border border-sanctuary-border p-4 sm:p-5 space-y-4 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div>
+            <h2 className="font-serif text-lg sm:text-xl font-semibold text-sanctuary-deep">
+              Daily Health Tracker · {formatShortDatePill(selectedTrackerDate)}
+            </h2>
+            <p className="text-xs text-sanctuary-subtle mt-0.5">
+              Synced live with Anbu — or say &ldquo;Get my health track details&rdquo; in voice.
+            </p>
+          </div>
+
+          {/* Minimal Streak Strip */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-sanctuary-paper border border-sanctuary-border px-2.5 py-1 text-xs font-semibold text-sanctuary-deep tabular-nums">
+              <Droplets className="w-3.5 h-3.5 text-sanctuary-pine" />
+              <span>Hydration: {dailyStreaks.hydration}d</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-sanctuary-paper border border-sanctuary-border px-2.5 py-1 text-xs font-semibold text-sanctuary-deep tabular-nums">
+              <Moon className="w-3.5 h-3.5 text-sanctuary-pine" />
+              <span>Sleep: {dailyStreaks.sleep}d</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-sanctuary-paper border border-sanctuary-border px-2.5 py-1 text-xs font-semibold text-sanctuary-deep tabular-nums">
+              <Flame className="w-3.5 h-3.5 text-sanctuary-amber-dark" />
+              <span>Quests: {dailyStreaks.quests}d</span>
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Sleep & Wake Times */}
+          <div className="rounded-2xl bg-sanctuary-paper/65 border border-sanctuary-border p-3 space-y-2">
+            <label
+              htmlFor="daily-sleep-time"
+              className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sanctuary-subtle"
+            >
+              <Moon className="w-3.5 h-3.5 text-sanctuary-pine" />
+              <span>Sleep Time</span>
+            </label>
+            <input
+              id="daily-sleep-time"
+              type="time"
+              value={activeTracker.sleepTime || ''}
+              onChange={(e) =>
+                onUpsertDailyTracker?.(selectedTrackerDate, { sleepTime: e.target.value })
+              }
+              className="w-full min-h-[40px] rounded-xl bg-white border border-sanctuary-border px-3 py-1.5 text-sm font-medium text-sanctuary-deep tabular-nums focus:outline-none focus:border-sanctuary-pine"
+            />
+          </div>
+
+          <div className="rounded-2xl bg-sanctuary-paper/65 border border-sanctuary-border p-3 space-y-2">
+            <label
+              htmlFor="daily-wake-time"
+              className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sanctuary-subtle"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-sanctuary-amber-dark" />
+              <span>Wake Time</span>
+            </label>
+            <input
+              id="daily-wake-time"
+              type="time"
+              value={activeTracker.wakeTime || ''}
+              onChange={(e) =>
+                onUpsertDailyTracker?.(selectedTrackerDate, { wakeTime: e.target.value })
+              }
+              className="w-full min-h-[40px] rounded-xl bg-white border border-sanctuary-border px-3 py-1.5 text-sm font-medium text-sanctuary-deep tabular-nums focus:outline-none focus:border-sanctuary-pine"
+            />
+          </div>
+
+          {/* Water (Liters) with quick +0.25L / +0.5L buttons */}
+          <div className="rounded-2xl bg-sanctuary-paper/65 border border-sanctuary-border p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sanctuary-subtle">
+                <Droplets className="w-3.5 h-3.5 text-sanctuary-pine" />
+                <span>Water</span>
+              </span>
+              <span className="text-sm font-bold text-sanctuary-deep tabular-nums">
+                {Number(activeTracker.waterLiters || 0).toFixed(2)} L
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpsertDailyTracker?.(selectedTrackerDate, {
+                    waterLiters: Number(
+                      Math.min(20, (activeTracker.waterLiters || 0) + 0.25).toFixed(2)
+                    ),
+                  })
+                }
+                className="flex-1 min-h-[40px] rounded-xl bg-white hover:bg-sanctuary-tint border border-sanctuary-border px-2.5 py-1.5 text-xs font-bold text-sanctuary-deep tabular-nums transition cursor-pointer"
+              >
+                +0.25L
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpsertDailyTracker?.(selectedTrackerDate, {
+                    waterLiters: Number(
+                      Math.min(20, (activeTracker.waterLiters || 0) + 0.5).toFixed(2)
+                    ),
+                  })
+                }
+                className="flex-1 min-h-[40px] rounded-xl bg-sanctuary-pine hover:bg-sanctuary-accent-hover text-white px-2.5 py-1.5 text-xs font-bold tabular-nums transition cursor-pointer"
+              >
+                +0.5L
+              </button>
+              {activeTracker.waterLiters > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpsertDailyTracker?.(selectedTrackerDate, {
+                      waterLiters: Number(
+                        Math.max(0, (activeTracker.waterLiters || 0) - 0.25).toFixed(2)
+                      ),
+                    })
+                  }
+                  aria-label="Decrease water by 0.25L"
+                  className="min-h-[40px] min-w-[36px] rounded-xl bg-white hover:bg-sanctuary-tint border border-sanctuary-border px-2 text-xs font-semibold text-sanctuary-muted transition cursor-pointer"
+                >
+                  -
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Exercise */}
+          <div className="rounded-2xl bg-sanctuary-paper/65 border border-sanctuary-border p-3 space-y-2">
+            <label
+              htmlFor="daily-exercise-input"
+              className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sanctuary-subtle"
+            >
+              <Dumbbell className="w-3.5 h-3.5 text-[#2D6A4F]" />
+              <span>Exercise</span>
+            </label>
+            <input
+              id="daily-exercise-input"
+              type="text"
+              value={activeTracker.exercise || ''}
+              onChange={(e) =>
+                onUpsertDailyTracker?.(selectedTrackerDate, {
+                  exercise: e.target.value.slice(0, 180),
+                })
+              }
+              placeholder="e.g., 30 min brisk walk"
+              className="w-full min-h-[40px] rounded-xl bg-white border border-sanctuary-border px-3 py-1.5 text-sm text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none focus:border-sanctuary-pine"
+            />
+          </div>
+        </div>
+
+        {/* Meals Row */}
+        <div className="rounded-2xl bg-sanctuary-paper/65 border border-sanctuary-border p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sanctuary-subtle">
+              <Utensils className="w-3.5 h-3.5 text-sanctuary-amber-dark" />
+              <span>Meals</span>
+            </span>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const meal = trackerMealInput.trim().slice(0, 140);
+                if (!meal) return;
+                onUpsertDailyTracker?.(selectedTrackerDate, {
+                  meals: [...(activeTracker.meals || []), meal].slice(0, 12),
+                });
+                setTrackerMealInput('');
+              }}
+              className="flex items-center gap-2 flex-1 max-w-md"
+            >
+              <input
+                type="text"
+                value={trackerMealInput}
+                onChange={(e) => setTrackerMealInput(e.target.value)}
+                placeholder="Add a meal (e.g., Idli & sambar, Rice & dal)..."
+                aria-label="Add meal for selected day"
+                className="flex-1 min-w-0 min-h-[38px] rounded-xl bg-white border border-sanctuary-border px-3 py-1.5 text-xs sm:text-sm text-sanctuary-deep placeholder:text-[#7D979E] focus:outline-none focus:border-sanctuary-pine"
+              />
+              <button
+                type="submit"
+                disabled={!trackerMealInput.trim()}
+                className="min-h-[38px] rounded-xl bg-sanctuary-deep hover:bg-sanctuary-deep-hover text-sanctuary-light px-3 py-1.5 text-xs font-semibold transition cursor-pointer disabled:opacity-40 whitespace-nowrap"
+              >
+                Add meal
+              </button>
+            </form>
+          </div>
+
+          {activeTracker.meals && activeTracker.meals.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {activeTracker.meals.map((meal, idx) => (
+                <span
+                  key={`${meal}-${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-sanctuary-border px-2.5 py-1 text-xs font-medium text-sanctuary-deep"
+                >
+                  <span>{meal}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpsertDailyTracker?.(selectedTrackerDate, {
+                        meals: activeTracker.meals.filter((_, mIdx) => mIdx !== idx),
+                      })
+                    }
+                    aria-label={`Remove meal ${meal}`}
+                    className="text-sanctuary-muted hover:text-sanctuary-amber-dark cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-sanctuary-subtle">
+              No meals logged for {formatShortDatePill(selectedTrackerDate)} yet.
+            </p>
+          )}
+        </div>
+      </section>
 
       {/* ── BEST-FRIEND MICRO-CELEBRATION BANNER ── */}
       {celebrationMsg && (

@@ -137,7 +137,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["preference", "boundary", "coping", "context"]
+          "enum": ["preference", "goal", "health", "taste", "context", "boundary", "coping"]
         },
         "createdAt": {
           "type": "string",
@@ -580,6 +580,28 @@
         "strengths": { "type": "array" },
         "growthEdges": { "type": "array" },
         "values": { "type": "array" },
+        "health": {
+          "type": "object",
+          "properties": {
+            "sleepRhythm": { "type": "string", "maxLength": 500 },
+            "waterTarget": { "type": "string", "maxLength": 500 },
+            "dietaryPrefs": { "type": "string", "maxLength": 500 },
+            "energyPatterns": { "type": "string", "maxLength": 500 }
+          }
+        },
+        "tastes": {
+          "type": "object",
+          "properties": {
+            "foods": { "type": "array" },
+            "music": { "type": "array" },
+            "movies": { "type": "array" },
+            "hobbies": { "type": "array" },
+            "commStyle": { "type": "string", "maxLength": 400 },
+            "petPeeves": { "type": "array" }
+          }
+        },
+        "keyPeople": { "type": "array" },
+        "recentContext": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
@@ -638,6 +660,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "hasUsedTrial", "updatedAt"]
+    },
+    "DailyTrackerRecord": {
+      "title": "DailyTrackerRecord",
+      "description": "Encrypted daily health tracker keyed by YYYY-MM-DD (sleep, wake, water, meals, exercise).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "loggedDate": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "sleepTime": { "type": "string", "maxLength": 16 },
+        "wakeTime": { "type": "string", "maxLength": 16 },
+        "waterLiters": { "type": "number" },
+        "meals": { "type": "array" },
+        "exercise": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "loggedDate", "waterLiters", "meals", "exercise", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -696,6 +735,10 @@
     "/users/{userId}/microLogs/{logId}": {
       "schema": { "$ref": "#/entities/MicroLogRecord" },
       "description": "Effortless 1-sentence encrypted Health, Habit, and Money micro-logs."
+    },
+    "/users/{userId}/dailyTrackers/{dateId}": {
+      "schema": { "$ref": "#/entities/DailyTrackerRecord" },
+      "description": "Daily health tracker logs keyed by YYYY-MM-DD."
     },
     "/users/{userId}/billing/{docId}": {
       "schema": { "$ref": "#/entities/UserBillingSubscription" },

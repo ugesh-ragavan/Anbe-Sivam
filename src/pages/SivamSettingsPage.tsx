@@ -48,6 +48,8 @@ import {
   type CompanionSettings,
   type ConversationLanguageMode,
   type MaintenanceModeState,
+  type MemoryCategory,
+  type MemoryItem,
   type MicInputMode,
   type NavPage,
   type PersonaCalibration,
@@ -55,8 +57,10 @@ import {
   type SivamMoodMode,
   type UiThemeId,
   type UserBillingSubscription,
+  type UserPersonaFile,
   type UserProfile,
 } from '../types';
+import { WhatAnbuKnowsSection } from '../components/WhatAnbuKnowsSection';
 import {
   cancelRazorpaySubscriptionApi,
   getDefaultFreeBillingSubscription,
@@ -154,6 +158,17 @@ export interface SivamSettingsPageProps {
   onOpenUpgrade?: (reason?: string) => void;
   onSubscriptionChange?: (next: UserBillingSubscription) => void;
   onRedeemBillingCode?: (code: string) => Promise<{ ok: boolean; error?: string }>;
+  onReplaceUserPersona?: (next: UserPersonaFile) => Promise<void> | void;
+  onAddMemory?: (
+    text: string,
+    category: MemoryCategory
+  ) => Promise<{ ok: boolean; reason?: string; item?: MemoryItem }>;
+  onUpdateMemory?: (
+    id: string,
+    text: string,
+    category: MemoryCategory
+  ) => Promise<void>;
+  onDeleteMemory?: (id: string) => Promise<void>;
 }
 
 const AVATAR_OPTIONS: Array<{ id: AvatarStyle; label: string }> = [
@@ -214,8 +229,24 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
   onOpenUpgrade,
   onSubscriptionChange,
   onRedeemBillingCode,
+  onReplaceUserPersona,
+  onAddMemory,
+  onUpdateMemory,
+  onDeleteMemory,
 }) => {
   const effectiveSub = subscription || getDefaultFreeBillingSubscription();
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem('anbu_scroll_to_knows') === '1') {
+        window.sessionStorage.removeItem('anbu_scroll_to_knows');
+        window.setTimeout(() => {
+          document.getElementById('what-anbu-knows')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now());
   const trialEndIso = effectiveSub.trialEndsAt || effectiveSub.currentPeriodEnd || null;
   const trialEndMs = trialEndIso ? Date.parse(trialEndIso) : Number.NaN;
@@ -3650,6 +3681,17 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
             <span>{db.settings.memoryEnabled ? 'Memory On' : 'Memory Off'}</span>
           </button>
         </div>
+
+        {/* What Anbu Knows About Me (Living User Brain + Deduplicated Micro-Memories) */}
+        <WhatAnbuKnowsSection
+          persona={db.userPersona}
+          memories={db.memories}
+          memoryEnabled={db.settings.memoryEnabled}
+          onReplaceUserPersona={onReplaceUserPersona}
+          onAddMemory={onAddMemory}
+          onUpdateMemory={onUpdateMemory}
+          onDeleteMemory={onDeleteMemory}
+        />
 
         {/* Zero-Knowledge Privacy Vault & Recovery */}
         <div className="pt-4 border-t border-sanctuary-divider space-y-3">
