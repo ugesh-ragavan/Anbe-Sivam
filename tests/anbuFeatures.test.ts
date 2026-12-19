@@ -27,6 +27,7 @@ import {
 } from '../src/services/anbuAgent';
 import { createEmptyUserPersona, mergeCorePillars } from '../src/services/localWorkspace';
 import { buildSivamSystemPrompt, executeSivamTool, type SivamToolContext } from '../src/services/sivamBrain';
+import { SIVAM_THEMES } from '../src/services/sivamThemes';
 import { FREE_TIER_LIMITS, type MemoryItem, type MicroLogEntry, type SivamDatabase } from '../src/types';
 
 function makeTestDb(overrides: Partial<SivamDatabase> = {}): SivamDatabase {
@@ -627,4 +628,27 @@ test('Spotify removal, grounding cost elimination, Tamil quality guardrails, and
   const foodRemoved = await executeSivamTool('find_nearby_restaurants', { craving: 'filter coffee' }, mockCtx);
   assert.equal(foodRemoved.ok, false);
 });
+
+test('Spidey Comic theme is registered and Spidey avatar is strictly theme-exclusive', () => {
+  const spideyTheme = SIVAM_THEMES.find((t) => t.id === 'spidey_comic');
+  assert.ok(spideyTheme, 'spidey_comic theme should exist in SIVAM_THEMES');
+  assert.equal(spideyTheme.name, 'Spidey Comic');
+  assert.equal(spideyTheme.swatches.length, 4);
+
+  const root = process.cwd();
+  const spideyAvatarPath = path.join(root, 'src', 'components', 'SpideyAvatar.tsx');
+  assert.ok(fs.existsSync(spideyAvatarPath), 'SpideyAvatar.tsx should exist');
+
+  const herbaSrc = fs.readFileSync(path.join(root, 'src', 'components', 'HerbaAvatar.tsx'), 'utf8');
+  assert.match(herbaSrc, /if\s*\(\s*props\.uiTheme\s*===\s*'spidey_comic'\s*\)/);
+
+  const typesSrc = fs.readFileSync(path.join(root, 'src', 'types.ts'), 'utf8');
+  const avatarStyleBlock = typesSrc.match(/export type AvatarStyle\s*=[\s\S]*?;/)?.[0] || '';
+  assert.equal(/spidey/i.test(avatarStyleBlock), false, 'Spidey must not appear in regular AvatarStyle options');
+
+  const settingsSrc = fs.readFileSync(path.join(root, 'src', 'pages', 'SivamSettingsPage.tsx'), 'utf8');
+  const avatarOptionsBlock = settingsSrc.match(/AVATAR_OPTIONS[\s\S]*?\];/)?.[0] || '';
+  assert.equal(/spidey/i.test(avatarOptionsBlock), false, 'Spidey must not appear in regular AVATAR_OPTIONS dropdown');
+});
+
 

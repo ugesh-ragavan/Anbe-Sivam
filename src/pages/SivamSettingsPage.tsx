@@ -1399,6 +1399,7 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
               previewTalkNonce={previewNonce}
               reducedMotion={Boolean(db.settings.reducedMotion)}
               rivUrl={db.settings.customRivUrl || ''}
+              uiTheme={activeUiThemeId}
               size={134}
               responsive
             />
@@ -1621,7 +1622,10 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
           <div className="px-5 pb-5 pt-3 border-t border-sanctuary-divider space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-sanctuary-muted">
-            Active: <span className="font-semibold text-sanctuary-deep">{activeUiTheme.name}</span> · Choose Coastal Calm or any of the 9 custom color palettes.
+            Active: <span className="font-semibold text-sanctuary-deep">{activeUiTheme.name}</span> ·{' '}
+            {activeUiThemeId === 'spidey_comic'
+              ? 'Includes the exclusive Spidey avatar while this theme is active.'
+              : 'Choose Coastal Calm or any of the 10 custom color palettes.'}
           </p>
           {activeUiThemeId !== DEFAULT_UI_THEME_ID && (
             <button
@@ -1674,9 +1678,16 @@ export const SivamSettingsPage: React.FC<SivamSettingsPageProps> = ({
                 </div>
 
                 <div className="mt-1 px-0.5 flex items-center justify-between gap-1">
-                  <p className="text-[11px] font-semibold text-sanctuary-deep truncate leading-tight">
-                    {theme.name}
-                  </p>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-sanctuary-deep truncate leading-tight">
+                      {theme.name}
+                    </p>
+                    {theme.id === 'spidey_comic' && (
+                      <p className="text-[9px] font-medium text-sanctuary-muted truncate leading-tight">
+                        + Spidey avatar
+                      </p>
+                    )}
+                  </div>
                   {selected && (
                     <span className="h-3.5 w-3.5 rounded-full bg-sanctuary-deep text-sanctuary-light flex items-center justify-center shrink-0">
                       <Check className="w-2.5 h-2.5" />

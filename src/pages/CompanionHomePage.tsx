@@ -81,6 +81,7 @@ import {
   resolveEffectiveVoiceName,
 } from '../services/anbuAgent';
 import { KID_QUICK_PULSES } from '../services/kidMode';
+import { getStoredSivamThemeId } from '../services/sivamThemes';
 
 interface BrowserSpeechRecognition {
   lang: string;
@@ -1383,6 +1384,7 @@ export const CompanionHomePage: React.FC<CompanionHomePageProps> = ({
                 rivUrl={db.settings.customRivUrl || ''}
                 audioLevelRef={audioLevelRef}
                 previewTalkNonce={lipSyncNonce}
+                uiTheme={db.settings.uiTheme || getStoredSivamThemeId()}
                 size={hasStageOverlay ? 210 : 350}
                 responsive
               />

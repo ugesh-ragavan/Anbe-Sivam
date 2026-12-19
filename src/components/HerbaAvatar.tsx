@@ -6,8 +6,10 @@ import type {
   AvatarStyle,
   HerbaState,
   SivamMoodMode,
+  UiThemeId,
 } from '../types';
 import { SivamRiveAvatar } from './SivamRiveAvatar';
+import { SpideyAvatar } from './SpideyAvatar';
 import {
   AVATAR_EMOTE_DURATIONS_MS,
   computeAvatarEmoteMotion,
@@ -183,6 +185,7 @@ export interface HerbaAvatarProps {
   activeEmote?: AvatarEmoteEvent | null;
   size?: number;
   responsive?: boolean;
+  uiTheme?: UiThemeId;
   className?: string;
 }
 
@@ -1558,6 +1561,27 @@ const HerbaAvatar2D: React.FC<HerbaAvatarProps> = ({
 };
 
 export const HerbaAvatar: React.FC<HerbaAvatarProps> = (props) => {
+  // Spidey avatar is strictly exclusive to the Spidey Comic UI theme
+  if (props.uiTheme === 'spidey_comic') {
+    return (
+      <SpideyAvatar
+        state={props.state}
+        animationState={props.animationState}
+        statusDetail={props.statusDetail}
+        emotion={props.emotion}
+        moodMode={props.moodMode ?? null}
+        micMuted={props.micMuted}
+        voiceMuted={props.voiceMuted}
+        reducedMotion={props.reducedMotion}
+        audioLevelRef={props.audioLevelRef}
+        previewTalkNonce={props.previewTalkNonce}
+        activeEmote={props.activeEmote}
+        size={props.size}
+        responsive={props.responsive}
+        className={props.className}
+      />
+    );
+  }
   const activeStyle = props.style ?? 'sivam_rive';
   const isIllustratedCompanion =
     activeStyle === 'sivam_rive' ||

@@ -337,6 +337,173 @@
   transition: opacity 260ms ease;
 }
 
+/* ── Spidey Comic Exclusive Theme Styling ── */
+:root[data-sivam-theme="spidey_comic"] .sivam-shell-bg {
+  background-image:
+    radial-gradient(rgba(230, 43, 58, 0.14) 1px, transparent 1px),
+    radial-gradient(circle at 72% 40%, rgba(168, 22, 38, 0.28) 0%, transparent 52%),
+    linear-gradient(140deg, var(--sivam-shell-1) 0%, var(--sivam-shell-2) 55%, var(--sivam-shell-3) 100%);
+  background-size: 16px 16px, 100% 100%, 100% 100%;
+}
+
+:root[data-sivam-theme="spidey_comic"] .sivam-nav-rail {
+  background-image:
+    radial-gradient(rgba(230, 43, 58, 0.11) 1px, transparent 1px),
+    linear-gradient(180deg, var(--sivam-nav-1) 0%, var(--sivam-nav-2) 65%, var(--sivam-nav-3) 100%);
+  background-size: 14px 14px, 100% 100%;
+  border-color: rgba(230, 43, 58, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.03);
+}
+
+:root[data-sivam-theme="spidey_comic"] .sivam-hero-shell {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 560' preserveAspectRatio='xMidYMid slice'%3E%3Cg fill='none' stroke='%23ff4d5e' stroke-opacity='0.14' stroke-width='1'%3E%3Ccircle cx='430' cy='280' r='90'/%3E%3Ccircle cx='430' cy='280' r='165'/%3E%3Ccircle cx='430' cy='280' r='250'/%3E%3Ccircle cx='430' cy='280' r='345'/%3E%3Ccircle cx='430' cy='280' r='455'/%3E%3Cpath d='M430 280 L430 -260 M430 280 L670 -210 M430 280 L880 -60 M430 280 L980 185 M430 280 L960 445 M430 280 L760 710 M430 280 L430 820 M430 280 L100 710 M430 280 L-100 445 M430 280 L-120 185 M430 280 L-20 -60 M430 280 L190 -210'/%3E%3C/g%3E%3C/svg%3E"),
+    radial-gradient(rgba(255, 209, 59, 0.055) 1px, transparent 1px),
+    radial-gradient(circle at 58% 48%, rgba(197, 22, 38, 0.42) 0%, rgba(72, 13, 22, 0.24) 44%, transparent 74%),
+    linear-gradient(145deg, var(--sivam-hero-1) 0%, var(--sivam-hero-2) 52%, var(--sivam-hero-3) 100%);
+  background-size: cover, 18px 18px, 100% 100%, 100% 100%;
+  background-position: center, 0 0, center, center;
+  border-color: rgba(230, 43, 58, 0.46);
+  box-shadow: 0 18px 46px -22px rgba(230, 43, 58, 0.35);
+}
+
+:root[data-sivam-theme="spidey_comic"] .sivam-command-bar {
+  background-image:
+    radial-gradient(rgba(230, 43, 58, 0.1) 1px, transparent 1px),
+    linear-gradient(90deg, var(--sivam-cmd-1) 0%, var(--sivam-cmd-2) 55%, var(--sivam-cmd-3) 100%);
+  background-size: 16px 16px, 100% 100%;
+  border-color: rgba(230, 43, 58, 0.44);
+}
+
+:root[data-sivam-theme="spidey_comic"] .sivam-side-panel {
+  border-color: rgba(230, 43, 58, 0.42);
+}
+
+:root[data-sivam-theme="spidey_comic"] .sivam-active-nav {
+  background: linear-gradient(90deg, var(--sivam-active-1) 0%, var(--sivam-active-2) 100%);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.42), 0 0 18px rgba(230, 43, 58, 0.32);
+}
+
+:root[data-sivam-theme="spidey_comic"] .sivam-stage-spotlight {
+  background: radial-gradient(
+    440px circle at var(--spot-x, 50%) var(--spot-y, 44%),
+    rgba(230, 43, 58, 0.24) 0%,
+    rgba(255, 209, 59, 0.06) 36%,
+    transparent 70%
+  );
+}
+
+@keyframes spideyOrbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spideyOrbitReverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes spideyFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+@keyframes spideySpiderBob {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) rotate(-5deg);
+  }
+}
+
+@keyframes spideySenseZap {
+  0%, 100% {
+    opacity: 0.22;
+    transform: scale(0.94);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.07);
+  }
+  34% {
+    opacity: 0.45;
+    transform: scale(0.98);
+  }
+  52% {
+    opacity: 0.95;
+    transform: scale(1.04);
+  }
+  70% {
+    opacity: 0.3;
+    transform: scale(0.95);
+  }
+}
+
+@keyframes spideySparkTwinkle {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes spideyEmotePop {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  28% {
+    transform: translate3d(0, -9px, 0) rotate(-4deg) scale(1.05);
+  }
+  58% {
+    transform: translate3d(0, 2px, 0) rotate(3deg) scale(0.98);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+.spidey-orbit {
+  transform-origin: 200px 200px;
+  animation: spideyOrbit var(--spidey-orbit-speed, 22s) linear infinite;
+}
+
+.spidey-orbit-reverse {
+  transform-origin: 200px 200px;
+  animation: spideyOrbitReverse 36s linear infinite;
+}
+
+.spidey-float {
+  animation: spideyFloat 4.2s ease-in-out infinite;
+}
+
+.spidey-spider-bob {
+  transform-origin: 263px 233px;
+  animation: spideySpiderBob 2.6s ease-in-out infinite;
+}
+
+.spidey-sense-zap {
+  animation: spideySenseZap var(--spidey-sense-speed, 1.35s) ease-in-out infinite;
+}
+
+.spidey-spark-twinkle {
+  transform-origin: 318px 118px;
+  animation: spideySparkTwinkle 2.4s ease-in-out infinite;
+}
+
+.spidey-emote-pop {
+  animation: spideyEmotePop 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -256,7 +256,8 @@ export type UiThemeId =
   | 'sunset_coast'
   | 'midnight_ember'
   | 'peach_oat'
-  | 'obsidian_crimson';
+  | 'obsidian_crimson'
+  | 'spidey_comic';
 
 export interface KidModeConfig {
   enabled: boolean;
